@@ -34,8 +34,23 @@ priv fn wallpaper(screen:u64) -> u64 needs { Mac } {
     image
 }
 priv fn opacity() -> u64 needs { Mac } {
-    let saved = send(defaults(),c"integerForKey:",ns(c"Opacity"))
-    if saved>=50 && saved<=95 { saved } else { 75 }
+    let saved = send(defaults(),c"objectForKey:",ns(c"Opacity"))
+    if send(saved,c"isKindOfClass:",Mac.cls(c"NSNumber")) == 0 { return 75 }
+    opacityStep(Mac.scalar(saved,Mac.sel(c"doubleValue")))
+}
+priv fn opacityStep(value:f64) -> u64 {
+    if value<0.0 || value>100.0 { return 75 }
+    ((value+2.5)/5.0).to_u64()*5
+}
+test "opacity uses five point increments across the full range" {
+    assert opacityStep(0.0) == 0
+    assert opacityStep(22.4) == 20
+    assert opacityStep(22.5) == 25
+    assert opacityStep(60.0) == 60
+    assert opacityStep(75.0) == 75
+    assert opacityStep(90.0) == 90
+    assert opacityStep(99.0) == 100
+    assert opacityStep(101.0) == 75
 }
 priv fn shade(id:u64,slot:u64,b:Box,screen:u64,height:f64) needs { Mac } {
     let f = Mac.frame(screen,Mac.sel(c"frame"))

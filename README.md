@@ -56,7 +56,7 @@ Bloodpane leaves windows above the normal desktop layer alone. It uses window ro
 
 ## Menu and appearance
 
-**Floating Apps** can remove a rule even when the app is closed. iPhone Mirroring floats by default. The menu also controls inactive window opacity at 60%, 75%, or 90%.
+**Floating Apps** can remove a rule even when the app is closed. iPhone Mirroring floats by default. Under **Inactive Window Opacity**, drag the slider from 0% to 100% in five-point steps or choose 60%, 75%, or 90%. The effect updates as you drag and Bloodpane remembers the value. At 0% an inactive tile can still receive clicks even when it looks invisible.
 
 By default Bloodpane clips a wallpaper layer to visible areas of inactive tiles. Enable **Live Background** to show changing content behind those tiles. This needs macOS Screen Recording permission. After granting access, reopen Bloodpane if prompted and check the menu item. The effect uses click-through Core Animation layers and leaves the original windows opaque.
 
