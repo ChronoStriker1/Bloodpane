@@ -110,10 +110,12 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
         }
     }
     d.windows = kept
+    let popups = get(Mac.cls(c"NSMutableDictionary"),c"dictionary")
+    put(state(),ns(c"BPPopups"),popups)
     let apps = get(workspace(),c"runningApplications")
     for i in 0..get(apps,c"count") {
         let a = send(apps,c"objectAtIndex:",i)
-        if get(a,c"activationPolicy") != 0 || bundle(a) == 0 || send(owners,c"containsObject:",num(get(a,c"processIdentifier"))) == 0 { continue }
+        if get(a,c"activationPolicy")>1 || get(a,c"processIdentifier") == get(get(Mac.cls(c"NSProcessInfo"),c"processInfo"),c"processIdentifier") || bundle(a) == 0 || send(owners,c"containsObject:",num(get(a,c"processIdentifier"))) == 0 { continue }
         let owner = Mac.ax(Mac.pid(a,Mac.sel(c"processIdentifier")))
         if owner == 0 { continue }
         defer Mac.release(owner)
@@ -122,9 +124,15 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
             let el = send(list,c"objectAtIndex:",j)
             let id = identify(el)
             if id == 0 || index(d,id)<d.windows.len() || send(ids,c"containsObject:",num(id)) == 0 { continue }
-            if send(attr(el,c"AXSubrole"),c"isEqual:",ns(c"AXStandardWindow")) == 0 || get(attr(el,c"AXFullScreen"),c"boolValue") != 0 { continue }
+            if get(attr(el,c"AXFullScreen"),c"boolValue") != 0 { continue }
+            let role = attr(el,c"AXSubrole")
+            let standard = send(role,c"isEqual:",ns(c"AXStandardWindow")) != 0
             let b = bounds(el)
-            if b.w<140.0 || b.h<100.0 { continue }
+            if rememberPanel(el,role,b,standard) {
+                put(popups,num(id),el)
+                continue
+            }
+            if !standard || get(a,c"activationPolicy") != 0 || get(attr(el,c"AXModal"),c"boolValue") != 0 || b.w<140.0 || b.h<100.0 { continue }
             let screen = screenFor(d.screens,b)
             let floating = send(rules(),c"containsObject:",bundle(a)) != 0
             d.windows.push(Window { id:id,ax:Mac.retain(el),owner:Mac.retain(owner),app:Mac.retain(a),screen:screen,original:b,start:b,target:b,floating:floating,animated:false })
@@ -132,6 +140,7 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
             dirty = true
         }
     }
+    if !dirty { uncover(d,visible) }
     let slot = index(d,focused)
     if slot < d.windows.len() && (focused != d.front || dirty) {
         d.front = focused

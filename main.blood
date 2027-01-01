@@ -1,6 +1,7 @@
 namespace bloodpane
 
 priv extern service Mac {
+    fn tint(obj:u64,sel:u64,white:f64,alpha:f64) -> u64 = "objc_msgSend";
     fn observe(o:u64,sel:u64,target:u64,action:u64,name:u64,object:u64) = "objc_msgSend";
     fn copy(@ptr mut out:[u64],source:u64,size:u64) -> u64 = "memcpy";
     fn wake(cls:u64,sel:u64,kind:u64,move point:Point,flags:u64,time:f64,number:i64,context:u64,subtype:i16,a:i64,b:i64) -> u64 = "objc_msgSend";
@@ -162,16 +163,51 @@ pub fn main() -> i32 {
     0
 }
 
+priv fn guideFrame(f:Box) -> Box {
+    Box { x:f.x+(f.w-632.0)/2.0,y:f.y+18.0,w:632.0,h:144.0 }
+}
+priv fn showGuide(panel:u64,active:u64) needs { Mac } {
+    let list = get(Mac.cls(c"NSScreen"),c"screens")
+    let screen = if active<get(list,c"count") { send(list,c"objectAtIndex:",active) } else { get(list,c"firstObject") }
+    Mac.windowFrame(panel,Mac.sel(c"setFrame:display:"),guideFrame(Mac.frame(screen,Mac.sel(c"visibleFrame"))),true)
+    let _ = get(panel,c"orderFrontRegardless")
+}
 priv fn guide() -> u64 needs { Mac } {
-    let panel = Mac.panel(get(Mac.cls(c"NSPanel"),c"alloc"),Mac.sel(c"initWithContentRect:styleMask:backing:defer:"),Box { x:0.0,y:0.0,w:446.0,h:206.0 },128,2,false)
+    let frame = guideFrame(Mac.frame(get(Mac.cls(c"NSScreen"),c"mainScreen"),Mac.sel(c"visibleFrame")))
+    let panel = Mac.panel(get(Mac.cls(c"NSPanel"),c"alloc"),Mac.sel(c"initWithContentRect:styleMask:backing:defer:"),frame,128,2,false)
     let _ = send(panel,c"setLevel:",25)
     let _ = send(panel,c"setIgnoresMouseEvents:",1)
     let _ = send(panel,c"setHidesOnDeactivate:",0)
-    let text = ns(c"Bloodpane     /     Hyper\n\nH  L     Previous / next column        J  K     Down / up\nY  O    Move left / right                    U  I      Stack / unstack\nN  M   Narrow / widen                     F         Fill\nV         Float window                        P         Float app\n[  ]       Focus display                        ,  .       Send to display\nC         Carousel                                ↩         Pair\nEsc     Restore windows                  G        Transparency")
-    let label = send(Mac.cls(c"NSTextField"),c"labelWithString:",text)
-    let _ = Mac.rect(label,Mac.sel(c"setFrame:"),Box { x:20.0,y:10.0,w:410.0,h:180.0 })
-    let _ = send(get(panel,c"contentView"),c"addSubview:",label)
+    let _ = send(panel,c"setOpaque:",0)
+    let _ = send(panel,c"setBackgroundColor:",get(Mac.cls(c"NSColor"),c"clearColor"))
+    let view = get(panel,c"contentView")
+    let _ = send(view,c"setWantsLayer:",1)
+    let layer = get(view,c"layer")
+    let _ = Mac.real(layer,Mac.sel(c"setCornerRadius:"),16.0)
+    let tint = Mac.tint(Mac.cls(c"NSColor"),Mac.sel(c"colorWithWhite:alpha:"),0.065,0.78)
+    let _ = send(layer,c"setBackgroundColor:",get(tint,c"CGColor"))
+    let keys = [ns(c"H  L"),ns(c"J  K"),ns(c"Y  O"),ns(c"U  I"),ns(c"N  M"),ns(c"F"),ns(c"↩"),ns(c"C"),ns(c"[  ]"),ns(c",  ."),ns(c"V"),ns(c"P"),ns(c"G"),ns(c"Esc"),ns(c"Drag")]
+    let labels = [ns(c"Previous / next"),ns(c"Down / up"),ns(c"Move left / right"),ns(c"Stack / unstack"),ns(c"Narrow / widen"),ns(c"Fill window"),ns(c"Pair windows"),ns(c"Carousel"),ns(c"Focus display"),ns(c"Send to display"),ns(c"Float window"),ns(c"Float app"),ns(c"Transparency"),ns(c"Restore windows"),ns(c"Move / resize")]
+    for i in 0u64..15 {
+        let x = 20.0+(i/5).to_f64()*201.0
+        let y = 109.0-(i%5).to_f64()*23.0
+        for part in 0u64..2 {
+            let key = part == 0
+            let label = send(Mac.cls(c"NSTextField"),c"labelWithString:",if key { keys[i] } else { labels[i] })
+            let font = if key { Mac.real(Mac.cls(c"NSFont"),Mac.sel(c"boldSystemFontOfSize:"),13.0) } else { Mac.real(Mac.cls(c"NSFont"),Mac.sel(c"systemFontOfSize:"),13.0) }
+            let _ = send(label,c"setFont:",font)
+            let _ = send(label,c"setTextColor:",get(Mac.cls(c"NSColor"),c"whiteColor"))
+            let _ = Mac.rect(label,Mac.sel(c"setFrame:"),Box { x:if key { x } else { x+52.0 },y:y,w:if key { 51.0 } else { 145.0 },h:19.0 })
+            let _ = send(view,c"addSubview:",label)
+        }
+    }
     panel
+}
+test "guide centers above the bottom of the usable display" {
+    let a = guideFrame(Box { x:0.0,y:0.0,w:1512.0,h:949.0 })
+    assert a.x == 440.0 && a.y == 18.0
+    let b = guideFrame(Box { x:-1920.0,y:64.0,w:1920.0,h:980.0 })
+    assert b.x == -1276.0 && b.y == 82.0
 }
 priv fn item(menu:u64,tag:u64) -> u64 needs { Mac } { send(menu,c"itemWithTag:",tag) }
 priv fn checked(menu:u64,tag:u64,on:bool) needs { Mac } { let _ = send(item(menu,tag),c"setState:",if on { 1 } else { 0 }) }
@@ -274,8 +310,7 @@ priv fn run(menu:u64) needs { Mac } {
         }
         if hint>0.0 && now>=hint {
             hint = 0.0
-            let _ = get(hud,c"center")
-            let _ = get(hud,c"orderFrontRegardless")
+            showGuide(hud,d.active)
         }
         let q = queue()
         while get(q,c"count")>0 {
@@ -312,6 +347,12 @@ priv fn run(menu:u64) needs { Mac } {
                 k = if k == 114 { 4 } else if k == 115 { 37 } else if k == 116 { 16 } else { 31 }
             }
             if idle { idle = false; let _ = scan(mut d) }
+            if (k == 9 || k == 35 || k == 43 || k == 47) && motion == 0.0 {
+                let current = front()
+                if current == 0 || index(d,current) == d.windows.len() { continue }
+                d.front = current
+                d.active = d.windows[index(d,current)].screen
+            }
             if motion>0.0 {
                 let progress = fraction
                 for n in 0..d.windows.len() {
@@ -320,6 +361,7 @@ priv fn run(menu:u64) needs { Mac } {
                 }
             }
             dispatch(mut d,k)
+            if get(hud,c"isVisible") != 0 { showGuide(hud,d.active) }
             fraction = 0.0
             arrange(mut d)
             motion = Mac.time()
@@ -334,6 +376,7 @@ priv fn run(menu:u64) needs { Mac } {
             if fraction == 1.0 {
                 motion = 0.0
                 if activate { raiseWindow(d); activate = false }
+                uncover(d,Mac.auto(Mac.list(1,0)))
                 settle = Mac.time()+0.10
                 refresh = Mac.time()+0.32
             }

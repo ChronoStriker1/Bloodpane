@@ -7,4 +7,18 @@ blood build --emit staticlib -o .blood/core.a --emit-header .blood/core.h
 xcrun clang -mmacosx-version-min=15 -Wl,-e,_bp_main -Wl,-export_dynamic -Wl,-force_load,.blood/core.a -framework Cocoa -framework ApplicationServices -framework CoreGraphics -framework QuartzCore -o "$app/MacOS/Bloodpane"
 cp docs/drop.svg "$app/Resources/"
 cp Info.plist "$app/"
-codesign --force --sign - Bloodpane.app
+config="$HOME/Library/Application Support/Bloodpane/signing-identity"
+identity=${BLOODPANE_SIGN_IDENTITY:-}
+if [[ -z "$identity" && -f "$config" ]]; then
+    identity=$(cat "$config")
+    if [[ ! "$identity" =~ ^[0-9a-fA-F]{40}$ ]]; then
+        echo "Invalid signing certificate fingerprint in $config" >&2
+        exit 1
+    fi
+fi
+if [[ -z "$identity" ]]; then
+    echo "No persistent signing identity configured. This ad hoc build may require fresh macOS approval." >&2
+    identity=-
+fi
+codesign --force --sign "$identity" --timestamp=none Bloodpane.app
+codesign --verify --strict Bloodpane.app

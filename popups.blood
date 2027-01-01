@@ -1,0 +1,49 @@
+namespace bloodpane
+
+priv fn compactPanel(frame:Box,standard:bool,dialog:bool,controls:bool) -> bool {
+    frame.w>=120.0 && frame.h>=44.0 && frame.w<=640.0 && frame.h<=360.0 && (dialog || (standard && !controls))
+}
+
+priv fn rememberPanel(el:u64,role:u64,b:Box,standard:bool) -> bool needs { Mac } {
+    let dialog = send(role,c"isEqual:",ns(c"AXDialog")) != 0 || send(role,c"isEqual:",ns(c"AXSystemDialog")) != 0 || send(role,c"isEqual:",ns(c"AXFloatingWindow")) != 0 || send(role,c"isEqual:",ns(c"AXSystemFloatingWindow")) != 0
+    if !compactPanel(b,standard,dialog,false) { return false }
+    let controls = standard && (attr(el,c"AXMinimizeButton") != 0 || attr(el,c"AXZoomButton") != 0 || attr(el,c"AXFullScreenButton") != 0 || attr(el,c"AXToolbar") != 0)
+    compactPanel(b,standard,dialog,controls)
+}
+
+priv fn uncover(d:Desktop,scene:u64) needs { Mac } {
+    let popups = send(state(),c"objectForKey:",ns(c"BPPopups"))
+    if get(popups,c"count") == 0 || d.paused { return }
+    let tiles = Vec.new<Box>()
+    let pending = Vec.new<u64>()
+    for n in 0..get(scene,c"count") {
+        let entry = send(scene,c"objectAtIndex:",n)
+        let number = send(entry,c"objectForKey:",ns(c"kCGWindowNumber"))
+        let el = send(popups,c"objectForKey:",number)
+        let i = index(d,get(number,c"unsignedLongLongValue"))
+        if el == 0 && (i == d.windows.len() || d.windows[i].floating) { continue }
+        let b = Box { x:0.0,y:0.0,w:0.0,h:0.0 }
+        if !Mac.dictionaryRect(send(entry,c"objectForKey:",ns(c"kCGWindowBounds")),mut b) { continue }
+        if el == 0 { tiles.push(intersect(b,d.screens[d.windows[i].screen])); continue }
+        for tile in tiles {
+            let overlap = intersect(tile,b)
+            if overlap.w>2.0 && overlap.h>2.0 {
+                pending.push(el)
+                break
+            }
+        }
+    }
+    for n in 0..pending.len() {
+        let _ = Mac.perform(pending[pending.len()-1-n],ns(c"AXRaise"))
+    }
+}
+test "compact transient panels float without matching any window titles" {
+    let video = Box { x:1157.0,y:774.0,w:336.0,h:189.0 }
+    assert compactPanel(video,false,true,true)
+    assert compactPanel(video,true,false,false)
+    assert !compactPanel(video,true,false,true)
+    let banner = Box { x:10.0,y:42.0,w:350.0,h:78.0 }
+    assert compactPanel(banner,false,true,false)
+    let editor = Box { x:20.0,y:50.0,w:1000.0,h:720.0 }
+    assert !compactPanel(editor,true,false,false)
+}

@@ -17,11 +17,17 @@ ditto Bloodpane.app "$HOME/Applications/Bloodpane.app"
 open "$HOME/Applications/Bloodpane.app"
 ```
 
-Quit any running copy before replacing the app. Allow Bloodpane to control windows when macOS asks. On macOS 27.3, look for **Bloodpane.app** under **Add** in **System & App Protection Override**. Local builds are ad hoc signed, so a rebuild can require fresh approval.
+Quit any running copy before replacing the app. Allow Bloodpane to control windows when macOS asks. On macOS 27.3, look for **Bloodpane.app** under **Add** in **System & App Protection Override**.
+
+### Keeping approval across updates
+
+Sign every build with the same code-signing identity. Set `BLOODPANE_SIGN_IDENTITY` to its certificate fingerprint, or save the 40-character SHA-1 fingerprint in `~/Library/Application Support/Bloodpane/signing-identity`. The private key stays in Keychain. If the configured identity is unavailable, the build fails. Without a configured identity, the build uses an ad hoc signature and warns that approval may need to be repeated.
+
+Switching from an ad hoc build to a persistent identity can require a one-time removal and reapproval in System Settings. The signing certificate and bundle identifier together identify later builds.
 
 ## Keyboard
 
-Hold **Hyper** (Control + Option + Shift + Command) to see the guide. Bloodpane leaves your Caps Lock mapping alone. Turn the guide off with **Show Hyper Guide** in the menu.
+Hold **Hyper** (Control + Option + Shift + Command) to see a translucent guide at the bottom center of the active display. Bloodpane leaves your Caps Lock mapping alone. Turn the guide off with **Show Hyper Guide** in the menu.
 
 | Hyper + | Action |
 | --- | --- |
@@ -43,6 +49,10 @@ Hold **Hyper** (Control + Option + Shift + Command) to see the guide. Bloodpane 
 ## Pointer and trackpad
 
 Hold Hyper and drag to float and move a window, or right-drag to resize it. Hyper with vertical scrolling changes columns. Horizontal scrolling reorders them. Hyper with a pinch adjusts the width. Three-finger swipes are experimental and can conflict with system gestures.
+
+## Picture in Picture and pop-ups
+
+Bloodpane leaves windows above the normal desktop layer alone. It uses window roles and controls to identify compact floating panels without inspecting titles. If a tile covers a recognized normal-layer pop-up, Bloodpane requests that macOS raise the panel. The owning app controls whether it accepts that request.
 
 ## Menu and appearance
 
