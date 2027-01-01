@@ -33,7 +33,9 @@ priv fn handleInput(kind:u32,e:u64) -> u64 needs { Mac } {
     if kind == 22 && hyper {
         let h = Mac.field(e,97)
         let v = Mac.field(e,96)
-        if Mac.field(e,123) == 0 {
+        if Mac.field(e,88) != 0 && v != 0 && v*v>=h*h {
+            post((10000+std.num.clamp(v,-4096,4096)).to_u64())
+        } else if Mac.field(e,123) == 0 {
             if h>2 { post(116) } else if h< -2 { post(117) } else if v != 0 { post(if v>0 { 114 } else { 115 }) }
         }
         return 0

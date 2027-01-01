@@ -348,3 +348,33 @@ test "neighbor stays adjacent through irregular native movement" {
         assert b.x>expected[i]-0.01 && b.x<expected[i]+0.01
     }
 }
+
+priv fn scrollPosition(position:f64,delta:f64,width:f64,count:u64) -> f64 {
+    if count<2 || width<=0.0 { return 0.0 }
+    std.num.clamp(position-delta*2.0/width,0.0,(count-1).to_f64())
+}
+
+priv fn pan(mut d:Desktop,position:f64) needs { Mac } {
+    let screen = d.active
+    let frame = d.screens[screen]
+    let offset = d.strips[screen].current.to_f64()-position
+    for i in 0..d.windows.len() {
+        let w = d.windows[i]
+        if w.floating || w.screen != screen { continue }
+        let b = target(d.strips[screen],w.id,frame)
+        b.x += offset*b.w
+        let next = makeRoom(w.id,b,d.areas,screen,d.screens)
+        let p = project(next,screen,d.screens)
+        let old = project(w.target,screen,d.screens)
+        if p.x != old.x || p.y != old.y { place(w.ax,p,false) }
+        d.windows[i].target = next
+    }
+}
+
+test "pixel scrolling reverses between columns and stops at both ends" {
+    assert scrollPosition(2.0,125.0,1000.0,4) == 1.75
+    assert scrollPosition(1.75,-125.0,1000.0,4) == 2.0
+    assert scrollPosition(0.25,500.0,1000.0,4) == 0.0
+    assert scrollPosition(2.75,-500.0,1000.0,4) == 3.0
+    assert scrollPosition(0.0,-500.0,1000.0,0) == 0.0
+}
