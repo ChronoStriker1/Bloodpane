@@ -94,7 +94,9 @@ Inactive windows share one still sheet per display. Bloodpane keeps it directly 
 
 By default the sheet shows your wallpaper picture. Enable **Live Background** to show what is really behind the tiles, including video wallpapers. This needs macOS Screen Recording permission. After granting access, reopen Bloodpane if prompted and check the menu item.
 
-Live Background captures the desktop and untiled windows in memory. No audio is captured and no frames are saved or transmitted. It takes one full picture after windows settle, then refreshes only the exposed parts. Sampling pauses during strip motion and backs off from eight to two updates per second for unchanged regions up to one megapixel. Protected content may be absent. This mode uses the deprecated Core Graphics window image API, which may stop working in a future macOS release. Turn off Live Background to return to wallpaper only.
+Live Background uses ScreenCaptureKit to stream each window behind the tiles, such as the desktop picture, a video wallpaper or an untiled window. Frames stay in graphics memory and go straight to the sheet, so a moving wallpaper plays at its own frame rate, up to 60 frames per second. A background that has not changed for a second is checked twice a second until it moves again. Streams stop when nothing shows through. No audio is captured and no frames are saved or transmitted. macOS shows its screen sharing badge in the menu bar while a stream runs, and stopping the capture there turns Live Background off. Protected content may be absent. Turn off Live Background to return to wallpaper only.
+
+Some wallpaper apps pause when windows cover most of the screen. A tiled row nearly always does, so turn that rule off in the wallpaper app if you want the wallpaper to keep moving.
 
 ## Development status
 

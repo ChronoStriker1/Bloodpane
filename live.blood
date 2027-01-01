@@ -1,0 +1,239 @@
+namespace bloodpane
+
+priv fn startLive() needs { Mac } {
+    let target = Mac.cls(c"NSApplication")
+    assert Mac.method(target,Mac.sel(c"stream:didOutputSampleBuffer:ofType:"),Mac.symbol(-2,c"bp_frame"),c"v@:@^{opaqueCMSampleBuffer=}q")
+    assert Mac.method(target,Mac.sel(c"stream:didStopWithError:"),Mac.symbol(-2,c"bp_stopped"),c"v@:@@")
+    assert Mac.method(target,Mac.sel(c"bpEnded:"),Mac.symbol(-2,c"bp_ended"),c"v@:@")
+    assert Mac.method(target,Mac.sel(c"bpWindows:"),Mac.symbol(-2,c"bp_windows"),c"v@:@")
+    put(state(),ns(c"BPStreams"),dict())
+    put(state(),ns(c"BPShare"),dict())
+    let memory = send(Mac.cls(c"NSMutableData"),c"dataWithLength:",48)
+    let base = get(memory,c"mutableBytes")
+    let _ = Mac.store(base,[Mac.symbol(-2,c"_NSConcreteGlobalBlock"),0x10000000,Mac.symbol(-2,c"bp_found"),base+32,0,32],48)
+    put(state(),ns(c"BPFound"),memory)
+    setFlag(c"BPLive",disabled(c"LiveComposite") && Mac.canCapture())
+}
+
+priv fn liveKey(screen:u64,id:u64) -> u64 { screen*0x100000000+id }
+priv fn streams() -> u64 needs { Mac } { field(state(),c"BPStreams") }
+priv fn count(entry:u64,k:std.ffi.CStr) -> u64 needs { Mac } { get(field(entry,k),c"unsignedLongLongValue") }
+priv fn clear(entry:u64,k:std.ffi.CStr) needs { Mac } { let _ = send(entry,c"removeObjectForKey:",ns(k)) }
+priv fn halt(entry:u64) needs { Mac } {
+    let stream = field(entry,c"stream")
+    if stream == 0 { return }
+    let _ = send(stream,c"stopCaptureWithCompletionHandler:",0)
+    clear(entry,c"stream")
+}
+priv fn haltLive() needs { Mac } {
+    let all = get(streams(),c"allValues")
+    for i in 0..get(all,c"count") { halt(send(all,c"objectAtIndex:",i)) }
+}
+priv fn placeLive(screen:u64,area:Box,backdrop:[Back],holder:u64,shown:u64) needs { Mac } {
+    let layers = array()
+    for n in 0..backdrop.len() {
+        let back = backdrop[backdrop.len()-1-n]
+        if !overlaps(back.rect,area) { continue }
+        let key = num(liveKey(screen,back.id))
+        let entry = send(streams(),c"objectForKey:",key)
+        if entry == 0 {
+            entry = dict()
+            put(entry,ns(c"layer"),plainLayer())
+            put(streams(),key,entry)
+        }
+        put(entry,ns(c"width"),num(back.rect.w.to_u64()))
+        put(entry,ns(c"height"),num(back.rect.h.to_u64()))
+        put(shown,key,entry)
+        let layer = field(entry,c"layer")
+        let _ = Mac.rect(layer,Mac.sel(c"setFrame:"),inside(back.rect,area))
+        let _ = send(layers,c"addObject:",layer)
+    }
+    if send(layers,c"isEqualToArray:",get(holder,c"sublayers")) == 0 { let _ = send(holder,c"setSublayers:",layers) }
+}
+
+priv fn kept(key:u64,screens:[Box],backdrop:[Back]) -> bool {
+    let screen = key/0x100000000
+    if screen>=screens.len() { return false }
+    for back in backdrop {
+        if back.id == key%0x100000000 { return overlaps(back.rect,screens[screen]) }
+    }
+    false
+}
+test "a stream is kept only while its window is behind that display" {
+    let screens = [Box { x:0.0,y:0.0,w:100.0,h:100.0 },Box { x:100.0,y:0.0,w:100.0,h:100.0 }]
+    let backdrop = [Back { id:7,rect:Box { x:10.0,y:10.0,w:20.0,h:20.0 } }]
+    assert kept(liveKey(0,7),screens,backdrop)
+    assert !kept(liveKey(1,7),screens,backdrop)
+    assert !kept(liveKey(2,7),screens,backdrop)
+    assert !kept(liveKey(0,8),screens,backdrop)
+    assert liveKey(3,4294967295) == 17179869183
+}
+
+priv fn followLive(screens:[Box],backdrop:[Back],shown:u64,live:bool,settled:bool) needs { Mac } {
+    let keys = get(streams(),c"allKeys")
+    for i in 0..get(keys,c"count") {
+        let key = send(keys,c"objectAtIndex:",i)
+        let entry = send(streams(),c"objectForKey:",key)
+        let code = get(key,c"unsignedLongLongValue")
+        if send(shown,c"objectForKey:",key) != 0 {
+            begin(entry,code%0x100000000,code/0x100000000)
+        } else if settled {
+            halt(entry)
+            if !live || !kept(code,screens,backdrop) { let _ = send(streams(),c"removeObjectForKey:",key) }
+        }
+    }
+}
+
+priv fn begin(entry:u64,id:u64,screen:u64) needs { Mac } {
+    let now = Mac.time()
+    let w = count(entry,c"width")
+    let h = count(entry,c"height")
+    let resized = count(entry,c"streamWidth") != w || count(entry,c"streamHeight") != h
+    if field(entry,c"stream") != 0 {
+        let silent = field(entry,c"heard") == 0 && now>Mac.scalar(field(entry,c"since"),Mac.sel(c"doubleValue"))+5.0
+        if !resized && !silent { return }
+        halt(entry)
+        if silent { put(entry,ns(c"tries"),num(count(entry,c"tries")+1)) }
+    }
+    if count(entry,c"tries")>=3 { return }
+    let share = field(state(),c"BPShare")
+    if resized && count(entry,c"streamWidth") != 0 { let _ = send(share,c"removeObjectForKey:",num(id)) }
+    put(entry,ns(c"streamWidth"),num(w))
+    put(entry,ns(c"streamHeight"),num(h))
+    let window = send(share,c"objectForKey:",num(id))
+    if window == 0 { seek(now); return }
+    if window == get(Mac.cls(c"NSNull"),c"null") { return }
+    let scale = Mac.scalar(send(get(Mac.cls(c"NSScreen"),c"screens"),c"objectAtIndex:",screen),Mac.sel(c"backingScaleFactor")).to_u64()
+    let filter = Mac.auto(send(get(Mac.cls(c"SCContentFilter"),c"alloc"),c"initWithDesktopIndependentWindow:",window))
+    let config = Mac.auto(get(Mac.cls(c"SCStreamConfiguration"),c"new"))
+    let _ = send(config,c"setWidth:",w*scale)
+    let _ = send(config,c"setHeight:",h*scale)
+    let _ = send(config,c"setPixelFormat:",0x42475241)
+    let _ = send(config,c"setShowsCursor:",0)
+    let _ = send(config,c"setQueueDepth:",3)
+    let _ = send(config,c"setIgnoreShadowsSingleWindow:",1)
+    let stream = Mac.auto(Mac.triple(get(Mac.cls(c"SCStream"),c"alloc"),Mac.sel(c"initWithFilter:configuration:delegate:"),filter,config,app()))
+    if !Mac.output(stream,Mac.sel(c"addStreamOutput:type:sampleHandlerQueue:error:"),app(),0,Mac.symbol(-2,c"_dispatch_main_q"),0) { return }
+    clear(entry,c"heard")
+    clear(entry,c"still")
+    put(entry,ns(c"config"),config)
+    put(entry,ns(c"since"),Mac.real(Mac.cls(c"NSNumber"),Mac.sel(c"numberWithDouble:"),now))
+    put(entry,ns(c"stream"),stream)
+    let _ = send(stream,c"startCaptureWithCompletionHandler:",0)
+}
+
+priv fn seek(now:f64) needs { Mac } {
+    if now<Mac.scalar(field(state(),c"BPAsked"),Mac.sel(c"doubleValue"))+5.0 { return }
+    put(state(),ns(c"BPAsked"),Mac.real(Mac.cls(c"NSNumber"),Mac.sel(c"numberWithDouble:"),now))
+    let _ = Mac.triple(Mac.cls(c"SCShareableContent"),Mac.sel(c"getShareableContentExcludingDesktopWindows:onScreenWindowsOnly:completionHandler:"),0,0,get(field(state(),c"BPFound"),c"mutableBytes"))
+}
+
+@export("bp_found")
+pub fn found(_block:u64,content:u64,_error:u64) {
+    provide { Mac } {
+        let pool = Mac.pool()
+        defer Mac.drain(pool)
+        let _ = Mac.triple(app(),Mac.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"),Mac.sel(c"bpWindows:"),content,0)
+    }
+}
+
+@export("bp_windows")
+pub fn windowsFound(_sender:u64,_action:u64,content:u64) {
+    provide { Mac } {
+        if content == 0 { return }
+        let share = dict()
+        let list = get(content,c"windows")
+        for i in 0..get(list,c"count") {
+            let window = send(list,c"objectAtIndex:",i)
+            put(share,num(get(window,c"windowID")%0x100000000),window)
+        }
+        let keys = get(streams(),c"allKeys")
+        for i in 0..get(keys,c"count") {
+            let id = num(get(send(keys,c"objectAtIndex:",i),c"unsignedLongLongValue")%0x100000000)
+            if send(share,c"objectForKey:",id) == 0 { put(share,id,get(Mac.cls(c"NSNull"),c"null")) }
+        }
+        put(state(),ns(c"BPShare"),share)
+        put(state(),ns(c"BPAsked"),num(0))
+        post(112)
+        wake()
+    }
+}
+
+priv fn owner(stream:u64) -> u64 needs { Mac } {
+    let all = get(streams(),c"allValues")
+    for i in 0..get(all,c"count") {
+        let entry = send(all,c"objectAtIndex:",i)
+        if field(entry,c"stream") == stream { return entry }
+    }
+    0
+}
+
+priv fn stillness(before:u64,moved:bool) -> u64 {
+    if before == 60 && moved { 61 } else if moved { 0 } else if before>=60 { before } else { before+1 }
+}
+priv fn paceFor(still:u64) -> i32 { if still>=60 { 2 } else { 60 } }
+test "a still background slows after a second, ignores the echo of slowing and wakes on the next frame" {
+    let still = 0u64
+    for _ in 0u64..59 { still = stillness(still,false) }
+    assert paceFor(still) == 60
+    still = stillness(still,false)
+    assert paceFor(still) == 2
+    assert paceFor(stillness(still,false)) == 2
+    still = stillness(still,true)
+    assert paceFor(still) == 2
+    still = stillness(stillness(still,false),true)
+    assert still == 0 && paceFor(still) == 60
+}
+priv fn pace(entry:u64,stream:u64,still:u64) needs { Mac } {
+    let config = field(entry,c"config")
+    let _ = Mac.interval(config,Mac.sel(c"setMinimumFrameInterval:"),Moment { value:1,scale:paceFor(still),flags:1,epoch:0 })
+    let _ = Mac.pair(stream,Mac.sel(c"updateConfiguration:completionHandler:"),config,0)
+}
+
+@export("bp_frame")
+pub fn frameArrived(_sender:u64,_action:u64,stream:u64,sample:u64,_kind:u64) {
+    provide { Mac } {
+        let pool = Mac.pool()
+        defer Mac.drain(pool)
+        let entry = owner(stream)
+        if entry == 0 { return }
+        let pixels = Mac.pixels(sample)
+        let before = count(entry,c"still")
+        let after = stillness(before,pixels != 0)
+        if after != before {
+            put(entry,ns(c"still"),num(after))
+            if paceFor(after) != paceFor(before) { pace(entry,stream,after) }
+        }
+        if pixels == 0 { return }
+        let transaction = Mac.cls(c"CATransaction")
+        let _ = get(transaction,c"begin")
+        let _ = send(transaction,c"setDisableActions:",1)
+        let _ = send(field(entry,c"layer"),c"setContents:",Mac.surface(pixels))
+        let _ = get(transaction,c"commit")
+        put(entry,ns(c"heard"),sample)
+        clear(entry,c"tries")
+    }
+}
+
+@export("bp_stopped")
+pub fn streamStopped(sender:u64,_action:u64,stream:u64,error:u64) {
+    provide { Mac } {
+        let pool = Mac.pool()
+        defer Mac.drain(pool)
+        let note = dict()
+        put(note,ns(c"stream"),stream)
+        put(note,ns(c"declined"),boolean(get(error,c"code") == 0xfffffffffffff117))
+        let _ = Mac.triple(sender,Mac.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"),Mac.sel(c"bpEnded:"),note,0)
+    }
+}
+
+@export("bp_ended")
+pub fn streamEnded(_sender:u64,_action:u64,note:u64) {
+    provide { Mac } {
+        let entry = owner(field(note,c"stream"))
+        if entry == 0 { return }
+        clear(entry,c"stream")
+        post(if get(field(note,c"declined"),c"boolValue") != 0 { 133 } else { 112 })
+        wake()
+    }
+}

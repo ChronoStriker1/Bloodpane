@@ -3,10 +3,11 @@ namespace bloodpane
 priv extern service Mac {
     fn canCapture() -> bool = "CGPreflightScreenCaptureAccess";
     fn requestCapture() -> bool = "CGRequestScreenCaptureAccess";
-    fn provider(image:u64) -> u64 = "CGImageGetDataProvider";
-    fn pixels(provider:u64) -> u64 = "CGDataProviderCopyData";
-    fn composite(move rect:Box,ids:u64,flags:u32) -> u64 = "CGWindowListCreateImageFromArray";
-    fn rawArray(allocator:u64,@ptr values:[u64],count:i64,callbacks:u64) -> u64 = "CFArrayCreate";
+    fn pixels(sample:u64) -> u64 = "CMSampleBufferGetImageBuffer";
+    fn surface(pixels:u64) -> u64 = "CVPixelBufferGetIOSurface";
+    fn store(out:u64,@ptr source:[u64],size:u64) -> u64 = "memcpy";
+    fn output(stream:u64,sel:u64,target:u64,kind:u64,queue:u64,error:u64) -> bool = "objc_msgSend";
+    fn interval(obj:u64,sel:u64,move time:Moment) -> u64 = "objc_msgSend";
     fn localPort(allocator:u64,name:u64,callback:u64,context:u64,freeInfo:u64) -> u64 = "CFMessagePortCreateLocal";
     fn remotePort(allocator:u64,name:u64) -> u64 = "CFMessagePortCreateRemote";
     fn portSource(allocator:u64,port:u64,order:i64) -> u64 = "CFMessagePortCreateRunLoopSource";
@@ -68,6 +69,8 @@ priv extern service Mac {
     fn idText(allocator:u64,id:u64) -> u64 = "CFUUIDCreateString";
 }
 
+@repr(C) @derive(Copy)
+priv struct Moment { value:i64, scale:i32, flags:u32, epoch:i64 }
 @repr(C) @derive(Copy)
 priv struct Point { x:f64, y:f64 }
 @repr(C) @derive(Copy, std.Json)
@@ -336,7 +339,6 @@ priv fn run(menu:u64) needs { Mac } {
     let hud = guide()
     let tap = 0u64
     let refresh:f64 = 0.0
-    let sample:f64 = 0.0
     let motion:f64 = 0.0
     let fraction:f64 = 0.0
     let trail:f64 = 0.0
@@ -380,7 +382,7 @@ priv fn run(menu:u64) needs { Mac } {
                     arrange(mut d)
                     motion = Mac.time()
                     updateMenu(menu,mut d)
-                } else { glass(d,Mac.auto(Mac.list(1,0)),false) }
+                } else { glass(d,Mac.auto(Mac.list(1,0)),true) }
             }
         }
         if hint>0.0 && now>=hint {
@@ -409,8 +411,8 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 0 { continue }
             if k == 104 { releaseAll(mut d); save(d); return }
             if k == 103 { request(); continue }
-            if k == 106 {
-                let on = !flag(c"BPLive") && (Mac.canCapture() || Mac.requestCapture())
+            if k == 106 || k == 133 {
+                let on = k == 106 && !flag(c"BPLive") && (Mac.canCapture() || Mac.requestCapture())
                 setFlag(c"BPLive",on)
                 put(defaults(),ns(c"LiveComposite"),boolean(on))
                 updateMenu(menu,mut d)
@@ -457,7 +459,7 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 110 { if !disabled(c"HideGuide") { hint = now+0.27 }; continue }
             if k == 112 {
                 refresh = std.num.min(refresh,now+0.08)
-                if motion == 0.0 && !idle { glass(d,Mac.auto(Mac.list(1,0)),false) }
+                if motion == 0.0 && !idle { glass(d,Mac.auto(Mac.list(1,0)),true) }
                 continue
             }
             if k>=5904 && k<=14096 {
@@ -582,11 +584,6 @@ priv fn run(menu:u64) needs { Mac } {
         }
         let wait = if hint>0.0 { std.num.min(refresh,hint) } else { refresh }
         if snap>0.0 { wait = if hint>0.0 { std.num.min(snap,hint) } else { snap } }
-        if motion>0.0 || snap>0.0 { sample = 0.0 }
-        if motion == 0.0 && snap == 0.0 && g.drag == 0 && flag(c"BPLive") && get(field(state(),c"BPRegions"),c"count")>0 {
-            if now>=sample { sampleLive(); sample = now+liveDelay(get(field(state(),c"BPStill"),c"unsignedLongLongValue")) }
-            wait = std.num.min(wait,sample)
-        }
         if settle>0.0 { wait = std.num.min(wait,settle) }
         pump(if motion>0.0 { 0.005 } else if g.drag != 0 { 0.05 } else { std.num.max(0.001,wait-Mac.time()) })
     }

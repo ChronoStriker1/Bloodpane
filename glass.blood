@@ -18,8 +18,7 @@ priv fn hideVeil(panel:u64) needs { Mac } {
     if get(panel,c"isVisible") != 0 { let _ = send(panel,c"orderOut:",0) }
 }
 priv fn hideVeils() needs { Mac } {
-    put(state(),ns(c"BPRegions"),array())
-    put(state(),ns(c"BPBases"),array())
+    haltLive()
     let list = panels()
     for i in 0..get(list,c"count") { hideVeil(send(list,c"objectAtIndex:",i)) }
 }
@@ -90,6 +89,8 @@ priv fn inside(b:Box,area:Box) -> Box {
 priv enum Kind { Front, Tile, Other, Veil }
 @derive(Copy)
 priv struct Seen { id:u64, kind:Kind, rect:Box }
+@derive(Copy)
+priv struct Back { id:u64, rect:Box }
 priv struct Sheet { exposed:Vec<Box>, holes:Vec<Box>, placed:bool }
 
 priv fn sheet(scene:[Seen],area:Box,veil:u64) -> Sheet {
@@ -126,8 +127,9 @@ priv fn sheet(scene:[Seen],area:Box,veil:u64) -> Sheet {
     result
 }
 
-priv fn look(d:Desktop,z:u64,mut backdrop:Vec<u64>) -> Vec<Seen> needs { Mac } {
+priv fn look(d:Desktop,z:u64,mut backdrop:Vec<Back>) -> Vec<Seen> needs { Mac } {
     let scene = Vec.new<Seen>()
+    let beneath = false
     let own = get(get(Mac.cls(c"NSProcessInfo"),c"processInfo"),c"processIdentifier")
     for n in 0..get(z,c"count") {
         let entry = send(z,c"objectAtIndex:",n)
@@ -137,34 +139,25 @@ priv fn look(d:Desktop,z:u64,mut backdrop:Vec<u64>) -> Vec<Seen> needs { Mac } {
         let mine = get(send(entry,c"objectForKey:",ns(c"kCGWindowOwnerPID")),c"intValue") == own
         let i = index(d,id)
         let tile = i<d.windows.len() && !d.windows[i].floating
-        if !mine && !tile && id != d.front { backdrop.push(id) }
-        if layer<0 { continue }
         let b = Box { x:0.0,y:0.0,w:0.0,h:0.0 }
         if !Mac.dictionaryRect(send(entry,c"objectForKey:",ns(c"kCGWindowBounds")),mut b) { continue }
+        if tile && id != d.front { beneath = true }
+        let system = send(send(entry,c"objectForKey:",ns(c"kCGWindowOwnerName")),c"isEqualToString:",ns(c"Window Server")) != 0
+        if (layer<0 || beneath) && !mine && !tile && !system && id != d.front && b.w>1.0 && b.h>1.0 { backdrop.push(Back { id:id,rect:b }) }
+        if layer<0 { continue }
         scene.push(Seen { id:id,kind:if mine { .Veil } else if id == d.front { .Front } else if tile { .Tile } else { .Other },rect:b })
     }
     scene
-}
-
-priv fn liveJob(ids:u64,layer:u64,rect:Box,area:Box) -> u64 needs { Mac } {
-    let job = dict()
-    put(job,ns(c"ids"),ids)
-    put(job,ns(c"rect"),Mac.rect(Mac.cls(c"NSValue"),Mac.sel(c"valueWithRect:"),rect))
-    put(job,ns(c"frame"),Mac.rect(Mac.cls(c"NSValue"),Mac.sel(c"valueWithRect:"),inside(rect,area)))
-    put(job,ns(c"layer"),layer)
-    job
 }
 
 priv fn glass(d:Desktop,z:u64,settled:bool) needs { Mac } {
     let displays = get(Mac.cls(c"NSScreen"),c"screens")
     if d.paused || disabled(c"NoGlass") || d.front == 0 || get(displays,c"count") != d.screens.len() { hideVeils(); return }
     let height = Mac.frame(get(displays,c"firstObject"),Mac.sel(c"frame")).h
-    let backdrop = Vec.new<u64>()
+    let backdrop = Vec.new<Back>()
     let scene = look(d,z,mut backdrop)
-    let live = flag(c"BPLive")
-    let ids = if live && settled && !backdrop.is_empty() { Mac.auto(Mac.rawArray(0,backdrop,backdrop.len().to_i64(),0)) } else { 0 }
-    let regions = array()
-    let bases = array()
+    let live = flag(c"BPLive") && preference(105)<100
+    let shown = dict()
     let transaction = Mac.cls(c"CATransaction")
     let _ = get(transaction,c"begin")
     let _ = send(transaction,c"setDisableActions:",1)
@@ -176,39 +169,26 @@ priv fn glass(d:Desktop,z:u64,settled:bool) needs { Mac } {
         let frame = Box { x:area.x,y:height-area.y-area.h,w:area.w,h:area.h }
         let now = Mac.frame(panel,Mac.sel(c"frame"))
         let base = veilLayer(panel,0)
-        let strips = veilLayer(panel,1)
+        let holder = veilLayer(panel,1)
         if now.x != frame.x || now.y != frame.y || now.w != frame.w || now.h != frame.h {
             Mac.windowFrame(panel,Mac.sel(c"setFrame:display:"),frame,true)
             let _ = send(base,c"setContents:",0)
-            let _ = send(strips,c"setSublayers:",0)
         }
         if get(base,c"contents") == 0 || (settled && !live) {
             let screen = send(displays,c"objectAtIndex:",s)
             let full = Mac.frame(screen,Mac.sel(c"frame"))
             let _ = Mac.rect(base,Mac.sel(c"setFrame:"),Box { x:full.x-frame.x,y:full.y-frame.y,w:full.w,h:full.h })
             let _ = send(base,c"setContents:",wallpaper(screen))
-            let _ = send(strips,c"setSublayers:",0)
         }
         setMask(panel,plan.holes,area)
-        if ids != 0 {
-            let whole = liveJob(ids,base,area,area)
-            put(whole,ns(c"strip"),base)
-            let _ = send(bases,c"addObject:",whole)
-            for piece in plan.exposed {
-                let _ = send(regions,c"addObject:",liveJob(ids,strips,piece,area))
-            }
-        }
+        if live { placeLive(s,area,backdrop,holder,shown) } else if get(get(holder,c"sublayers"),c"count") != 0 { let _ = send(holder,c"setSublayers:",0) }
         let _ = Mac.real(panel,Mac.sel(c"setAlphaValue:"),1.0-preference(105).to_f64()/100.0)
         if !plan.placed || get(panel,c"isVisible") == 0 {
             let _ = Mac.pair(panel,Mac.sel(c"orderWindow:relativeTo:"),0xffffffffffffffff,d.front)
         }
     }
     let _ = get(transaction,c"commit")
-    if settled {
-        put(state(),ns(c"BPRegions"),regions)
-        put(state(),ns(c"BPBases"),bases)
-        put(state(),ns(c"BPStill"),num(0))
-    }
+    followLive(d.screens,backdrop,shown,live,settled)
 }
 test "the sheet dims tiles below the focused window and leaves others clear" {
     let area = Box { x:0.0,y:33.0,w:1000.0,h:800.0 }
@@ -242,97 +222,4 @@ test "settled 75 percent column leaves matching visible strips" {
     assert pieces.len() == 2
     assert pieces[0].x == 0.0 && pieces[0].w == 189.0
     assert pieces[1].x == 1323.0 && pieces[1].w == 189.0
-}
-
-priv fn startLive() needs { Mac } {
-    assert Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bpCapture:"),Mac.symbol(-2,c"bp_capture"),c"v@:@")
-    assert Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bpDisplay:"),Mac.symbol(-2,c"bp_display"),c"v@:@")
-    put(state(),ns(c"BPWorker"),Mac.auto(get(Mac.cls(c"NSOperationQueue"),c"new")))
-    setFlag(c"BPLive",disabled(c"LiveComposite") && Mac.canCapture())
-}
-priv fn sampleLive() needs { Mac } {
-    if !flag(c"BPLive") || flag(c"BPBusy") { return }
-    let jobs = field(state(),c"BPBases")
-    if get(jobs,c"count")>0 { jobs = Mac.auto(Mac.retain(jobs)); put(state(),ns(c"BPBases"),array()) } else { jobs = field(state(),c"BPRegions") }
-    if get(jobs,c"count") == 0 { return }
-    setFlag(c"BPBusy",true)
-    let op = Mac.triple(get(Mac.cls(c"NSInvocationOperation"),c"alloc"),Mac.sel(c"initWithTarget:selector:object:"),app(),Mac.sel(c"bpCapture:"),jobs)
-    let _ = send(field(state(),c"BPWorker"),c"addOperation:",Mac.auto(op))
-}
-
-@export("bp_capture")
-pub fn captureRegions(sender:u64,_action:u64,jobs:u64) {
-    provide { Mac } {
-        let pool = Mac.pool()
-        defer Mac.drain(pool)
-        let frames = dict()
-        put(frames,ns(c"jobs"),jobs)
-        for i in 0..get(jobs,c"count") {
-            let job = send(jobs,c"objectAtIndex:",i)
-            let b = Mac.frame(field(job,c"rect"),Mac.sel(c"rectValue"))
-            let image = Mac.composite(b,field(job,c"ids"),16)
-            if image != 0 {
-                if b.w*b.h<=1000000.0 {
-                    let pixels = Mac.pixels(Mac.provider(image))
-                    if pixels != 0 {
-                        let same = send(pixels,c"isEqualToData:",field(job,c"previous")) != 0
-                        put(job,ns(c"previous"),pixels)
-                        Mac.release(pixels)
-                        if same { Mac.release(image); continue }
-                    }
-                }
-                put(frames,num(i),image)
-                Mac.release(image)
-            }
-        }
-        let _ = Mac.triple(sender,Mac.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"),Mac.sel(c"bpDisplay:"),frames,0)
-    }
-}
-
-@export("bp_display")
-pub fn displayRegions(_sender:u64,_action:u64,frames:u64) {
-    provide { Mac } {
-        setFlag(c"BPBusy",false)
-        let jobs = field(frames,c"jobs")
-        let first = get(jobs,c"firstObject")
-        let whole = field(first,c"strip") == field(first,c"layer")
-        if !flag(c"BPLive") || (!whole && jobs != field(state(),c"BPRegions")) { return }
-        if get(frames,c"count") == 1 {
-            let still = get(field(state(),c"BPStill"),c"unsignedLongLongValue")
-            put(state(),ns(c"BPStill"),num(std.num.min(still+1,8)))
-            return
-        }
-        put(state(),ns(c"BPStill"),num(0))
-        let transaction = Mac.cls(c"CATransaction")
-        let _ = get(transaction,c"begin")
-        let _ = send(transaction,c"setDisableActions:",1)
-        for i in 0..get(jobs,c"count") {
-            let image = send(frames,c"objectForKey:",num(i))
-            if image == 0 { continue }
-            let job = send(jobs,c"objectAtIndex:",i)
-            let holder = field(job,c"layer")
-            let b = Mac.frame(field(job,c"frame"),Mac.sel(c"rectValue"))
-            let strip = field(job,c"strip")
-            if whole {
-                let _ = send(send(get(get(holder,c"superlayer"),c"sublayers"),c"objectAtIndex:",1),c"setSublayers:",0)
-            } else if strip == 0 {
-                strip = plainLayer()
-                let _ = send(holder,c"addSublayer:",strip)
-                put(job,ns(c"strip"),strip)
-            }
-            let _ = Mac.rect(strip,Mac.sel(c"setFrame:"),b)
-            let _ = send(strip,c"setContents:",image)
-        }
-        let _ = get(transaction,c"commit")
-    }
-}
-
-priv fn liveDelay(still:u64) -> f64 {
-    if still>=8 { 0.5 } else { 0.125 }
-}
-
-test "unchanged backgrounds back off after one second" {
-    assert liveDelay(0) == 0.125
-    assert liveDelay(7) == 0.125
-    assert liveDelay(8) == 0.5
 }
