@@ -1,7 +1,7 @@
 namespace bloodpane
 
 priv fn binding(k:u64) -> bool {
-    for key in [4u64,38,40,37,16,32,34,31,45,46,3,8,9,35,36,53,33,30,43,47,5,51] {
+    for key in [4u64,38,40,37,16,32,34,31,45,46,3,8,9,35,36,53,33,30,43,47,5,51,49,41] {
         if k == key { return true }
     }
     false
@@ -22,10 +22,23 @@ priv fn handleInput(kind:u32,e:u64) -> u64 needs { Mac } {
             post(if hyper { 110 } else { 111 })
         }
     }
+    if flag(c"BPMapOpen") {
+        let command = !hyper && (Mac.flags(e) & 0x100000) != 0
+        if kind == 10 {
+            let k = Mac.field(e,9).to_u64()
+            if command || (hyper && k == 49) { if Mac.field(e,8) == 0 { post(20053) } } else { post(20000+k) }
+        }
+        if kind == 10 || kind == 11 { return if command { e } else { 0 } }
+        if kind == 1 || kind == 2 || kind == 6 {
+            let _ = send(queue(),c"addObject:",send(Mac.cls(c"NSEvent"),c"eventWithCGEvent:",e))
+            return 0
+        }
+        if kind == 3 || kind == 4 || kind == 7 || kind == 22 { return 0 }
+    }
     if kind == 10 || kind == 11 {
         let k = Mac.field(e,9).to_u64()
         if hyper && binding(k) {
-            if kind == 10 { post(k) }
+            if kind == 10 && ((k != 49 && k != 41) || Mac.field(e,8) == 0) { post(k) }
             return 0
         }
         if kind == 11 && (Mac.flags(e) & 0x100000) != 0 { post(112) }

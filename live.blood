@@ -8,6 +8,7 @@ priv fn startLive() needs { Mac } {
     assert Mac.method(target,Mac.sel(c"bpWindows:"),Mac.symbol(-2,c"bp_windows"),c"v@:@")
     put(state(),ns(c"BPStreams"),dict())
     put(state(),ns(c"BPShare"),dict())
+    put(state(),ns(c"BPThumbs"),dict())
     let memory = send(Mac.cls(c"NSMutableData"),c"dataWithLength:",48)
     let base = get(memory,c"mutableBytes")
     let _ = Mac.store(base,[Mac.symbol(-2,c"_NSConcreteGlobalBlock"),0x10000000,Mac.symbol(-2,c"bp_found"),base+32,0,32],48)
@@ -147,7 +148,7 @@ pub fn windowsFound(_sender:u64,_action:u64,content:u64) {
             let window = send(list,c"objectAtIndex:",i)
             put(share,num(get(window,c"windowID")%0x100000000),window)
         }
-        let keys = get(streams(),c"allKeys")
+        let keys = send(get(streams(),c"allKeys"),c"arrayByAddingObjectsFromArray:",get(thumbs(),c"allKeys"))
         for i in 0..get(keys,c"count") {
             let id = num(get(send(keys,c"objectAtIndex:",i),c"unsignedLongLongValue")%0x100000000)
             if send(share,c"objectForKey:",id) == 0 { put(share,id,get(Mac.cls(c"NSNull"),c"null")) }
@@ -160,10 +161,12 @@ pub fn windowsFound(_sender:u64,_action:u64,content:u64) {
 }
 
 priv fn owner(stream:u64) -> u64 needs { Mac } {
-    let all = get(streams(),c"allValues")
-    for i in 0..get(all,c"count") {
-        let entry = send(all,c"objectAtIndex:",i)
-        if field(entry,c"stream") == stream { return entry }
+    for group in [streams(),thumbs()] {
+        let all = get(group,c"allValues")
+        for i in 0..get(all,c"count") {
+            let entry = send(all,c"objectAtIndex:",i)
+            if field(entry,c"stream") == stream { return entry }
+        }
     }
     0
 }

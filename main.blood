@@ -141,6 +141,7 @@ priv fn setup() -> u64 needs { Mac } {
     let _ = send(menu,c"setAutoenablesItems:",0)
     let _ = send(item,c"setMenu:",menu)
     let _ = menuItem(menu,c"Pause Bloodpane",100)
+    let _ = menuItem(menu,c"Window Overview",49)
     let _ = menuItem(menu,c"Undo Layout Change",51)
     let _ = menuItem(menu,c"Restore Windows",53)
     let _ = menuItem(menu,c"Float This Window",9)
@@ -244,9 +245,9 @@ priv fn guide() -> u64 needs { Mac } {
     let _ = Mac.real(layer,Mac.sel(c"setCornerRadius:"),16.0)
     let tint = Mac.tint(Mac.cls(c"NSColor"),Mac.sel(c"colorWithWhite:alpha:"),0.065,0.78)
     let _ = send(layer,c"setBackgroundColor:",get(tint,c"CGColor"))
-    let keys = [ns(c"H  L"),ns(c"J  K"),ns(c"Y  O"),ns(c"U  I"),ns(c"N  M"),ns(c"F"),ns(c"↩"),ns(c"C"),ns(c"[  ]"),ns(c",  ."),ns(c"V"),ns(c"P"),ns(c"G"),ns(c"Esc"),ns(c"Drag"),ns(c"⌫")]
-    let labels = [ns(c"Previous / next"),ns(c"Down / up"),ns(c"Move left / right"),ns(c"Stack / unstack"),ns(c"Narrow / widen"),ns(c"Fill window"),ns(c"Pair windows"),ns(c"Carousel"),ns(c"Focus display"),ns(c"Send to display"),ns(c"Float window"),ns(c"Float app"),ns(c"Transparency"),ns(c"Restore windows"),ns(c"Move / resize"),ns(c"Undo layout change")]
-    for i in 0u64..16 {
+    let keys = [ns(c"H  L"),ns(c"J  K"),ns(c"Y  O"),ns(c"U  I"),ns(c"N  M"),ns(c"F"),ns(c"↩"),ns(c"C"),ns(c"[  ]"),ns(c",  ."),ns(c"V"),ns(c"P"),ns(c"G"),ns(c"Esc"),ns(c"Drag"),ns(c"⌫"),ns(c"Space"),ns(c";")]
+    let labels = [ns(c"Previous / next"),ns(c"Down / up"),ns(c"Move left / right"),ns(c"Stack / unstack"),ns(c"Narrow / widen"),ns(c"Fill window"),ns(c"Pair windows"),ns(c"Carousel"),ns(c"Focus display"),ns(c"Send to display"),ns(c"Float window"),ns(c"Float app"),ns(c"Transparency"),ns(c"Restore windows"),ns(c"Move / resize"),ns(c"Undo layout change"),ns(c"Window overview"),ns(c"Previous window")]
+    for i in 0u64..18 {
         let x = 20.0+(i/6).to_f64()*201.0
         let y = 132.0-(i%6).to_f64()*23.0
         for part in 0u64..2 {
@@ -351,11 +352,14 @@ priv fn run(menu:u64) needs { Mac } {
     let snap:f64 = 0.0
     let position:f64 = 0.0
     let g = Gesture { drag:0,origin:Point { x:0.0,y:0.0 },frame:d.screens[0],touches:false,pinch:0.0,last:0.0 }
+    let map = closedMap()
+    let recent = Recent { ids:[],current:0,since:0.0 }
     updateMenu(menu,mut d)
     while true {
         let pool = Mac.pool()
         defer Mac.drain(pool)
         let now = Mac.time()
+        follow(mut recent,d.front,now,false)
         if snap == 0.0 && now>=refresh && motion == 0.0 && g.drag == 0 {
             refresh = now + if tap == 0 || d.paused || idle { 1.5 } else { 0.7 }
             if tap == 0 && Mac.trust() {
@@ -376,7 +380,11 @@ priv fn run(menu:u64) needs { Mac } {
                     hideVeils()
                     reconnect(mut d)
                 } else { changed = false }
-                if scan(mut d) || changed {
+                let moved = scan(mut d) || changed
+                if map.open {
+                    if changed || (d.front != 0 && d.front != map.front) { closeMap(mut map) } else if moved { drawMap(d,mut map) } else { streamMap(map) }
+                }
+                if moved {
                     fraction = 0.0
                     trail = 0.0
                     arrange(mut d)
@@ -407,8 +415,13 @@ priv fn run(menu:u64) needs { Mac } {
                 }
                 continue
             }
-            let k = if send(msg,c"isKindOfClass:",Mac.cls(c"NSNumber")) != 0 { get(msg,c"unsignedLongLongValue") } else { gesture(mut d,mut g,msg) }
+            let k = if send(msg,c"isKindOfClass:",Mac.cls(c"NSNumber")) != 0 { get(msg,c"unsignedLongLongValue") } else if map.open { mapPointer(d,mut map,msg) } else { gesture(mut d,mut g,msg) }
+            if k>=20000 && k<21000 { k = if map.open { mapKey(d,mut map,k-20000) } else { 0 } }
             if k == 0 { continue }
+            if map.open && (k == 49 || k == 41 || k == 53 || k == 100 || k == 104 || k == 108 || k>=0x100000000) {
+                closeMap(mut map)
+                if k == 49 { continue }
+            }
             if k == 104 { releaseAll(mut d); save(d); return }
             if k == 103 { request(); continue }
             if k == 106 || k == 133 {
@@ -456,9 +469,10 @@ priv fn run(menu:u64) needs { Mac } {
             }
             if k == 111 { hint = 0.0; let _ = send(hud,c"orderOut:",0); continue }
             if d.paused || tap == 0 { continue }
-            if k == 110 { if !disabled(c"HideGuide") { hint = now+0.27 }; continue }
+            if k == 110 { if !map.open && !disabled(c"HideGuide") { hint = now+0.27 }; continue }
             if k == 112 {
                 refresh = std.num.min(refresh,now+0.08)
+                streamMap(map)
                 if motion == 0.0 && !idle { glass(d,Mac.auto(Mac.list(1,0)),true) }
                 continue
             }
@@ -497,6 +511,31 @@ priv fn run(menu:u64) needs { Mac } {
                 snap = 0.0
                 moved = false
             }
+            if k == 49 {
+                hint = 0.0
+                let _ = send(hud,c"orderOut:",0)
+                openMap(d,mut map)
+                continue
+            }
+            if k == 41 {
+                let open = Vec.new<u64>()
+                for w in d.windows { open.push(w.id) }
+                let id = earlier(recent,open)
+                if id == 0 { continue }
+                follow(mut recent,id,now,true)
+                k = 0x100000000+id
+            }
+            if k>=0x100000000 {
+                let i = index(d,k-0x100000000)
+                if i == d.windows.len() { continue }
+                if d.windows[i].floating {
+                    d.front = d.windows[i].id
+                    raiseWindow(d,d.front)
+                    updateMenu(menu,mut d)
+                    settle = Mac.time()+0.10
+                    continue
+                }
+            }
             let resumed = idle
             if idle { idle = false; let _ = scan(mut d) }
             if k == 51 && !resumed && d.past.is_empty() { continue }
@@ -514,7 +553,20 @@ priv fn run(menu:u64) needs { Mac } {
                 }
             }
             let before = shot(d,k)
-            if k != 51 { dispatch(mut d,k) } else if !resumed { undo(mut d) }
+            if k == 135 {
+                let i = index(d,map.held)
+                let to = index(d,map.onto)
+                if i<d.windows.len() && to<d.windows.len() {
+                    let screen = d.windows[to].screen
+                    if carry(mut d.strips,d.windows[i].screen,screen,map.held,map.onto,map.after) { d.windows[i].screen = screen }
+                }
+                map.held = 0
+                let f = index(d,d.front)
+                if f<d.windows.len() && !d.windows[f].floating {
+                    d.active = d.windows[f].screen
+                    focus(mut d.strips[d.active],d.front)
+                }
+            } else if k != 51 { dispatch(mut d,k) } else if !resumed { undo(mut d) }
             remember(mut d)
             if k != 51 && k != 131 && k != 35 && (!alike(before.homes,d.homes) || before.floating != floatingIds(d)) { record(mut d.past,before) }
             if get(hud,c"isVisible") != 0 { showGuide(hud,d.active) }
@@ -529,6 +581,7 @@ priv fn run(menu:u64) needs { Mac } {
                 if !chained { raiseWindow(d,d.front); activate = false }
             }
             updateMenu(menu,mut d)
+            if map.open { drawMap(d,mut map) }
         }
         if moved {
             pan(mut d,position)

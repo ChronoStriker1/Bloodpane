@@ -74,7 +74,7 @@ priv fn actions() -> u64 needs { Mac } {
         [ns(c"toggle_carousel"),8],[ns(c"toggle_float"),9],[ns(c"toggle_app_float"),35],
         [ns(c"previous_display"),33],[ns(c"next_display"),30],[ns(c"send_previous"),43],[ns(c"send_next"),47],
         [ns(c"toggle_live_background"),106],[ns(c"toggle_default_carousel"),131],[ns(c"open_settings"),108],[ns(c"request_accessibility"),103],[ns(c"quit"),104],
-        [ns(c"toggle_glass"),5],[ns(c"toggle_guide"),102],[ns(c"toggle_pause"),100],[ns(c"restore"),53],[ns(c"undo"),51],[ns(c"toggle_open_at_login"),132]
+        [ns(c"toggle_glass"),5],[ns(c"toggle_guide"),102],[ns(c"toggle_pause"),100],[ns(c"restore"),53],[ns(c"undo"),51],[ns(c"overview"),49],[ns(c"previous_window"),41],[ns(c"toggle_open_at_login"),132]
     ] { put(keys,pair[0],num(pair[1])) }
     keys
 }
@@ -109,6 +109,7 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         put(info,ns(c"animationMilliseconds"),num(preference(121)))
         put(info,ns(c"scrollSensitivityPercent"),num(preference(122)))
         put(info,ns(c"openAtLogin"),boolean(loginStatus() == 1))
+        put(info,ns(c"overview"),boolean(flag(c"BPMapOpen")))
         put(info,ns(c"liveBackground"),boolean(flag(c"BPLive")))
         put(info,ns(c"floatingApps"),rules())
         put(info,ns(c"accessibility"),boolean(Mac.trust()))

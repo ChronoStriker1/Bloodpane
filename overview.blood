@@ -1,0 +1,439 @@
+namespace bloodpane
+
+@derive(Copy)
+priv struct Cell { top:u64, bottom:u64, w:f64, h:f64, group:u64 }
+@derive(Copy)
+priv struct Spot { id:u64, rect:Box, group:u64 }
+priv struct Map { open:bool, screen:u64, front:u64, pick:u64, spots:Vec<Spot>, held:u64, from:Point, moving:bool, onto:u64, after:bool }
+priv struct Recent { ids:Vec<u64>, current:u64, since:f64 }
+
+priv fn closedMap() -> Map {
+    Map { open:false,screen:0,front:0,pick:0,spots:[],held:0,from:Point { x:0.0,y:0.0 },moving:false,onto:0,after:false }
+}
+priv fn floatingGroup() -> u64 { 1000 }
+priv fn captionHeight() -> f64 { 26.0 }
+
+priv fn flow(cells:[Cell],area:Box) -> Vec<Spot> {
+    let gap = 28.0
+    let room = area.w-96.0
+    let tall = area.h-112.0
+    let percent = 60u64
+    while true {
+        let scale = percent.to_f64()/100.0
+        let widths = Vec.new<f64>()
+        let heights = Vec.new<f64>()
+        let lines = Vec.new<u64>()
+        let fits = true
+        for i in 0..cells.len() {
+            let c = cells[i]
+            let w = c.w*scale
+            let h = c.h*scale+captionHeight()
+            if w>room { fits = false }
+            let n = widths.len()
+            if n == 0 || cells[i-1].group != c.group || widths[n-1]+gap+w>room {
+                widths.push(w)
+                heights.push(h)
+                n += 1
+            } else {
+                widths[n-1] += gap+w
+                heights[n-1] = std.num.max(heights[n-1],h)
+            }
+            lines.push(n-1)
+        }
+        let total = -gap
+        for h in heights { total += h+gap }
+        if (fits && total<=tall) || percent<=3 {
+            let spots = Vec.new<Spot>()
+            let y = area.y+(area.h-total)/2.0
+            let x = 0.0
+            for i in 0..cells.len() {
+                let c = cells[i]
+                if i == 0 || lines[i] != lines[i-1] {
+                    if i>0 { y += heights[lines[i-1]]+gap }
+                    x = area.x+(area.w-widths[lines[i]])/2.0
+                }
+                let b = Box { x:x,y:y,w:c.w*scale,h:c.h*scale }
+                if c.bottom != 0 { b.h = (b.h-captionHeight())/2.0 }
+                spots.push(Spot { id:c.top,rect:b,group:c.group })
+                if c.bottom != 0 {
+                    b.y += b.h+captionHeight()
+                    spots.push(Spot { id:c.bottom,rect:b,group:c.group })
+                }
+                x += c.w*scale+gap
+            }
+            return spots
+        }
+        percent -= 1
+    }
+    []
+}
+
+priv fn middle(b:Box) -> Point { Point { x:b.x+b.w/2.0,y:b.y+b.h/2.0 } }
+priv fn stride(spots:[Spot],pick:u64,key:u64) -> u64 {
+    if key == 123 || key == 4 { return if pick>0 { pick-1 } else { 0 } }
+    if key == 124 || key == 37 || key == 48 { return std.num.min(pick+1,spots.len()-1) }
+    let up = key == 126 || key == 40
+    let from = middle(spots[pick].rect)
+    let best = pick
+    let cost = 1000000.0
+    for i in 0..spots.len() {
+        let p = middle(spots[i].rect)
+        let dy = if up { from.y-p.y } else { p.y-from.y }
+        if dy<=1.0 { continue }
+        let dx = if p.x>from.x { p.x-from.x } else { from.x-p.x }
+        if dy*3.0+dx<cost { cost = dy*3.0+dx; best = i }
+    }
+    best
+}
+priv fn digit(key:u64) -> u64 {
+    let keys = [18u64,19,20,21,23,22,26,28,25]
+    for i in 0..keys.len() { if keys[i] == key { return i+1 } }
+    0
+}
+priv fn under(spots:[Spot],p:Point) -> u64 {
+    for i in 0..spots.len() {
+        let b = spots[i].rect
+        if p.x>=b.x && p.x<b.x+b.w && p.y>=b.y && p.y<b.y+b.h+captionHeight() { return i }
+    }
+    spots.len()
+}
+priv fn carry(mut strips:Vec<Strip>,from:u64,to:u64,id:u64,onto:u64,after:bool) -> bool {
+    if id == onto || locate(strips[to],onto) == strips[to].columns.len() || locate(strips[from],id) == strips[from].columns.len() { return false }
+    let old = strips[from].columns[locate(strips[from],id)]
+    remove(mut strips[from],id)
+    let slot = locate(strips[to],onto)+if after { 1 } else { 0 }
+    insert(mut strips[to],id,slot)
+    strips[to].columns[slot].width = old.width
+    strips[to].columns[slot].full = old.full && old.bottom == 0
+    true
+}
+
+priv fn follow(mut r:Recent,id:u64,now:f64,firm:bool) {
+    if id == 0 || id == r.current { return }
+    let kept = Vec.new<u64>()
+    let stayed = r.current != 0 && (firm || now-r.since>=0.4)
+    for old in r.ids { if old != id && (old != r.current || !stayed) { kept.push(old) } }
+    if stayed { kept.push(r.current) }
+    r.ids = kept
+    r.current = id
+    r.since = now
+}
+priv fn earlier(r:Recent,open:[u64]) -> u64 {
+    let best = 0u64
+    for id in r.ids { if id != r.current && has(open,id) { best = id } }
+    best
+}
+
+priv fn cells(d:Desktop) -> Vec<Cell> needs { Mac } {
+    let result = Vec.new<Cell>()
+    for s in 0..d.strips.len() {
+        let f = d.screens[s]
+        for i in 0..d.strips[s].columns.len() {
+            let c = d.strips[s].columns[i]
+            result.push(Cell { top:c.top,bottom:c.bottom,w:columnWidth(d.strips[s],i,f),h:f.h,group:s })
+        }
+    }
+    for w in d.windows {
+        if !w.floating { continue }
+        let b = bounds(w.ax)
+        if b.w>0.0 && b.h>0.0 { result.push(Cell { top:w.id,bottom:0,w:b.w,h:b.h,group:floatingGroup() }) }
+    }
+    result
+}
+
+priv fn thumbs() -> u64 needs { Mac } { field(state(),c"BPThumbs") }
+priv fn mapPanel() -> u64 needs { Mac } {
+    let panel = field(state(),c"BPMap")
+    if panel != 0 { return panel }
+    panel = Mac.panel(get(Mac.cls(c"NSPanel"),c"alloc"),Mac.sel(c"initWithContentRect:styleMask:backing:defer:"),Box { x:0.0,y:0.0,w:100.0,h:100.0 },128,2,false)
+    let _ = send(panel,c"setLevel:",24)
+    let _ = send(panel,c"setHidesOnDeactivate:",0)
+    let _ = send(panel,c"setOpaque:",0)
+    let _ = send(panel,c"setHasShadow:",0)
+    let _ = send(panel,c"setAnimationBehavior:",2)
+    let _ = send(panel,c"setCollectionBehavior:",72)
+    let _ = send(panel,c"setBackgroundColor:",get(Mac.cls(c"NSColor"),c"clearColor"))
+    put(state(),ns(c"BPMap"),panel)
+    Mac.release(panel)
+    panel
+}
+priv fn around(b:Box,by:f64) -> Box { Box { x:b.x-by,y:b.y-by,w:b.w+by*2.0,h:b.h+by*2.0 } }
+priv fn caption(view:u64,text:u64,frame:Box,bold:bool) -> u64 needs { Mac } {
+    let label = textLabel(text,frame)
+    let _ = send(label,c"setFont:",Mac.real(Mac.cls(c"NSFont"),Mac.sel(if bold { c"boldSystemFontOfSize:" } else { c"systemFontOfSize:" }),13.0))
+    let _ = send(label,c"setTextColor:",get(Mac.cls(c"NSColor"),c"whiteColor"))
+    let _ = send(label,c"setLineBreakMode:",4)
+    let _ = send(view,c"addSubview:",label)
+    label
+}
+
+priv fn drawMap(d:Desktop,mut m:Map) needs { Mac } {
+    let chosen = if m.pick<m.spots.len() { m.spots[m.pick].id } else { m.front }
+    let area = d.screens[m.screen]
+    m.spots = flow(cells(d),area)
+    if m.spots.is_empty() { closeMap(mut m); return }
+    m.pick = 0
+    for i in 0..m.spots.len() { if m.spots[i].id == chosen { m.pick = i } }
+    let transaction = Mac.cls(c"CATransaction")
+    let _ = get(transaction,c"begin")
+    let _ = send(transaction,c"setDisableActions:",1)
+    let panel = mapPanel()
+    let height = Mac.frame(get(get(Mac.cls(c"NSScreen"),c"screens"),c"firstObject"),Mac.sel(c"frame")).h
+    Mac.windowFrame(panel,Mac.sel(c"setFrame:display:"),Box { x:area.x,y:height-area.y-area.h,w:area.w,h:area.h },false)
+    let view = Mac.auto(Mac.rect(get(Mac.cls(c"NSView"),c"alloc"),Mac.sel(c"initWithFrame:"),Box { x:0.0,y:0.0,w:area.w,h:area.h }))
+    let _ = send(view,c"setWantsLayer:",1)
+    let root = get(view,c"layer")
+    let _ = send(root,c"setBackgroundColor:",gray(0.045,0.86))
+    let old = thumbs()
+    let fresh = dict()
+    let tiles = dict()
+    for i in 0..m.spots.len() {
+        let s = m.spots[i]
+        let w = d.windows[index(d,s.id)]
+        let key = num(s.id)
+        let entry = send(old,c"objectForKey:",key)
+        if entry == 0 {
+            entry = dict()
+            let layer = plainLayer()
+            let _ = send(layer,c"setContentsGravity:",ns(c"resizeAspectFill"))
+            put(entry,ns(c"layer"),layer)
+        }
+        put(entry,ns(c"width"),num(s.rect.w.to_u64()))
+        put(entry,ns(c"height"),num(s.rect.h.to_u64()))
+        put(fresh,key,entry)
+        let tile = plainLayer()
+        let _ = Mac.rect(tile,Mac.sel(c"setFrame:"),inside(s.rect,area))
+        let _ = Mac.real(tile,Mac.sel(c"setCornerRadius:"),8.0)
+        let _ = send(tile,c"setMasksToBounds:",1)
+        let _ = send(tile,c"setBackgroundColor:",gray(0.16,1.0))
+        let icon = get(w.app,c"icon")
+        let big = plainLayer()
+        let side = std.num.min(64.0,std.num.min(s.rect.w,s.rect.h)*0.6)
+        let _ = Mac.rect(big,Mac.sel(c"setFrame:"),Box { x:(s.rect.w-side)/2.0,y:(s.rect.h-side)/2.0,w:side,h:side })
+        let _ = send(big,c"setContents:",icon)
+        let _ = send(tile,c"addSublayer:",big)
+        let picture = field(entry,c"layer")
+        let _ = Mac.rect(picture,Mac.sel(c"setFrame:"),Box { x:0.0,y:0.0,w:s.rect.w,h:s.rect.h })
+        let _ = send(tile,c"addSublayer:",picture)
+        let _ = send(root,c"addSublayer:",tile)
+        put(tiles,key,tile)
+        let row = inside(Box { x:s.rect.x,y:s.rect.y+s.rect.h+5.0,w:s.rect.w,h:18.0 },area)
+        let x = row.x
+        if i<9 {
+            let _ = caption(view,get(num(i+1),c"stringValue"),Box { x:x,y:row.y,w:14.0,h:18.0 },true)
+            x += 16.0
+        }
+        let small = plainLayer()
+        let _ = Mac.rect(small,Mac.sel(c"setFrame:"),Box { x:x,y:row.y+1.0,w:16.0,h:16.0 })
+        let _ = send(small,c"setContents:",icon)
+        let _ = send(root,c"addSublayer:",small)
+        x += 20.0
+        let title = attr(w.ax,c"AXTitle")
+        if get(title,c"length") == 0 { title = get(w.app,c"localizedName") }
+        if row.x+row.w-x>12.0 && title != 0 { let _ = caption(view,title,Box { x:x,y:row.y,w:row.x+row.w-x,h:18.0 },false) }
+    }
+    let gone = get(old,c"allKeys")
+    for i in 0..get(gone,c"count") {
+        let key = send(gone,c"objectAtIndex:",i)
+        if send(fresh,c"objectForKey:",key) == 0 { halt(send(old,c"objectForKey:",key)) }
+    }
+    put(state(),ns(c"BPThumbs"),fresh)
+    put(state(),ns(c"BPTiles"),tiles)
+    let ring = plainLayer()
+    let _ = Mac.real(ring,Mac.sel(c"setCornerRadius:"),12.0)
+    let _ = Mac.real(ring,Mac.sel(c"setBorderWidth:"),4.0)
+    let _ = send(ring,c"setBorderColor:",cgColor(c"systemRedColor"))
+    let _ = send(root,c"addSublayer:",ring)
+    put(state(),ns(c"BPRing"),ring)
+    let mark = plainLayer()
+    let _ = Mac.real(mark,Mac.sel(c"setCornerRadius:"),3.0)
+    let _ = send(mark,c"setBackgroundColor:",cgColor(c"systemRedColor"))
+    let _ = send(mark,c"setHidden:",1)
+    let _ = send(root,c"addSublayer:",mark)
+    put(state(),ns(c"BPMark"),mark)
+    let hint = caption(view,ns(c"Return or a number opens a window. Drag to reorder. Escape closes."),Box { x:0.0,y:16.0,w:area.w,h:18.0 },false)
+    let _ = send(hint,c"setAlignment:",1)
+    showPick(m,area)
+    let _ = send(panel,c"setContentView:",view)
+    let _ = get(transaction,c"commit")
+    streamMap(m)
+}
+priv fn showPick(m:Map,area:Box) needs { Mac } {
+    let _ = Mac.rect(field(state(),c"BPRing"),Mac.sel(c"setFrame:"),inside(around(m.spots[m.pick].rect,7.0),area))
+}
+priv fn streamMap(m:Map) needs { Mac } {
+    if !m.open || !Mac.canCapture() { return }
+    for s in m.spots { begin(send(thumbs(),c"objectForKey:",num(s.id)),s.id,m.screen) }
+}
+priv fn openMap(d:Desktop,mut m:Map) needs { Mac } {
+    m = closedMap()
+    m.open = true
+    m.screen = d.active
+    m.front = d.front
+    drawMap(d,mut m)
+    if !m.open { return }
+    setFlag(c"BPMapOpen",true)
+    let panel = mapPanel()
+    let _ = Mac.real(panel,Mac.sel(c"setAlphaValue:"),0.0)
+    let _ = get(panel,c"orderFrontRegardless")
+    let shown = if preference(121) == 0 { panel } else { get(panel,c"animator") }
+    let _ = Mac.real(shown,Mac.sel(c"setAlphaValue:"),1.0)
+}
+priv fn closeMap(mut m:Map) needs { Mac } {
+    setFlag(c"BPMapOpen",false)
+    m.open = false
+    m.held = 0
+    let _ = send(mapPanel(),c"orderOut:",0)
+    let list = get(thumbs(),c"allValues")
+    for i in 0..get(list,c"count") { halt(send(list,c"objectAtIndex:",i)) }
+    put(state(),ns(c"BPThumbs"),dict())
+    put(state(),ns(c"BPTiles"),dict())
+}
+
+priv fn mapKey(d:Desktop,mut m:Map,key:u64) -> u64 needs { Mac } {
+    let n = digit(key)
+    if key == 53 { closeMap(mut m); return 0 }
+    if key == 36 || key == 76 || key == 49 || (n>0 && n<=m.spots.len()) {
+        let id = m.spots[if n>0 { n-1 } else { m.pick }].id
+        closeMap(mut m)
+        return 0x100000000+id
+    }
+    for arrow in [123u64,124,125,126,4,37,38,40,48] {
+        if key == arrow {
+            m.pick = stride(m.spots,m.pick,key)
+            showPick(m,d.screens[m.screen])
+        }
+    }
+    0
+}
+priv fn mapPointer(d:Desktop,mut m:Map,event:u64) -> u64 needs { Mac } {
+    let kind = get(event,c"type")
+    let p = Mac.point(get(event,c"CGEvent"))
+    let area = d.screens[m.screen]
+    if kind == 1 {
+        let i = under(m.spots,p)
+        if i == m.spots.len() { closeMap(mut m); return 0 }
+        m.pick = i
+        m.held = m.spots[i].id
+        m.from = p
+        m.moving = false
+        m.onto = 0
+        showPick(m,area)
+        return 0
+    }
+    if m.held == 0 { return 0 }
+    let spot = m.spots[m.pick]
+    let dx = p.x-m.from.x
+    let dy = p.y-m.from.y
+    if kind == 6 {
+        if dx*dx+dy*dy>64.0 && spot.group != floatingGroup() { m.moving = true }
+        if !m.moving { return 0 }
+        let transaction = Mac.cls(c"CATransaction")
+        let _ = get(transaction,c"begin")
+        let _ = send(transaction,c"setDisableActions:",1)
+        let tile = send(field(state(),c"BPTiles"),c"objectForKey:",num(spot.id))
+        let b = spot.rect
+        b.x += dx
+        b.y += dy
+        let _ = Mac.rect(tile,Mac.sel(c"setFrame:"),inside(b,area))
+        let _ = Mac.real(tile,Mac.sel(c"setZPosition:"),10.0)
+        let _ = Mac.rect(field(state(),c"BPRing"),Mac.sel(c"setFrame:"),inside(around(b,7.0),area))
+        let _ = Mac.real(field(state(),c"BPRing"),Mac.sel(c"setZPosition:"),10.0)
+        let i = under(m.spots,p)
+        m.onto = 0
+        if i<m.spots.len() && i != m.pick && m.spots[i].group != floatingGroup() {
+            let t = m.spots[i].rect
+            m.onto = m.spots[i].id
+            m.after = p.x>=t.x+t.w/2.0
+            let _ = Mac.rect(field(state(),c"BPMark"),Mac.sel(c"setFrame:"),inside(Box { x:if m.after { t.x+t.w+11.0 } else { t.x-17.0 },y:t.y,w:6.0,h:t.h },area))
+        }
+        let _ = send(field(state(),c"BPMark"),c"setHidden:",if m.onto == 0 { 1 } else { 0 })
+        let _ = get(transaction,c"commit")
+        return 0
+    }
+    if kind == 2 {
+        if m.moving {
+            if m.onto != 0 { return 135 }
+            m.held = 0
+            drawMap(d,mut m)
+            return 0
+        }
+        closeMap(mut m)
+        return 0x100000000+spot.id
+    }
+    0
+}
+
+priv fn wide(id:u64) -> Cell { Cell { top:id,bottom:0,w:1350.0,h:1130.0,group:0 } }
+test "the overview fits every window on screen without overlaps" {
+    let area = Box { x:0.0,y:39.0,w:1800.0,h:1130.0 }
+    for count in 1u64..41 {
+        let list = Vec.new<Cell>()
+        for id in 1u64..count+1 {
+            let c = wide(id)
+            if id%4 == 0 { c.bottom = id+100 }
+            if id*4>count*3 { c.group = 1 }
+            list.push(c)
+        }
+        let spots = flow(list,area)
+        for i in 0..spots.len() {
+            let b = spots[i].rect
+            assert b.w>20.0 && b.h>10.0
+            assert b.x>=area.x && b.x+b.w<=area.x+area.w
+            assert b.y>=area.y && b.y+b.h+captionHeight()<=area.y+area.h
+            for j in 0..i {
+                let o = spots[j].rect
+                assert !overlaps(Box { x:b.x,y:b.y,w:b.w,h:b.h+captionHeight() },Box { x:o.x,y:o.y,w:o.w,h:o.h+captionHeight()-0.01 })
+            }
+        }
+    }
+}
+test "two windows share one centered line and a stack splits in half" {
+    let area = Box { x:0.0,y:0.0,w:1800.0,h:1200.0 }
+    let half = Cell { top:2,bottom:3,w:500.0,h:1000.0,group:0 }
+    let s = flow([Cell { top:1,bottom:0,w:1000.0,h:1000.0,group:0 },half],area)
+    assert s.len() == 3 && s[0].id == 1 && s[1].id == 2 && s[2].id == 3
+    assert s[0].rect.w == 600.0 && s[0].rect.h == 600.0 && s[0].rect.x == 436.0 && s[0].rect.y == 287.0
+    assert s[1].rect.x == 1064.0 && s[1].rect.h == 287.0 && s[2].rect.y == 600.0
+}
+test "overview arrows move between neighbors and lines" {
+    let spots = [
+        Spot { id:1,rect:Box { x:0.0,y:0.0,w:100.0,h:100.0 },group:0 },
+        Spot { id:2,rect:Box { x:120.0,y:0.0,w:100.0,h:100.0 },group:0 },
+        Spot { id:3,rect:Box { x:0.0,y:150.0,w:100.0,h:100.0 },group:1 },
+        Spot { id:4,rect:Box { x:120.0,y:150.0,w:100.0,h:100.0 },group:1 }
+    ]
+    assert stride(spots,0,123) == 0 && stride(spots,0,124) == 1 && stride(spots,3,124) == 3
+    assert stride(spots,1,125) == 3 && stride(spots,3,126) == 1 && stride(spots,1,126) == 1
+    assert digit(18) == 1 && digit(23) == 5 && digit(22) == 6 && digit(25) == 9 && digit(29) == 0
+    assert under(spots,Point { x:130.0,y:160.0 }) == 3 && under(spots,Point { x:110.0,y:50.0 }) == 4
+}
+test "dragging a column keeps its width and can leave a stack or change display" {
+    let a = strip()
+    for id in 1u64..5 { insert(mut a,id,id-1) }
+    a.columns[0].width = 40
+    let strips = Vec.new<Strip>()
+    strips.push(a)
+    strips.push(strip())
+    insert(mut strips[1],9,0)
+    assert carry(mut strips,0,0,1,3,true)
+    assert strips[0].columns[2].top == 1 && strips[0].columns[2].width == 40 && strips[0].columns[0].top == 2
+    assert carry(mut strips,0,1,1,9,false)
+    assert strips[0].columns.len() == 3 && strips[1].columns[0].top == 1 && strips[1].columns[0].width == 40
+    assert !carry(mut strips,0,0,2,2,true) && !carry(mut strips,0,0,2,77,true)
+    strips[0].columns[0].bottom = 8
+    assert carry(mut strips,0,0,8,2,false)
+    assert strips[0].columns[0].top == 8 && strips[0].columns[1].top == 2 && strips[0].columns[1].bottom == 0
+}
+test "the previous window toggles and ignores windows passed on the way" {
+    let r = Recent { ids:[],current:0,since:0.0 }
+    follow(mut r,1,0.0,false)
+    follow(mut r,2,5.0,false)
+    follow(mut r,3,5.2,false)
+    assert earlier(r,[1u64,2,3]) == 1
+    follow(mut r,1,6.0,true)
+    assert earlier(r,[1u64,2,3]) == 3
+    follow(mut r,3,6.1,true)
+    assert earlier(r,[1u64,2,3]) == 1
+    assert earlier(r,[2u64,3]) == 0
+}
