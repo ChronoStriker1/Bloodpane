@@ -52,6 +52,7 @@ These are the default keys. To change one, open the **Shortcuts** tab in **Setti
 | / | Start a new activity |
 | ; | Return to the previous window. Repeat to switch back |
 | Delete | Undo the last layout change |
+| S | Stash or recall a window |
 | Escape | Restore frames until the next layout command |
 
 ## Pairs
@@ -123,7 +124,7 @@ Choose **Settings…** from the menu. Changes apply and save immediately. Tabs g
 | Inactive window opacity | 0% to 100% in steps of 5 | 75% |
 | Live background | On or off | Off |
 | Hyper guide | On or off | On |
-| Keyboard shortcuts | Any key for each of the 27 actions | See [the table](#keyboard) |
+| Keyboard shortcuts | Any key for each of the 28 actions | See [the table](#keyboard) |
 | Open at login | On or off | Off |
 | App rules | Float, width, opacity and display for each app | iPhone Mirroring floats |
 
@@ -245,11 +246,15 @@ Actions enter the same queue as keyboard commands. Read the layout after the ani
 
 After building, run `python3 tests/mcp.py` to check the stdio protocol without moving windows. Run `uv run --python 3.11 --no-project --with pillow python3 tests/scene.py` on a Metal Mac to exercise the package parser and verify masked animation on the GPU.
 
+### Scheduling
+
+Wallpaper rules support independent day and night minutes and shuffle switches. Use a vertical bar between wallpaper IDs. Blank night minutes inherit the day interval. Timer-based Mirage imports read playlist hours, minutes and random order. Each shuffle cycle visits every entry once. Sunrise / sunset uses a local Core Location fix and falls back to macOS appearance until a fix is available. Location is kept in memory. The wallpaper_rules MCP tool exposes shuffle, nightShuffle, nightMinutes, phase (including solar), and solarReady.
+
 ### Window Inspector
 
 Select a window to see its Accessibility role and tracking status. Tile or float it once, or remember a rule for its app and exact title or role and identifier. An empty identifier matches the whole role. Title rules take precedence. Rules apply to the selected window and to windows as they enter management. Full-screen windows and modal dialogs are excluded.
 
-Stash minimizes one window until Recall or a normal quit. Pass-through leaves the selected Hyper shortcut to the foreground app. Optional Hyper-drag reorders tiles by dropping on the left or right half of a destination tile. Right-drag still resizes.
+Hyper-S (customizable) toggles the scratchpad. Stash minimizes one window until Recall or a normal quit. Pass-through leaves the selected Hyper shortcut to the foreground app. Optional Hyper-drag reorders tiles by dropping on the left or right half of a destination tile. Right-drag still resizes.
 
 Named layout profiles save the active layout. Restore matches surviving windows first, then other open windows from the same app. It preserves extra windows and supports Undo. Reusing a profile name replaces its snapshot. Triggers can match the connected displays alone or include the current Wi-Fi network. Wi-Fi triggers require macOS Location access.
 

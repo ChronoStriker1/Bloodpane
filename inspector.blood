@@ -45,9 +45,11 @@ priv fn inspectWindows() -> u64 needs { Mac } {
         put(layers,field(item,c"kCGWindowNumber"),field(item,c"kCGWindowLayer"))
     }
     let elements = dict()
+    let owners = dict()
     for i in 0..get(apps,c"count") {
         let a = send(apps,c"objectAtIndex:",i)
         if get(a,c"activationPolicy")>1 || get(a,c"processIdentifier") == get(get(Mac.cls(c"NSProcessInfo"),c"processInfo"),c"processIdentifier") || send(appKey(a),c"isEqual:",get(get(Mac.cls(c"NSBundle"),c"mainBundle"),c"bundleIdentifier")) != 0 || appKey(a) == 0 { continue }
+        put(owners,num(get(a,c"processIdentifier")),appKey(a))
         let owner = Mac.ax(Mac.pid(a,Mac.sel(c"processIdentifier")))
         if owner == 0 { continue }
         defer Mac.release(owner)
@@ -87,6 +89,21 @@ priv fn inspectWindows() -> u64 needs { Mac } {
             put(elements,num(id),el)
             let _ = send(rows,c"addObject:",row)
         }
+    }
+    for i in 0..get(visible,c"count") {
+        let item = send(visible,c"objectAtIndex:",i)
+        let id = field(item,c"kCGWindowNumber")
+        let key = send(owners,c"objectForKey:",field(item,c"kCGWindowOwnerPID"))
+        if key == 0 || count(item,c"kCGWindowLayer") != 0 || send(elements,c"objectForKey:",id) != 0 { continue }
+        let row = dict()
+        put(row,ns(c"id"),id)
+        put(row,ns(c"appID"),key)
+        put(row,ns(c"app"),words(read(field(item,c"kCGWindowOwnerName"))))
+        put(row,ns(c"title"),words(read(field(item,c"kCGWindowName"))))
+        put(row,ns(c"role"),ns(c"Window Server"))
+        put(row,ns(c"eligible"),boolean(false))
+        put(row,ns(c"status"),ns(c"No Accessibility window"))
+        let _ = send(rows,c"addObject:",row)
     }
     put(state(),ns(c"BPInspectElements"),elements)
     rows
@@ -163,7 +180,7 @@ priv fn describeWindow() needs { Mac } {
     let identifier = read(field(row,c"identifier"))
     let status = read(field(row,c"status"))
     let _ = send(toolPart(971),c"setStringValue:",words("$status   ·   $role   $identifier"))
-    for i in [952u64,953,955,956] { let _ = send(toolPart(i),c"setEnabled:",count(row,c"eligible")) }
+    for i in [952u64,953,955,956,960] { let _ = send(toolPart(i),c"setEnabled:",count(row,c"eligible")) }
 }
 priv fn toolList(view:u64,tag:u64,label:u64,top:f64,x:f64,w:f64) needs { Mac } {
     let list = Mac.auto(Mac.rect(get(Mac.cls(c"NSPopUpButton"),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(top,x,w,26.0)))
@@ -249,7 +266,7 @@ priv fn inspectAction(mut d:Desktop,tag:u64) -> bool needs { Mac } {
     let action = read(field(args,c"action"))
     let row = pickedTool(951)
     let id = if tag == 979 { count(args,c"id") } else { count(row,c"id") }
-    if tag == 950 || action == "open" { openTools(if id == 0 { d.front } else { id }); return false }
+    if tag == 950 || action == "open" { openTools(if tag == 950 || id == 0 { d.front } else { id }); return false }
     if tag == 951 || tag == 957 || tag == 958 { describeWindow(); return false }
     if tag == 954 { inspectStatus("Window list refreshed"); return false }
     if tag == 964 { return profileAction(mut d,"save_profile",get(toolPart(962),c"stringValue")) }
@@ -297,11 +314,7 @@ priv fn inspectAction(mut d:Desktop,tag:u64) -> bool needs { Mac } {
     let el = send(field(state(),c"BPInspectElements"),c"objectForKey:",num(id))
     if count(row,c"eligible") == 0 || el == 0 || identify(el) != id || get(attr(el,c"AXModal"),c"boolValue") != 0 || get(attr(el,c"AXFullScreen"),c"boolValue") != 0 { inspectStatus("Select an available, non-modal window"); return false }
     if tag == 960 || action == "scratch" {
-        if field(state(),c"BPScratch") != 0 { inspectStatus("Recall the stashed window first"); return false }
-        if Mac.set(el,ns(c"AXMinimized"),boolean(true)) != 0 { inspectStatus("Window does not support minimizing"); return false }
-        put(state(),ns(c"BPScratch"),el)
-        put(state(),ns(c"BPScratchID"),num(id))
-        inspectStatus("Window stashed")
+        stash(el,id)
         return false
     }
     let persistent = tag == 955 || tag == 956 || action == "save_rule"
@@ -402,6 +415,13 @@ priv fn profileAction(mut d:Desktop,action:str,key:u64) -> bool needs { Mac } {
     }
     inspectStatus("No matching windows or display arrangement")
     false
+}
+priv fn stash(el:u64,id:u64) needs { Mac } {
+    if field(state(),c"BPScratch") != 0 { inspectStatus("Recall the stashed window first"); return }
+    if Mac.set(el,ns(c"AXMinimized"),boolean(true)) != 0 { inspectStatus("Window does not support minimizing"); return }
+    put(state(),ns(c"BPScratch"),el)
+    put(state(),ns(c"BPScratchID"),num(id))
+    inspectStatus("Window stashed")
 }
 priv fn unstash() needs { Mac } {
     let el = field(state(),c"BPScratch")

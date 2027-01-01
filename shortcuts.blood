@@ -1,6 +1,6 @@
 namespace bloodpane
 
-priv fn codes() -> [u64;27] { [4u64,37,38,40,16,31,32,34,36,45,46,3,8,9,35,33,30,43,47,5,49,41,39,42,44,51,53] }
+priv fn codes() -> [u64;28] { [4u64,37,38,40,16,31,32,34,36,45,46,3,8,9,35,33,30,43,47,5,49,41,39,42,44,51,53,1] }
 priv fn actionName(code:u64) -> u64 needs { Mac } {
     let all = actions()
     let names = get(all,c"allKeys")
@@ -17,7 +17,7 @@ priv fn actionTitle(slot:u64) -> u64 needs { Mac } {
         ns(c"Pair windows"),ns(c"Narrow"),ns(c"Widen"),ns(c"Fill window"),
         ns(c"Carousel"),ns(c"Float window"),ns(c"Float app"),ns(c"Previous display"),
         ns(c"Next display"),ns(c"Send to previous display"),ns(c"Send to next display"),ns(c"Transparency"),
-        ns(c"Window overview"),ns(c"Previous window"),ns(c"Next activity"),ns(c"Send to next activity"),ns(c"New activity"),ns(c"Undo layout change"),ns(c"Restore windows")
+        ns(c"Window overview"),ns(c"Previous window"),ns(c"Next activity"),ns(c"Send to next activity"),ns(c"New activity"),ns(c"Undo layout change"),ns(c"Restore windows"),ns(c"Stash / recall")
     ][slot]
 }
 priv fn standardKeys() -> Vec<u64> {
@@ -177,8 +177,8 @@ test "choosing a used key swaps the two and never leaves a clash" {
         seed = (seed*48271)%2147483647
         let key = (seed/31)%128
         if key>=54 && key<=63 { continue }
-        assign(mut keys,seed%27,key)
-        assert usable(keys) && keys[seed%27] == key
+        assign(mut keys,seed%28,key)
+        assert usable(keys) && keys[seed%28] == key
     }
     keys[3] = keys[4]
     assert !usable(keys)
@@ -195,11 +195,11 @@ test "saved keys come back the same and damaged saves fall back to the defaults"
         seed = (seed*48271)%2147483647
         let key = (seed/31)%128
         if key>=54 && key<=63 { continue }
-        assign(mut keys,seed%27,key)
+        assign(mut keys,seed%28,key)
         let again = keysWith(rekeyed(keys))
         for i in 0..keys.len() { assert again[i] == keys[i] }
         let broken = rekeyed(keys)
-        broken.push(Change { slot:seed%27,key:128+seed%9000 })
+        broken.push(Change { slot:seed%28,key:128+seed%9000 })
         assert rekeyed(keysWith(broken)).is_empty()
     }
     assert keysWith([Change { slot:0,key:122 },Change { slot:900,key:5 }])[0] == 122

@@ -90,7 +90,7 @@ priv fn handleInput(kind:u32,e:u64) -> u64 needs { Mac } {
         let k = if hyper { actionFor(Mac.field(e,9).to_u64()) } else { 0 }
         if k != 0 {
             if excluded(appKey(get(workspace(),c"frontmostApplication")),k) { return e }
-            if kind == 10 && ((k != 49 && k != 41) || Mac.field(e,8) == 0) { post(k) }
+            if kind == 10 && ((k != 1 && k != 49 && k != 41) || Mac.field(e,8) == 0) { post(k) }
             return 0
         }
         if kind == 11 && (Mac.flags(e) & 0x100000) != 0 { post(112) }

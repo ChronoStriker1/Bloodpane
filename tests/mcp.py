@@ -28,7 +28,7 @@ assert schemas["set_animation_duration"]["properties"]["milliseconds"] == {"type
 assert schemas["set_scroll_sensitivity"]["properties"]["percent"] == {"type": "integer", "minimum": 25, "maximum": 300, "multipleOf": 25}
 assert {"open_settings", "toggle_default_carousel", "toggle_live_background", "request_accessibility", "quit", "undo", "toggle_open_at_login", "overview", "previous_window", "open_shortcuts", "reset_shortcuts", "toggle_pinch", "toggle_reverse_scroll", "toggle_reverse_swipe", "choose_wallpaper", "toggle_wallpaper"} <= set(schemas["command"]["properties"]["action"]["enum"])
 assert set(schemas["set_shortcut"]["required"]) == {"action", "key"}
-assert len(schemas["set_shortcut"]["properties"]["action"]["enum"]) == 27
+assert len(schemas["set_shortcut"]["properties"]["action"]["enum"]) == 28
 assert schemas["set_swipe_gesture"]["properties"]["fingers"] == {"type": "string", "enum": ["off", "three", "four"]}
 assert schemas["set_mouse_hyper"]["properties"]["button"] == {"type": "string", "enum": ["off", "back", "forward"]}
 assert schemas["pair_with"]["properties"]["window_id"] == {"type": "integer"}
@@ -51,3 +51,8 @@ assert unknown["error"]["code"] == -32601
 assert missing["error"]["code"] == -32602
 assert [p["id"] for p in pings] == ids
 assert all(p["result"] == {} for p in pings)
+
+assert "scratchpad" in schemas["set_shortcut"]["properties"]["action"]["enum"]
+assert "solar" in schemas["wallpaper_rules"]["properties"]["phase"]["enum"]
+assert schemas["wallpaper_rules"]["properties"]["nightMinutes"]["maximum"] == 1440
+assert "set_trigger" in schemas["window_tools"]["properties"]["action"]["enum"]

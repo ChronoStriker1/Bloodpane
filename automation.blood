@@ -15,15 +15,41 @@ test "network and display matches precede fallbacks" {
     assert priority("A","Home",["B","Home"]) == 0
     assert priority("A","Home",["A",""]) == 0
 }
-priv fn phaseList(day:str,night:str,dark:bool,minutes:u64,clock:u64) -> str {
+priv fn playlistIndex(size:u64,step:u64,shuffle:bool) -> u64 {
+    if size<2 || !shuffle { return if size == 0 { 0 } else { step%size } }
+    let order = Vec.new<u64>()
+    for i in 0..size { order.push(i) }
+    let seed = (step/size)%2147483646+1
+    for i in 1..size {
+        seed = (seed*48271)%2147483647
+        let j = seed%(i+1)
+        let old = order[j]
+        order[j] = order[i]
+        order[i] = old
+    }
+    order[step%size]
+}
+test "shuffle visits every slot once per cycle and stays stable inside a time slot" {
+    for cycle in 0u64..32 {
+        let seen = Vec.new<u64>()
+        for i in 0u64..11 {
+            let slot = playlistIndex(11,cycle*11+i,true)
+            assert slot<11 && !has(seen,slot)
+            seen.push(slot)
+        }
+    }
+    assert playlistIndex(1,927,true) == 0
+    assert playlistIndex(4,9,false) == 1
+}
+priv fn phaseList(day:str,night:str,dark:bool,minutes:u64,clock:u64,shuffle:bool) -> str {
     let ids = std.text.split(if dark && night != "" { night } else { day },"|")
     if ids.is_empty() || minutes == 0 { return "" }
-    std.text.trim(ids[(clock/minutes)%ids.len()])
+    std.text.trim(ids[playlistIndex(ids.len(),clock/minutes,shuffle)])
 }
 test "playlists roll over and night falls back to day" {
-    assert phaseList("A | B","",true,15,15) == "B"
-    assert phaseList("A | B","",true,15,30) == "A"
-    assert phaseList("A","C | D",true,60,180) == "D"
+    assert phaseList("A | B","",true,15,15,false) == "B"
+    assert phaseList("A | B","",true,15,30,false) == "A"
+    assert phaseList("A","C | D",true,60,180,false) == "D"
 }
 priv fn listOrEmpty(value:u64) -> u64 needs { Mac } {
     if send(value,c"isKindOfClass:",Mac.cls(c"NSArray")) == 0 { array() } else { value }
@@ -56,6 +82,24 @@ priv fn sourceIds(source:u64,playlists:u64) -> str needs { Mac } {
     }
     ""
 }
+priv fn importTiming(row:u64,source:u64,playlists:u64,night:bool) needs { Mac } {
+    let key = textIn(source,c"playlistID")
+    if get(key,c"length") == 0 { return }
+    for i in 0..get(playlists,c"count") {
+        let entry = send(playlists,c"objectAtIndex:",i)
+        if send(key,c"isEqual:",field(entry,c"id")) == 0 { continue }
+        let settings = field(entry,c"settings")
+        if send(settings,c"isKindOfClass:",Mac.cls(c"NSDictionary")) == 0 { return }
+        let mins = counted(field(settings,c"timerMinutes"),0.0,59.0,0)
+        let hours = counted(field(settings,c"timerHours"),0.0,24.0,0)
+        let duration = hours*60+mins
+        if duration>0 && duration<=1440 && equal(field(settings,c"timing"),c"timer") {
+            put(row,if night { ns(c"nightMinutes") } else { ns(c"minutes") },num(duration))
+        }
+        put(row,if night { ns(c"nightShuffle") } else { ns(c"shuffle") },boolean(equal(field(settings,c"order"),c"random")))
+        return
+    }
+}
 priv fn mirageRules(info:u64,book:u64) -> u64 needs { Mac } {
     let list = array()
     let profiles = listOrEmpty(field(info,c"profiles"))
@@ -82,6 +126,8 @@ priv fn mirageRules(info:u64,book:u64) -> u64 needs { Mac } {
             put(row,ns(c"day"),words(day))
             put(row,ns(c"night"),words(night))
             put(row,ns(c"minutes"),num(30))
+            importTiming(row,field(pair,c"daySource"),playlists,false)
+            if night != "" { importTiming(row,field(pair,c"nightSource"),playlists,true) }
             let _ = send(list,c"addObject:",row)
         }
     }
@@ -102,8 +148,53 @@ priv fn importPapers() -> u64 needs { Mac } {
     get(all,c"count")-before
 }
 priv fn policy(key:std.ffi.CStr) -> str needs { Mac } { read(send(defaults(),c"stringForKey:",ns(key))) }
+priv fn solarNight(utc:f64,latitude:f64,longitude:f64) -> bool needs { Mac } {
+    let radians = 0.017453292519943295
+    let days = utc/86400.0+365.5
+    let anomaly = (357.529+0.98560028*days)*radians
+    let mean = (280.459+0.98564736*days)*radians
+    let lambda = mean+radians*(1.915*Mac.sine(anomaly)+0.020*Mac.sine(2.0*anomaly))
+    let tilt = (23.439-0.00000036*days)*radians
+    let theta = (280.46061837+360.98564736629*days+longitude)*radians
+    let lat = latitude*radians
+    let altitude = Mac.sine(lat)*Mac.sine(tilt)*Mac.sine(lambda)+Mac.cosine(lat)*(Mac.cosine(theta)*Mac.cosine(lambda)+Mac.sine(theta)*Mac.cosine(tilt)*Mac.sine(lambda))
+    altitude < -0.014538
+}
+priv fn refreshSun() needs { Mac } {
+    let now = Mac.time().to_u64()
+    let manager = field(state(),c"BPSolarManager")
+    let permission = get(Mac.cls(c"CLLocationManager"),c"authorizationStatus")%256
+    let active = policy(c"WallpaperPhase") == "solar" && permission>=3
+    if !active {
+        if manager != 0 { let _ = get(manager,c"stopUpdatingLocation"); clear(state(),c"BPSolarManager") }
+        clear(state(),c"BPSolarFix")
+        clear(state(),c"BPSolarCheck")
+        return
+    }
+    if manager == 0 {
+        if now<count(state(),c"BPSolarCheck") { return }
+        manager = Mac.auto(get(Mac.cls(c"CLLocationManager"),c"new"))
+        put(state(),ns(c"BPSolarManager"),manager)
+        put(state(),ns(c"BPSolarStart"),num(now))
+        let _ = Mac.real(manager,Mac.sel(c"setDesiredAccuracy:"),3000.0)
+        let _ = get(manager,c"startUpdatingLocation")
+    }
+    let location = get(manager,c"location")
+    let valid = location != 0 && Mac.scalar(location,Mac.sel(c"horizontalAccuracy"))>=0.0 && Mac.scalar(get(location,c"timestamp"),Mac.sel(c"timeIntervalSinceNow"))> -3600.0
+    if valid { put(state(),ns(c"BPSolarFix"),location) }
+    if valid || now>=count(state(),c"BPSolarStart")+30 {
+        let _ = get(manager,c"stopUpdatingLocation")
+        clear(state(),c"BPSolarManager")
+        put(state(),ns(c"BPSolarCheck"),num(now+if valid { 3600 } else { 600 }))
+    }
+}
 priv fn environmentNight() -> bool needs { Mac } {
     let phase = policy(c"WallpaperPhase")
+    let fix = field(state(),c"BPSolarFix")
+    if phase == "solar" && fix != 0 {
+        let position = Mac.position(fix,Mac.sel(c"coordinate"))
+        return solarNight(Mac.time(),position.x,position.y)
+    }
     phase == "night" || (phase != "day" && policy(c"AppleInterfaceStyle") == "Dark")
 }
 priv fn updatePapers() needs { Mac } {
@@ -145,7 +236,10 @@ priv fn updatePapers() needs { Mac } {
                 if score>best { best = score; row = entry }
             }
             if row == 0 { continue }
-            let id = phaseList(read(field(row,c"day")),read(field(row,c"night")),dark,get(field(row,c"minutes"),c"unsignedLongLongValue"),Mac.time().to_u64()/60)
+            let night = dark && read(field(row,c"night")) != ""
+            let minutes = if night && count(row,c"nightMinutes")>0 { count(row,c"nightMinutes") } else { count(row,c"minutes") }
+            let shuffle = if night && field(row,c"nightShuffle") != 0 { count(row,c"nightShuffle") != 0 } else { count(row,c"shuffle") != 0 }
+            let id = phaseList(read(field(row,c"day")),read(field(row,c"night")),dark,minutes,Mac.time().to_u64()/60,shuffle)
             let key = words(screen)
             let pick = dict()
             put(pick,ns(c"id"),words(id))
@@ -252,6 +346,7 @@ priv fn automationInfo() -> u64 needs { Mac } {
     put(info,ns(c"wifiVisible"),boolean(flag(c"BPNetworkVisible")))
     let phase = policy(c"WallpaperPhase")
     put(info,ns(c"phase"),if phase == "" { ns(c"auto") } else { words(phase) })
+    put(info,ns(c"solarReady"),boolean(field(state(),c"BPSolarFix") != 0))
     put(info,ns(c"effectivePhase"),if environmentNight() { ns(c"night") } else { ns(c"day") })
     let matches = field(state(),c"BPMatches")
     put(info,ns(c"matches"),if matches == 0 { dict() } else { matches })
@@ -306,9 +401,17 @@ priv fn editPaperRule(args:u64) -> str needs { Mac } {
             }
             let minutes = counted(field(args,c"minutes"),1.0,1440.0,30)
             put(row,ns(c"minutes"),num(minutes))
+            put(row,ns(c"shuffle"),boolean(count(args,c"shuffle") != 0))
+            for key in [c"nightShuffle",c"nightMinutes"] {
+                if field(args,key) != 0 { put(row,ns(key),field(args,key)) }
+            }
             if at == get(all,c"count") { let _ = send(all,c"addObject:",row) } else { let _ = Mac.pair(all,Mac.sel(c"replaceObjectAtIndex:withObject:"),at,row) }
         }
         put(defaults(),ns(c"WallpaperRules"),all)
+    }
+    if field(args,c"phase") != 0 {
+        if equal(field(args,c"phase"),c"solar") && get(Mac.cls(c"CLLocationManager"),c"authorizationStatus")%256 == 0 { post(809) }
+        refreshSun()
     }
     updatePapers()
     if field(args,c"sceneFPS") != 0 { showWallpapers(false) }
@@ -326,6 +429,9 @@ priv fn loadRule() needs { Mac } {
     let fields = [c"name",c"wifi",c"day",c"night"]
     for n in 0..4 { let _ = send(rulePart(820+n),c"setStringValue:",textIn(row,fields[n])) }
     let _ = send(rulePart(824),c"setIntegerValue:",if row == 0 { 30 } else { get(field(row,c"minutes"),c"integerValue") })
+    let _ = send(rulePart(828),c"setState:",count(row,c"shuffle"))
+    let _ = send(rulePart(829),c"setState:",if field(row,c"nightShuffle") != 0 { count(row,c"nightShuffle") } else { count(row,c"shuffle") })
+    let _ = send(rulePart(818),c"setStringValue:",if count(row,c"nightMinutes") == 0 { ns(c"") } else { get(field(row,c"nightMinutes"),c"stringValue") })
     let menu = rulePart(825)
     let _ = get(menu,c"removeAllItems")
     let _ = send(menu,c"addItemWithTitle:",ns(c"All displays"))
@@ -365,7 +471,7 @@ priv fn syncRuleOptions() needs { Mac } {
     let keys = [c"WallpaperAutomatic",c"WallpaperBattery",c"WallpaperFullscreen",c"WallpaperAccent"]
     for n in 0..4 { let _ = send(rulePart(800+n),c"setState:",if disabled(keys[n]) && (n != 0 || !disabled(c"StaticMode")) { 1 } else { 0 }) }
     let mode = policy(c"WallpaperPhase")
-    let _ = send(rulePart(805),c"selectItemAtIndex:",if mode == "day" { 1 } else if mode == "night" { 2 } else { 0 })
+    let _ = send(rulePart(805),c"selectItemAtIndex:",if mode == "day" { 1 } else if mode == "night" { 2 } else if mode == "solar" { 3 } else { 0 })
 }
 priv fn editorButton(view:u64,tag:u64,title:u64,top:f64,x:f64,w:f64) needs { Mac } {
     let b = pushButton(title,tag)
@@ -378,7 +484,7 @@ priv fn openAutomation() needs { Mac } {
         let view = section()
         put(state(),ns(c"BPAutomationView"),view)
         switchRow(view,38.0,ns(c"Enable motion rules"),800)
-        choiceRow(view,71.0,ns(c"Day and night"),805,[ns(c"Follow macOS"),ns(c"Always day"),ns(c"Always night")])
+        choiceRow(view,71.0,ns(c"Day and night"),805,[ns(c"Follow macOS"),ns(c"Always day"),ns(c"Always night"),ns(c"Sunrise / sunset")])
         switchRow(view,104.0,ns(c"Pause on battery"),801)
         switchRow(view,137.0,ns(c"Pause in full screen"),802)
         switchRow(view,170.0,ns(c"Wallpaper accent in Bloodpane"),803)
@@ -402,7 +508,18 @@ priv fn openAutomation() needs { Mac } {
         choiceRow(view,284.0,ns(c"Display"),825,[])
         let _ = Mac.rect(rulePart(825),Mac.sel(c"setFrame:"),rowBox(284.0,185.0,405.0,26.0))
         editorButton(view,809,ns(c"Allow Wi-Fi…"),316.0,440.0,152.0)
-        noteRow(view,443.0,ns(c"Separate playlist IDs with |. Saving with an existing name replaces that rule."),0)
+        let nightTime = Mac.auto(Mac.rect(get(Mac.cls(c"NSTextField"),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(412.0,435.0,155.0,25.0)))
+        let _ = send(nightTime,c"setTag:",818)
+        let _ = send(nightTime,c"setPlaceholderString:",ns(c"Night minutes"))
+        let _ = send(nightTime,c"setAccessibilityLabel:",ns(c"Night minutes, blank follows day"))
+        let _ = send(view,c"addSubview:",nightTime)
+        for n in 0u64..2 {
+            let check = Mac.triple(Mac.cls(c"NSButton"),Mac.sel(c"checkboxWithTitle:target:action:"),if n == 0 { ns(c"Shuffle day") } else { ns(c"Shuffle night") },0,0)
+            let _ = send(check,c"setTag:",828+n)
+            let _ = Mac.rect(check,Mac.sel(c"setFrame:"),rowBox(446.0,185.0+n.to_f64()*160.0,156.0,24.0))
+            let _ = send(view,c"addSubview:",check)
+        }
+        noteRow(view,445.0,ns(c"Split IDs with |"),0)
         editorButton(view,807,ns(c"Delete Rule"),480.0,28.0,116.0)
         editorButton(view,806,ns(c"Save Rule"),480.0,468.0,124.0)
         noteRow(view,515.0,ns(c""),826)
@@ -428,6 +545,7 @@ priv fn editorStatus(message:str) needs { Mac } {
         let wifi = if !disabled(c"WallpaperAutomatic") { "Rules off" } else if flag(c"BPNetworkVisible") { "Wi-Fi available" } else { "Wi-Fi unknown or unused" }
         let count = if n == 1 { "1 rule" } else { "$n rules" }
         status = "$count · $phase · $wifi"
+        if policy(c"WallpaperPhase") == "solar" && field(state(),c"BPSolarFix") == 0 { status = "Waiting for location · Following macOS appearance" }
         let matches = get(field(state(),c"BPMatches"),c"allValues")
         for i in 0..get(matches,c"count") {
             let matchInfo = send(matches,c"objectAtIndex:",i)
@@ -459,7 +577,7 @@ priv fn automationAction(k:u64) needs { Mac } {
         put(args,[ns(c"enabled"),ns(c"battery"),ns(c"fullscreen"),ns(c"accent")][k-800],boolean(get(rulePart(k),c"state") == 1))
     } else if k == 805 {
         put(args,ns(c"action"),ns(c"options"))
-        put(args,ns(c"phase"),[ns(c"auto"),ns(c"day"),ns(c"night")][get(rulePart(805),c"indexOfSelectedItem")])
+        put(args,ns(c"phase"),[ns(c"auto"),ns(c"day"),ns(c"night"),ns(c"solar")][get(rulePart(805),c"indexOfSelectedItem")])
     } else if k == 808 { put(args,ns(c"action"),ns(c"import")) }
     else if k == 807 {
         put(args,ns(c"action"),ns(c"delete"))
@@ -471,6 +589,13 @@ priv fn automationAction(k:u64) needs { Mac } {
         let minutes = get(rulePart(824),c"integerValue")
         if minutes<1 || minutes>1440 { editorStatus("Use 1 to 1440 minutes per wallpaper."); return }
         put(args,ns(c"minutes"),num(minutes))
+        put(args,ns(c"shuffle"),boolean(get(rulePart(828),c"state") == 1))
+        put(args,ns(c"nightShuffle"),boolean(get(rulePart(829),c"state") == 1))
+        if get(get(rulePart(818),c"stringValue"),c"length")>0 {
+            let night = get(rulePart(818),c"integerValue")
+            if night<1 || night>1440 { editorStatus("Use 1 to 1440 minutes for night."); return }
+            put(args,ns(c"nightMinutes"),num(night))
+        }
         put(args,ns(c"display"),send(field(state(),c"BPRuleScreens"),c"objectAtIndex:",get(rulePart(825),c"indexOfSelectedItem")))
     } else { return }
     let message = editPaperRule(args)
@@ -478,5 +603,5 @@ priv fn automationAction(k:u64) needs { Mac } {
     editorStatus(message)
 }
 priv fn automationTool() -> u64 needs { Mac } {
-    decode(send(ns(c"{\"name\":\"wallpaper_rules\",\"description\":\"List rules and live match state, open editor, request Wi-Fi access, import missing Mirage assignments, set options, save a complete rule by unique name or delete by name. Day and night use wallpaper IDs separated by |. Blank night follows day. Display defaults to *, wifi to any. Options control automatic rules, pause on battery or full screen, phase, static picture mode, sceneFPS and Bloodpane accent targets. Enable accent for native palette readback (source, accent, light and dark RGB arrays).\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"action\"],\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"open\",\"request_wifi\",\"open_themes\",\"reapply\",\"import\",\"save\",\"delete\",\"options\"]},\"phase\":{\"type\":\"string\",\"enum\":[\"auto\",\"day\",\"night\"]},\"minutes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1440},\"name\":{\"type\":\"string\"},\"wifi\":{\"type\":\"string\"},\"display\":{\"type\":\"string\"},\"day\":{\"type\":\"string\"},\"night\":{\"type\":\"string\"},\"enabled\":{\"type\":\"boolean\"},\"battery\":{\"type\":\"boolean\"},\"fullscreen\":{\"type\":\"boolean\"},\"accent\":{\"type\":\"boolean\"},\"static\":{\"type\":\"boolean\"},\"sceneFPS\":{\"type\":\"integer\",\"enum\":[30,60]},\"t3Theme\":{\"type\":\"boolean\"},\"hermesTheme\":{\"type\":\"boolean\"},\"tmuxTheme\":{\"type\":\"boolean\"},\"legcordTheme\":{\"type\":\"boolean\"},\"braveTheme\":{\"type\":\"boolean\"},\"zedTheme\":{\"type\":\"boolean\"},\"sketchyTheme\":{\"type\":\"boolean\"},\"claudeTheme\":{\"type\":\"boolean\"},\"paneruTheme\":{\"type\":\"boolean\"},\"chromiumTheme\":{\"type\":\"boolean\"},\"sharedPalette\":{\"type\":\"boolean\"},\"macOSAccent\":{\"type\":\"boolean\"},\"ardiaTheme\":{\"type\":\"boolean\"},\"terminalTheme\":{\"type\":\"boolean\"},\"zellijTheme\":{\"type\":\"boolean\"},\"guideAccent\":{\"type\":\"boolean\"},\"pickerAccent\":{\"type\":\"boolean\"},\"overviewAccent\":{\"type\":\"boolean\"}}}}"),c"dataUsingEncoding:",4))
+    decode(send(ns(c"{\"name\":\"wallpaper_rules\",\"description\":\"List rules and live match state, open editor, request Wi-Fi access, import missing Mirage assignments, set options, save a complete rule by unique name or delete by name. Day and night use wallpaper IDs separated by |. Blank night follows day. Display defaults to *, wifi to any. Options control automatic rules, pause on battery or full screen, phase, static picture mode, sceneFPS and Bloodpane accent targets. Enable accent for native palette readback (source, accent, light and dark RGB arrays).\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"action\"],\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"open\",\"request_wifi\",\"open_themes\",\"reapply\",\"import\",\"save\",\"delete\",\"options\"]},\"phase\":{\"type\":\"string\",\"enum\":[\"auto\",\"day\",\"night\",\"solar\"]},\"shuffle\":{\"type\":\"boolean\"},\"nightShuffle\":{\"type\":\"boolean\"},\"nightMinutes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1440},\"minutes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1440},\"name\":{\"type\":\"string\"},\"wifi\":{\"type\":\"string\"},\"display\":{\"type\":\"string\"},\"day\":{\"type\":\"string\"},\"night\":{\"type\":\"string\"},\"enabled\":{\"type\":\"boolean\"},\"battery\":{\"type\":\"boolean\"},\"fullscreen\":{\"type\":\"boolean\"},\"accent\":{\"type\":\"boolean\"},\"static\":{\"type\":\"boolean\"},\"sceneFPS\":{\"type\":\"integer\",\"enum\":[30,60]},\"t3Theme\":{\"type\":\"boolean\"},\"hermesTheme\":{\"type\":\"boolean\"},\"tmuxTheme\":{\"type\":\"boolean\"},\"legcordTheme\":{\"type\":\"boolean\"},\"braveTheme\":{\"type\":\"boolean\"},\"zedTheme\":{\"type\":\"boolean\"},\"sketchyTheme\":{\"type\":\"boolean\"},\"claudeTheme\":{\"type\":\"boolean\"},\"paneruTheme\":{\"type\":\"boolean\"},\"chromiumTheme\":{\"type\":\"boolean\"},\"sharedPalette\":{\"type\":\"boolean\"},\"macOSAccent\":{\"type\":\"boolean\"},\"ardiaTheme\":{\"type\":\"boolean\"},\"terminalTheme\":{\"type\":\"boolean\"},\"zellijTheme\":{\"type\":\"boolean\"},\"guideAccent\":{\"type\":\"boolean\"},\"pickerAccent\":{\"type\":\"boolean\"},\"overviewAccent\":{\"type\":\"boolean\"}}}}"),c"dataUsingEncoding:",4))
 }

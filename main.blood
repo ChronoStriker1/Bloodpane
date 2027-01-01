@@ -1,6 +1,8 @@
 namespace bloodpane
 
 priv extern service Mac {
+    fn sine(angle:f64) -> f64 = "sin";
+    fn cosine(angle:f64) -> f64 = "cos";
     fn sliceData(obj:u64,sel:u64,move range:Span) -> u64 = "objc_msgSend";
     fn device() -> u64 = "MTLCreateSystemDefaultDevice";
     fn inflate(out:u64,size:u64,source:u64,bytes:u64,scratch:u64,algorithm:u32) -> u64 = "compression_decode_buffer";
@@ -339,15 +341,29 @@ priv fn fillGuide(panel:u64) needs { Mac } {
     let _ = Mac.real(layer,Mac.sel(c"setCornerRadius:"),16.0)
     let tint = Mac.tint(Mac.cls(c"NSColor"),Mac.sel(c"colorWithWhite:alpha:"),0.065,0.78)
     let _ = send(layer,c"setBackgroundColor:",get(tint,c"CGColor"))
-    let keys = [keyPair(4,37),keyPair(38,40),keyPair(16,31),keyPair(32,34),keyPair(45,46),keyOf(3),keyOf(36),keyOf(8),keyPair(33,30),keyPair(43,47),keyOf(9),keyOf(35),keyOf(5),keyOf(53),ns(c"Drag"),keyOf(51),keyOf(49),keyOf(41),keyPair(39,42),keyOf(44)]
-    let labels = [ns(c"Previous / next"),ns(c"Down / up"),ns(c"Move left / right"),ns(c"Stack / unstack"),ns(c"Narrow / widen"),ns(c"Fill window"),ns(c"Pair windows"),ns(c"Carousel"),ns(c"Focus display"),ns(c"Send to display"),ns(c"Float window"),ns(c"Float app"),ns(c"Transparency"),ns(c"Restore windows"),ns(c"Move / resize"),ns(c"Undo layout change"),ns(c"Window overview"),ns(c"Previous window"),ns(c"Next / send activity"),ns(c"New activity")]
+    let keys = [keyPair(4,37),keyPair(38,40),keyPair(16,31),keyPair(32,34),keyPair(45,46),keyOf(3),keyOf(36),keyOf(8),keyPair(33,30),keyPair(43,47),keyOf(9),keyOf(35),keyOf(5),keyOf(53),ns(c"Drag"),keyOf(51),keyOf(49),keyOf(41),keyPair(39,42),keyOf(44),keyOf(1)]
+    let labels = [ns(c"Previous / next"),ns(c"Down / up"),ns(c"Move left / right"),ns(c"Stack / unstack"),ns(c"Narrow / widen"),ns(c"Fill window"),ns(c"Pair windows"),ns(c"Carousel"),ns(c"Focus display"),ns(c"Send to display"),ns(c"Float window"),ns(c"Float app"),ns(c"Transparency"),ns(c"Restore windows"),ns(c"Move / resize"),ns(c"Undo layout change"),ns(c"Window overview"),ns(c"Previous window"),ns(c"Next / send activity"),ns(c"New activity"),ns(c"Stash / recall")]
     let info = field(state(),c"BPLayout")
     let appID = appKey(get(workspace(),c"frontmostApplication"))
-    let pairs = [[4u64,37],[38,40],[16,31],[32,34],[45,46],[3,3],[36,36],[8,8],[33,30],[43,47],[9,9],[35,35],[5,5],[53,53],[0,0],[51,51],[49,49],[41,41],[39,42],[44,44]]
+    let displays = field(info,c"displays")
+    let screen = count(info,c"activeDisplay")
+    let columns = if screen<get(displays,c"count") { field(send(displays,c"objectAtIndex:",screen),c"columns") } else { 0 }
+    let tiled = false
+    let stacked = false
+    for j in 0..get(columns,c"count") {
+        let column = send(columns,c"objectAtIndex:",j)
+        if send(column,c"containsObject:",num(count(info,c"focused"))) != 0 {
+            tiled = true
+            stacked = get(column,c"count")>1
+        }
+    }
+    let pairs = [[4u64,37],[38,40],[16,31],[32,34],[45,46],[3,3],[36,36],[8,8],[33,30],[43,47],[9,9],[35,35],[5,5],[53,53],[0,0],[51,51],[49,49],[41,41],[39,42],[44,44],[1,1]]
     for i in 0..keys.len() {
         let noDisplay = (i == 8 || i == 9) && get(field(info,c"displays"),c"count")<2
         let noFocus = (i<7 || i == 9 || i == 10 || i == 11 || i == 14) && count(info,c"focused") == 0
-        let unavailable = noDisplay || noFocus || (i == 15 && count(info,c"undoSteps") == 0) || (i != 14 && excluded(appID,pairs[i][0]) && excluded(appID,pairs[i][1]))
+        let needsTile = (i>=1 && i<=6 || i == 9) && !tiled
+        let needsNeighbor = (i == 0 || i == 2 || i == 6) && get(columns,c"count")<2
+        let unavailable = needsTile || needsNeighbor || (i == 1 && !stacked) || noDisplay || noFocus || (i == 15 && count(info,c"undoSteps") == 0) || (i != 14 && excluded(appID,pairs[i][0]) && excluded(appID,pairs[i][1]))
         let x = 20.0+(i/7).to_f64()*201.0
         let y = 155.0-(i%7).to_f64()*23.0
         for part in 0u64..2 {
@@ -483,6 +499,7 @@ priv fn run(menu:u64) needs { Mac } {
         let now = Mac.time()
         if now>=nextRuleCheck {
             nextRuleCheck = now+5.0
+            if policy(c"WallpaperPhase") == "solar" || field(state(),c"BPSolarManager") != 0 { refreshSun() }
             if disabled(c"WallpaperAutomatic") || usesPalette() { updatePapers() }
         }
         follow(mut recent,d.front,now,false)
@@ -658,6 +675,15 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 156 && (d.paused || idle || tap == 0) { applyRules(mut d); updateMenu(menu,mut d); continue }
             if k == 111 { hint = 0.0; let _ = send(hud,c"orderOut:",0); continue }
             if d.paused || tap == 0 { continue }
+            if k == 1 {
+                if field(state(),c"BPScratch") != 0 { unstash() }
+                else {
+                    let i = index(d,front(d))
+                    if i<d.windows.len() { stash(d.windows[i].ax,d.windows[i].id) }
+                }
+                refresh = 0.0
+                continue
+            }
             if k == 110 { if !map.open && !disabled(c"HideGuide") { hint = now+0.27 }; continue }
             if k == 112 {
                 refresh = std.num.min(refresh,now+0.08)
