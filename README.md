@@ -70,7 +70,7 @@ Choose **Settings…** from the menu. Changes apply and save immediately. The pr
 | Hyper guide | On or off | On |
 | Floating apps | Remove saved rules | iPhone Mirroring |
 
-Each column has its own width. **New column width** sets where new columns start and leaves existing ones alone. Hyper + N, M, F and pinch resize only the current column, and the columns beside it stay edge to edge. Its width follows it when you move it, stack it or send it to another display. Every column returns to the starting width after a restart, pause or restore. If an app refuses to shrink that far, its column grows to fit. A single column fills the display, and a pair splits it in half.
+Each column has its own width. **New column width** sets where new columns start and leaves existing ones alone. Hyper + N, M, F and pinch resize only the current column, and the columns beside it stay edge to edge. The window changes size throughout the animation, as fast as its app can redraw. Its width follows it when you move it, stack it or send it to another display. Every column returns to the starting width after a restart, pause or restore. If an app refuses to shrink that far, its column grows to fit. A single column fills the display, and a pair splits it in half.
 
 Carousel applies to every display. Hyper + C still changes one display until the next restart, pause or restore. The preview follows a slider while you drag it.
 
@@ -78,9 +78,11 @@ Carousel applies to every display. Hyper + C still changes one display until the
 
 **Floating Apps** can remove a rule even when the app is closed. iPhone Mirroring floats by default. Under **Inactive Window Opacity**, drag the slider from 0% to 100% in five-point steps or choose 60%, 75%, or 90%. The effect updates as you drag and Bloodpane remembers the value. At 0% an inactive tile can still receive clicks even when it looks invisible.
 
-By default Bloodpane clips a wallpaper layer to visible areas of inactive tiles. Enable **Live Background** to show changing content behind those tiles. This needs macOS Screen Recording permission. After granting access, reopen Bloodpane if prompted and check the menu item. The effect uses click-through Core Animation layers and leaves the original windows opaque.
+Inactive windows share one still sheet per display. Bloodpane keeps it directly beneath the focused window, and the other tiles slide under it. Because the sheet doesn't follow window edges, resizing and switching columns don't leave ghosts. Floating windows above the tiles stay clear. The sheet ignores clicks and leaves the original windows opaque.
 
-Live Background samples exposed regions beneath inactive tiles in memory. No audio is captured and no frames are saved or transmitted. Sampling pauses during strip motion and backs off from eight to two updates per second for unchanged regions up to one megapixel. Protected content may be absent. This mode uses the deprecated Core Graphics window image API, which may stop working in a future macOS release. Turn off Live Background to return to wallpaper only.
+By default the sheet shows your wallpaper picture. Enable **Live Background** to show what is really behind the tiles, including video wallpapers. This needs macOS Screen Recording permission. After granting access, reopen Bloodpane if prompted and check the menu item.
+
+Live Background captures the desktop and untiled windows in memory. No audio is captured and no frames are saved or transmitted. It takes one full picture after windows settle, then refreshes only the exposed parts. Sampling pauses during strip motion and backs off from eight to two updates per second for unchanged regions up to one megapixel. Protected content may be absent. This mode uses the deprecated Core Graphics window image API, which may stop working in a future macOS release. Turn off Live Background to return to wallpaper only.
 
 ## Development status
 

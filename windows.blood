@@ -290,26 +290,35 @@ test "a column grows to the next step that holds its app minimum" {
     assert fittingWidth(1008.0,1800.0) == 60
     assert fittingWidth(1795.0,1800.0) == 95
 }
+priv fn whole(v:f64) -> f64 { if v<0.0 { (v-0.5).to_i64().to_f64() } else { (v+0.5).to_i64().to_f64() } }
+priv fn between(a:f64,b:f64,t:f64) -> f64 { whole(a+(b-a)*t) }
 priv fn interpolated(start:Box,end:Box,t:f64) -> Box {
-    let a = t
-    Box { x:start.x+(end.x-start.x)*a,y:start.y+(end.y-start.y)*a,w:end.w,h:end.h }
+    let x = between(start.x,end.x,t)
+    let y = between(start.y,end.y,t)
+    Box { x:x,y:y,w:between(start.x+start.w,end.x+end.w,t)-x,h:between(start.y+start.h,end.y+end.h,t)-y }
+}
+priv fn eased(t:f64,chained:bool) -> f64 {
+    if chained { return 1.0-(1.0-t)*(1.0-t)*(1.0-t) }
+    t*t*(3.0-2.0*t)
 }
 priv fn measured(start:f64,end:f64,current:f64) -> f64 {
     if start == end { return 1.0 }
     std.num.clamp((current-start)/(end-start),0.0,1.0)
 }
-priv fn progress(d:Desktop,elapsed:f64,scene:u64) -> f64 needs { Mac } {
+priv fn progress(d:Desktop,elapsed:f64,chained:bool) -> f64 needs { Mac } {
     let duration = preference(121).to_f64()/1000.0
     if elapsed>=duration+0.17 { return 1.0 }
     let t = if elapsed>=duration { 1.0 } else { elapsed/duration }
-    let value = t*t*(3.0-2.0*t)
+    let value = eased(t,chained)
     let distance = 0.0
+    let scene = 0u64
     for w in d.windows {
         if w.floating || !w.animated || w.screen != d.active { continue }
         let a = project(w.start,w.screen,d.screens)
         let b = project(w.target,w.screen,d.screens)
         let dx = b.x-a.x
         if dx*dx<=distance || a.x != w.start.x || b.x != w.target.x { continue }
+        if scene == 0 { scene = Mac.auto(Mac.list(1,0)) }
         for n in 0..get(scene,c"count") {
             let entry = send(scene,c"objectAtIndex:",n)
             if get(send(entry,c"objectForKey:",ns(c"kCGWindowNumber")),c"unsignedLongLongValue") != w.id { continue }
@@ -323,14 +332,41 @@ priv fn progress(d:Desktop,elapsed:f64,scene:u64) -> f64 needs { Mac } {
     }
     value
 }
-priv fn paint(mut d:Desktop,t:f64) needs { Mac } {
-    for i in 0..d.windows.len() {
+priv fn turn(start:Box,end:Box,front:bool) -> f64 {
+    if front && end.w>start.w { return -1000000.0 }
+    if front && end.w<start.w { return 1000000.0 }
+    if end.x<start.x { -start.x } else { start.x }
+}
+priv fn sequence(turns:[f64]) -> Vec<u64> {
+    let order = Vec.new<u64>()
+    for i in 0..turns.len() {
+        order.push(i)
+        let n = i
+        while n>0 && turns[order[n-1]]>turns[i] {
+            let before = order[n-1]
+            order[n] = before
+            n -= 1
+        }
+        order[n] = i
+    }
+    order
+}
+priv fn growing(d:Desktop) -> bool {
+    let i = index(d,d.front)
+    i<d.windows.len() && !d.windows[i].animated && d.windows[i].target.w>d.windows[i].start.w
+}
+priv fn paint(mut d:Desktop,lead:f64,trail:f64) needs { Mac } {
+    let turns = Vec.new<f64>()
+    for w in d.windows { turns.push(turn(w.start,w.target,w.id == d.front)) }
+    for i in sequence(turns) {
         let w = d.windows[i]
         if w.floating || w.animated { continue }
-        let b = interpolated(w.start,w.target,t)
+        let t = if w.id == d.front { lead } else { trail }
+        let b = if t == 1.0 { w.target } else { interpolated(w.start,w.target,t) }
         let p = project(b,w.screen,d.screens)
         let q = project(w.start,w.screen,d.screens)
-        let resize = t == 1.0 && (p.w != w.size.x || p.h != w.size.y)
+        let shown = intersect(p,d.screens[w.screen])
+        let resize = (t == 1.0 || (shown.w>1.0 && shown.h>1.0)) && (p.w != w.size.x || p.h != w.size.y)
         if p.x != q.x || p.y != q.y || resize {
             place(w.ax,p,resize)
             if resize { resized(mut d,i,p) }
@@ -353,7 +389,7 @@ priv fn raiseWindow(d:Desktop,id:u64) needs { Mac } {
     let _ = Mac.perform(w.ax,ns(c"AXRaise"))
 }
 priv fn releaseAll(mut d:Desktop) needs { Mac } {
-    hideFrom(0)
+    hideVeils()
     for w in d.windows {
         if !w.floating { place(w.ax,w.original,true) }
         Mac.release(w.ax)
@@ -501,4 +537,26 @@ test "a narrow carousel column keeps its wider neighbors beside it" {
     assert target(s,2,f).x == -75.0
     assert target(s,4,f).x == 325.0
     assert target(s,1,f).x == -500.0
+}
+
+priv fn at(x:f64,w:f64) -> Box { Box { x:x,y:0.0,w:w,h:800.0 } }
+test "windows tuck under the focused one instead of separating" {
+    let slide = [turn(at(0.0,500.0),at(-500.0,500.0),false),turn(at(500.0,500.0),at(0.0,500.0),true),turn(at(1000.0,500.0),at(500.0,500.0),false)]
+    let left = sequence(slide)
+    assert left[0] == 2 && left[1] == 1 && left[2] == 0
+    let back = [turn(at(-500.0,500.0),at(0.0,500.0),true),turn(at(0.0,500.0),at(500.0,500.0),false)]
+    assert sequence(back)[0] == 0
+    let shrink = [turn(at(-300.0,500.0),at(-250.0,500.0),false),turn(at(200.0,600.0),at(250.0,500.0),true),turn(at(800.0,500.0),at(750.0,500.0),false)]
+    assert sequence(shrink)[2] == 1
+    let grow = [turn(at(-250.0,500.0),at(-300.0,500.0),false),turn(at(250.0,500.0),at(200.0,600.0),true),turn(at(750.0,500.0),at(800.0,500.0),false)]
+    assert sequence(grow)[0] == 1
+}
+test "size and position move together and reach the exact target" {
+    let a = Box { x:225.0,y:39.0,w:1350.0,h:1130.0 }
+    let b = Box { x:270.0,y:39.0,w:1260.0,h:1130.0 }
+    let m = interpolated(a,b,0.5)
+    assert m.x == 248.0 && m.x+m.w == 1553.0
+    let next = interpolated(Box { x:1575.0,y:39.0,w:1350.0,h:1130.0 },Box { x:1530.0,y:39.0,w:1350.0,h:1130.0 },0.5)
+    assert next.x == 1553.0
+    assert interpolated(a,b,1.0).x == 270.0 && interpolated(a,b,1.0).w == 1260.0
 }

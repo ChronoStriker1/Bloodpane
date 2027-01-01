@@ -5,7 +5,8 @@ priv extern service Mac {
     fn requestCapture() -> bool = "CGRequestScreenCaptureAccess";
     fn provider(image:u64) -> u64 = "CGImageGetDataProvider";
     fn pixels(provider:u64) -> u64 = "CGDataProviderCopyData";
-    fn below(move rect:Box,options:u32,id:u32,flags:u32) -> u64 = "CGWindowListCreateImage";
+    fn composite(move rect:Box,ids:u64,flags:u32) -> u64 = "CGWindowListCreateImageFromArray";
+    fn rawArray(allocator:u64,@ptr values:[u64],count:i64,callbacks:u64) -> u64 = "CFArrayCreate";
     fn localPort(allocator:u64,name:u64,callback:u64,context:u64,freeInfo:u64) -> u64 = "CFMessagePortCreateLocal";
     fn remotePort(allocator:u64,name:u64) -> u64 = "CFMessagePortCreateRemote";
     fn portSource(allocator:u64,port:u64,order:i64) -> u64 = "CFMessagePortCreateRunLoopSource";
@@ -326,8 +327,10 @@ priv fn run(menu:u64) needs { Mac } {
     let sample:f64 = 0.0
     let motion:f64 = 0.0
     let fraction:f64 = 0.0
+    let trail:f64 = 0.0
     let settle:f64 = 0.0
     let activate = false
+    let chained = false
     let hint:f64 = 0.0
     let wheel:f64 = 0.0
     let idle = false
@@ -358,10 +361,11 @@ priv fn run(menu:u64) needs { Mac } {
                 if changed { releaseAll(mut d) }
                 if scan(mut d) {
                     fraction = 0.0
+                    trail = 0.0
                     arrange(mut d)
                     motion = Mac.time()
                     updateMenu(menu,d)
-                }
+                } else { glass(d,Mac.auto(Mac.list(1,0)),false) }
             }
         }
         if hint>0.0 && now>=hint {
@@ -381,6 +385,7 @@ priv fn run(menu:u64) needs { Mac } {
                         arrange(mut d)
                         motion = Mac.time()
                         fraction = 0.0
+                        trail = 0.0
                     }
                 }
                 continue
@@ -394,7 +399,7 @@ priv fn run(menu:u64) needs { Mac } {
                 setFlag(c"BPLive",on)
                 put(defaults(),ns(c"LiveComposite"),boolean(on))
                 updateMenu(menu,d)
-                glass(d,Mac.auto(Mac.list(1,0)))
+                glass(d,Mac.auto(Mac.list(1,0)),true)
                 continue
             }
             if k == 160 || k == 175 || k == 190 { setPreference(105,k-100); continue }
@@ -414,7 +419,7 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 5 {
                 toggle(c"NoGlass")
                 updateMenu(menu,d)
-                glass(d,Mac.auto(Mac.list(1,0)))
+                glass(d,Mac.auto(Mac.list(1,0)),true)
                 continue
             }
             if k == 102 { toggle(c"HideGuide"); updateMenu(menu,d); continue }
@@ -433,7 +438,11 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 111 { hint = 0.0; let _ = send(hud,c"orderOut:",0); continue }
             if d.paused || tap == 0 { continue }
             if k == 110 { if !disabled(c"HideGuide") { hint = now+0.27 }; continue }
-            if k == 112 { refresh = std.num.min(refresh,now+0.08); continue }
+            if k == 112 {
+                refresh = std.num.min(refresh,now+0.08)
+                if motion == 0.0 && !idle { glass(d,Mac.auto(Mac.list(1,0)),false) }
+                continue
+            }
             if k>=5904 && k<=14096 {
                 let delta = (k.to_f64()-10000.0)*preference(122).to_f64()/100.0
                 let s = d.active
@@ -476,50 +485,61 @@ priv fn run(menu:u64) needs { Mac } {
                 d.front = current
                 d.active = d.windows[index(d,current)].screen
             }
+            chained = motion>0.0
             if motion>0.0 {
-                let progress = fraction
                 for n in 0..d.windows.len() {
-                    let b = interpolated(d.windows[n].start,d.windows[n].target,progress)
+                    let b = interpolated(d.windows[n].start,d.windows[n].target,if d.windows[n].id == d.front { fraction } else { trail })
                     d.windows[n].target = b
                 }
             }
             dispatch(mut d,k)
             if get(hud,c"isVisible") != 0 { showGuide(hud,d.active) }
             fraction = 0.0
+            trail = 0.0
             arrange(mut d)
             motion = Mac.time()
             activate = (k != 9 && k != 35 && k<119) || k>=0x100000000
-            if activate { d.front = selected(d.strips[d.active]) }
+            if activate {
+                d.front = selected(d.strips[d.active])
+                if !chained { raiseWindow(d,d.front); activate = false }
+            }
             updateMenu(menu,d)
         }
         if moved {
             pan(mut d,position)
-            glass(d,Mac.auto(Mac.list(1,0)))
+            glass(d,Mac.auto(Mac.list(1,0)),false)
         }
         if snap>0.0 && now>=snap {
             snap = 0.0
             let slot = (position+0.5).to_u64()
             d.strips[d.active].current = slot
             activate = d.front != selected(d.strips[d.active])
-            if activate { d.front = selected(d.strips[d.active]) }
+            if activate {
+                d.front = selected(d.strips[d.active])
+                raiseWindow(d,d.front)
+                activate = false
+            }
             arrange(mut d)
+            chained = true
             fraction = 0.0
+            trail = 0.0
             motion = Mac.time()
             updateMenu(menu,d)
         }
         if motion>0.0 {
-            let scene = Mac.auto(Mac.list(1,0))
-            fraction = std.num.max(fraction,progress(d,Mac.time()-motion,scene))
-            paint(mut d,fraction)
-            if fraction == 1.0 {
+            fraction = std.num.max(fraction,progress(d,Mac.time()-motion,chained))
+            trail = if growing(d) { std.num.max(trail,progress(d,std.num.max(0.0,Mac.time()-motion-0.035),chained)) } else { fraction }
+            paint(mut d,fraction,trail)
+            if trail == 1.0 {
                 motion = 0.0
+                chained = false
                 if activate { raiseWindow(d,selected(d.strips[d.active])); activate = false }
                 settle = Mac.time()+0.10
                 refresh = Mac.time()+0.15
             }
-            glass(d,scene)
+            glass(d,Mac.auto(Mac.list(1,0)),false)
         } else if settle>0.0 && now>=settle {
-            glass(d,Mac.auto(Mac.list(1,0)))
+            glass(d,Mac.auto(Mac.list(1,0)),true)
             settle = 0.0
             if snap == 0.0 {
                 match confirm(mut d) {
@@ -528,6 +548,7 @@ priv fn run(menu:u64) needs { Mac } {
                     .Widened => {
                         arrange(mut d)
                         fraction = 0.0
+                        trail = 0.0
                         motion = Mac.time()
                         updateMenu(menu,d)
                     }
