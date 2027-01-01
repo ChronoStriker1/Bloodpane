@@ -58,6 +58,7 @@ priv fn listenControl() needs { Mac } {
     if port == 0 { return }
     let source = Mac.portSource(0,port,0)
     Mac.add(Mac.mainLoop(),source,ns(c"kCFRunLoopDefaultMode"))
+    Mac.add(Mac.mainLoop(),source,ns(c"NSEventTrackingRunLoopMode"))
     Mac.release(source)
     Mac.release(port)
 }
@@ -70,6 +71,7 @@ priv fn actions() -> u64 needs { Mac } {
         [ns(c"toggle_pair"),36],[ns(c"narrow"),45],[ns(c"widen"),46],[ns(c"toggle_full"),3],
         [ns(c"toggle_carousel"),8],[ns(c"toggle_float"),9],[ns(c"toggle_app_float"),35],
         [ns(c"previous_display"),33],[ns(c"next_display"),30],[ns(c"send_previous"),43],[ns(c"send_next"),47],
+        [ns(c"toggle_live_background"),106],[ns(c"request_accessibility"),103],[ns(c"quit"),104],
         [ns(c"toggle_glass"),5],[ns(c"toggle_guide"),102],[ns(c"toggle_pause"),100],[ns(c"restore"),53]
     ] { put(keys,pair[0],num(pair[1])) }
     keys
@@ -91,8 +93,32 @@ priv fn control(params:u64) -> u64 needs { Mac } {
     let args = field(params,c"arguments")
     if args != 0 && send(args,c"isKindOfClass:",Mac.cls(c"NSDictionary")) == 0 { return toolResult(ns(c"Expected an arguments object"),true) }
     if equal(name,c"layout") && get(args,c"count") == 0 {
+        put(info,ns(c"opacity"),num(opacity()))
+        put(info,ns(c"liveBackground"),boolean(flag(c"BPLive")))
+        put(info,ns(c"floatingApps"),rules())
+        put(info,ns(c"accessibility"),boolean(Mac.trust()))
         let text = Mac.auto(Mac.pair(get(Mac.cls(c"NSString"),c"alloc"),Mac.sel(c"initWithData:encoding:"),encode(info),4))
         return toolResult(text,false)
+    }
+    if equal(name,c"set_opacity") && get(args,c"count") == 1 {
+        let percent = field(args,c"percent")
+        if send(percent,c"isKindOfClass:",Mac.cls(c"NSNumber")) != 0 && get(percent,c"class") != get(boolean(false),c"class") {
+            let value = Mac.scalar(percent,Mac.sel(c"doubleValue"))
+            if opacityStep(value).to_f64() == value {
+                setOpacity(value.to_u64())
+                return toolResult(send(get(num(opacity()),c"stringValue"),c"stringByAppendingString:",ns(c"%")),false)
+            }
+        }
+        return toolResult(ns(c"Expected percent from 0 to 100 in steps of 5"),true)
+    }
+    if equal(name,c"remove_floating_app") && get(args,c"count") == 1 {
+        let rule = field(args,c"rule")
+        if send(rule,c"isKindOfClass:",Mac.cls(c"NSString")) == 0 || send(rules(),c"containsObject:",rule) == 0 {
+            return toolResult(ns(c"Choose an existing rule from layout.floatingApps"),true)
+        }
+        let _ = send(queue(),c"addObject:",rule)
+        wake()
+        return toolResult(ns(c"Queued rule removal. Verify with layout."),false)
     }
     let key = 0u64
     if equal(name,c"command") && get(args,c"count") == 1 {
@@ -113,7 +139,7 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         if key == 0 { return toolResult(ns(c"Expected a tiled window ID from layout"),true) }
     }
     if key == 0 { return toolResult(ns(c"Unknown tool or invalid arguments"),true) }
-    if key != 100 && key != 5 && key != 102 && (get(field(info,c"paused"),c"boolValue") != 0 || !Mac.trust()) {
+    if key != 100 && key != 5 && key != 102 && key != 103 && key != 104 && key != 106 && key != 53 && (get(field(info,c"paused"),c"boolValue") != 0 || !Mac.trust()) {
         return toolResult(ns(c"Bloodpane is paused or lacks Accessibility access"),true)
     }
     post(key)

@@ -20,7 +20,10 @@ run = subprocess.run([binary, "--mcp"], input=wire, text=True, stdout=subprocess
 bad, init, catalog, unknown, missing, *pings = map(json.loads, run.stdout.splitlines())
 assert bad["error"]["code"] == -32700
 assert init["result"]["protocolVersion"] == "2025-11-25"
-assert [tool["name"] for tool in catalog["result"]["tools"]] == ["layout", "focus", "command"]
+assert [tool["name"] for tool in catalog["result"]["tools"]] == ["layout", "focus", "command", "set_opacity", "remove_floating_app"]
+schemas = {t["name"]: t["inputSchema"] for t in catalog["result"]["tools"]}
+assert schemas["set_opacity"]["properties"]["percent"] == {"type": "integer", "minimum": 0, "maximum": 100, "multipleOf": 5}
+assert {"toggle_live_background", "request_accessibility", "quit"} <= set(schemas["command"]["properties"]["action"]["enum"])
 assert unknown["error"]["code"] == -32601
 assert missing["error"]["code"] == -32602
 assert [p["id"] for p in pings] == ids

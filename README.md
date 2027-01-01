@@ -74,9 +74,11 @@ Open Bloodpane, then configure your MCP client to launch the installed executabl
 printf '%s\n' "$HOME/Applications/Bloodpane.app/Contents/MacOS/Bloodpane"
 ```
 
-- **layout** returns app names, window IDs, focus, floating state, display columns and layout settings. It omits window titles and contents.
+- **layout** returns app names, window IDs, focus, floating state, display columns and layout settings. It includes `opacity`, `glass`, `liveBackground`, `guide`, `paused`, `accessibility` and `floatingApps`. Rules for apps without bundle identifiers contain executable paths. It omits window titles and contents.
+- **set_opacity** takes an integer `percent` from 0 to 100 in steps of five, including the 60, 75 and 90 presets. It updates the slider and saves the value immediately.
+- **remove_floating_app** takes an exact `rule` from `floatingApps`, even if that app is closed.
 - **focus** takes a numeric `window_id` from a tiled column in the layout.
-- **command** takes an `action` from the tool schema. For example, use `move_left`, `stack_below`, `widen` or `toggle_pause`. The `toggle_app_float` action changes a persistent preference.
+- **command** takes an `action` from the tool schema. For example, use `move_left`, `stack_below`, `widen` or `toggle_pause`. Menu actions include `toggle_pause`, `restore`, `toggle_float`, `toggle_app_float` (persistent), `toggle_carousel`, `toggle_glass`, `toggle_live_background` and `toggle_guide`. The `request_accessibility` action asks macOS for access. Only the user can approve permissions. The `quit` action restores windows and exits the manager. Reopen Bloodpane to continue.
 
 Actions enter the same queue as keyboard commands. Read the layout after the animation to confirm the result. The local message port is available to processes in your login session while Bloodpane runs. Only connect trusted clients. No network listener or separate Accessibility approval is needed.
 

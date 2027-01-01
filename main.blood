@@ -94,15 +94,21 @@ pub fn handle(_sender:u64,_action:u64,item:u64) {
     provide { Mac } {
         if send(item,c"isKindOfClass:",Mac.cls(c"NSSlider")) != 0 {
             let value = opacityStep(Mac.scalar(item,Mac.sel(c"doubleValue"))*5.0)
-            if value != opacity() {
-                put(defaults(),ns(c"Opacity"),num(value))
-                syncOpacity(field(state(),c"BPLevels"),value)
-                let list = panels()
-                for i in 0..get(list,c"count") {
-                    let _ = Mac.real(send(list,c"objectAtIndex:",i),Mac.sel(c"setAlphaValue:"),1.0-value.to_f64()/100.0)
-                }
-            }
+            setOpacity(value)
+        } else if get(item,c"tag") == 200 {
+            let _ = send(queue(),c"addObject:",get(item,c"representedObject"))
         } else { post(get(item,c"tag")) }
+    }
+}
+
+priv fn setOpacity(value:u64) needs { Mac } {
+    if value != opacity() {
+        put(defaults(),ns(c"Opacity"),num(value))
+        syncOpacity(field(state(),c"BPLevels"),value)
+        let list = panels()
+        for i in 0..get(list,c"count") {
+            let _ = Mac.real(send(list,c"objectAtIndex:",i),Mac.sel(c"setAlphaValue:"),1.0-value.to_f64()/100.0)
+        }
     }
 }
 
@@ -288,8 +294,9 @@ priv fn updateMenu(menu:u64,d:Desktop) needs { Mac } {
     let sub = get(Mac.cls(c"NSMenu"),c"new")
     let list = rules()
     for n in 0..get(list,c"count") {
-        let entry = menuItem(sub,c"Remove",200+n)
+        let entry = menuItem(sub,c"Remove",200)
         let name = send(list,c"objectAtIndex:",n)
+        let _ = send(entry,c"setRepresentedObject:",name)
         let _ = send(entry,c"setTitle:",send(ns(c"Remove  "),c"stringByAppendingString:",name))
     }
     let _ = send(item(menu,101),c"setSubmenu:",sub)
@@ -318,8 +325,6 @@ priv fn dispatch(mut d:Desktop,key:u64) needs { Mac } {
     } else if key == 35 && i<d.windows.len() {
         let name = appKey(d.windows[i].app)
         toggleRule(mut d,name)
-    } else if key >= 200 && key-200<get(rules(),c"count") {
-        toggleRule(mut d,send(rules(),c"objectAtIndex:",key-200))
     } else if key == 33 || key == 30 || key == 43 || key == 47 {
         let count = d.strips.len()
         if count<2 { return }
@@ -391,6 +396,18 @@ priv fn run(menu:u64) needs { Mac } {
         while get(q,c"count")>0 {
             let msg = Mac.auto(Mac.retain(get(q,c"firstObject")))
             let _ = send(q,c"removeObjectAtIndex:",0)
+            if send(msg,c"isKindOfClass:",Mac.cls(c"NSString")) != 0 {
+                if send(rules(),c"containsObject:",msg) != 0 {
+                    toggleRule(mut d,msg)
+                    updateMenu(menu,d)
+                    if !d.paused && !idle {
+                        arrange(mut d)
+                        motion = Mac.time()
+                        fraction = 0.0
+                    }
+                }
+                continue
+            }
             let k = if send(msg,c"isKindOfClass:",Mac.cls(c"NSNumber")) != 0 { get(msg,c"unsignedLongLongValue") } else { gesture(mut d,mut g,msg) }
             if k == 0 { continue }
             if k == 104 { releaseAll(mut d); return }
@@ -403,8 +420,9 @@ priv fn run(menu:u64) needs { Mac } {
                 glass(d,Mac.auto(Mac.list(1,0)))
                 continue
             }
-            if k == 5 || (k>=160 && k<=190) {
-                if k == 5 { toggle(c"NoGlass") } else { put(defaults(),ns(c"Opacity"),num(k-100)) }
+            if k == 160 || k == 175 || k == 190 { setOpacity(k-100); continue }
+            if k == 5 {
+                toggle(c"NoGlass")
                 updateMenu(menu,d)
                 glass(d,Mac.auto(Mac.list(1,0)))
                 continue
