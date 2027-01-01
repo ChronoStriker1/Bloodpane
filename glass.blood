@@ -18,7 +18,8 @@ priv fn hideFrom(start:u64) needs { Mac } {
     let list = panels()
     let i = start
     while i<get(list,c"count") {
-        let _ = send(send(list,c"objectAtIndex:",i),c"orderOut:",0)
+        let panel = send(list,c"objectAtIndex:",i)
+        if get(panel,c"isVisible") != 0 { let _ = send(panel,c"orderOut:",0) }
         i += 1
     }
 }
@@ -37,7 +38,12 @@ priv fn opacity() -> u64 needs { Mac } {
 }
 priv fn shade(slot:u64,b:Box,screen:u64,height:f64) needs { Mac } {
     let f = Mac.frame(screen,Mac.sel(c"frame"))
-    let image = wallpaper(screen)
+    let cacheKey = num(get(screen,c"hash"))
+    let image = send(state(),c"objectForKey:",cacheKey)
+    if image == 0 {
+        image = wallpaper(screen)
+        if image != 0 { put(state(),cacheKey,image) }
+    }
     if image == 0 { return }
     let rect = Box { x:b.x,y:height-b.y-b.h,w:b.w,h:b.h }
     let list = panels()
@@ -66,12 +72,12 @@ priv fn shade(slot:u64,b:Box,screen:u64,height:f64) needs { Mac } {
     let _ = Mac.real(panel,Mac.sel(c"setAlphaValue:"),1.0-opacity().to_f64()/100.0)
     let _ = get(panel,c"orderFrontRegardless")
 }
-priv fn glass(d:Desktop) needs { Mac } {
+priv fn glass(d:Desktop,z:u64) needs { Mac } {
     if d.paused || disabled(c"NoGlass") || d.front == 0 { hideFrom(0); return }
     let displays = get(Mac.cls(c"NSScreen"),c"screens")
     if get(displays,c"count") != d.screens.len() { hideFrom(0); return }
     let height = Mac.frame(get(displays,c"firstObject"),Mac.sel(c"frame")).h
-    let z = Mac.auto(Mac.list(1,0))
+
     let above = Vec.new<Box>()
     let slot = 0u64
     let transaction = Mac.cls(c"CATransaction")
@@ -114,4 +120,15 @@ test "glass excludes the focused area" {
     let pieces = Vec.new<Box>()
     subtract(mut pieces,Box { x:0.0,y:0.0,w:900.0,h:800.0 },Box { x:150.0,y:0.0,w:900.0,h:800.0 })
     assert pieces.len() == 1 && pieces[0].w == 150.0 && pieces[0].h == 800.0
+}
+
+test "settled 75 percent column leaves matching visible strips" {
+    let display = Box { x:0.0,y:33.0,w:1512.0,h:949.0 }
+    let center = Box { x:189.0,y:33.0,w:1134.0,h:949.0 }
+    let pieces = Vec.new<Box>()
+    subtract(mut pieces,intersect(Box { x:-945.0,y:33.0,w:1134.0,h:949.0 },display),center)
+    subtract(mut pieces,intersect(Box { x:1323.0,y:33.0,w:1134.0,h:949.0 },display),center)
+    assert pieces.len() == 2
+    assert pieces[0].x == 0.0 && pieces[0].w == 189.0
+    assert pieces[1].x == 1323.0 && pieces[1].w == 189.0
 }

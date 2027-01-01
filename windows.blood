@@ -1,7 +1,7 @@
 namespace bloodpane
 
 priv struct Window {
-    id:u64, ax:u64, owner:u64, app:u64, screen:u64, original:Box, start:Box, target:Box, floating:bool
+    id:u64, ax:u64, owner:u64, app:u64, screen:u64, original:Box, start:Box, target:Box, floating:bool, animated:bool
 }
 priv struct Desktop {
     windows:Vec<Window>, strips:Vec<Strip>, screens:Vec<Box>, active:u64, front:u64, paused:bool
@@ -127,7 +127,7 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
             if b.w<140.0 || b.h<100.0 { continue }
             let screen = screenFor(d.screens,b)
             let floating = send(rules(),c"containsObject:",bundle(a)) != 0
-            d.windows.push(Window { id:id,ax:Mac.retain(el),owner:Mac.retain(owner),app:Mac.retain(a),screen:screen,original:b,start:b,target:b,floating:floating })
+            d.windows.push(Window { id:id,ax:Mac.retain(el),owner:Mac.retain(owner),app:Mac.retain(a),screen:screen,original:b,start:b,target:b,floating:floating,animated:false })
             if !floating { attach(mut d,id,screen) }
             dirty = true
         }
@@ -172,31 +172,73 @@ priv fn project(b:Box,screen:u64,frames:[Box]) -> Box {
     }
     r
 }
-priv fn arrange(mut d:Desktop) {
+priv fn arrange(mut d:Desktop) needs { Mac } {
     for i in 0..d.windows.len() {
         let w = d.windows[i]
         if !w.floating {
             let b = target(d.strips[w.screen],w.id,d.screens[w.screen])
             d.windows[i].start = w.target
             d.windows[i].target = b
+            let p = project(b,w.screen,d.screens)
+            let old = project(w.target,w.screen,d.screens)
+            let changed = old.x != p.x || old.y != p.y || old.w != p.w || old.h != p.h
+            let animated = changed && get(attr(w.owner,c"AXEnhancedUserInterface"),c"boolValue") != 0
+            d.windows[i].animated = animated
+            if animated { place(w.ax,p,p.w != old.w || p.h != old.h) }
         }
     }
 }
 priv fn interpolated(start:Box,end:Box,t:f64) -> Box {
-    let a = t*t*(3.0-2.0*t)
+    let a = t
     Box { x:start.x+(end.x-start.x)*a,y:start.y+(end.y-start.y)*a,w:end.w,h:end.h }
+}
+priv fn measured(start:f64,end:f64,current:f64) -> f64 {
+    if start == end { return 1.0 }
+    std.num.clamp((current-start)/(end-start),0.0,1.0)
+}
+priv fn progress(d:Desktop,elapsed:f64,scene:u64) -> f64 needs { Mac } {
+    if elapsed>=0.38 { return 1.0 }
+    let t = std.num.clamp(elapsed/0.21,0.0,1.0)
+    let value = t*t*(3.0-2.0*t)
+    let distance = 0.0
+    for w in d.windows {
+        if w.floating || !w.animated || w.screen != d.active { continue }
+        let a = project(w.start,w.screen,d.screens)
+        let b = project(w.target,w.screen,d.screens)
+        let dx = b.x-a.x
+        if dx*dx<=distance || a.x != w.start.x || b.x != w.target.x { continue }
+        for n in 0..get(scene,c"count") {
+            let entry = send(scene,c"objectAtIndex:",n)
+            if get(send(entry,c"objectForKey:",ns(c"kCGWindowNumber")),c"unsignedLongLongValue") != w.id { continue }
+            let frame = a
+            if Mac.dictionaryRect(send(entry,c"objectForKey:",ns(c"kCGWindowBounds")),mut frame) {
+                value = measured(a.x,b.x,frame.x)
+                distance = dx*dx
+            }
+            break
+        }
+    }
+    value
 }
 priv fn paint(d:Desktop,t:f64) needs { Mac } {
     for w in d.windows {
-        if w.floating { continue }
+        if w.floating || w.animated { continue }
         let b = interpolated(w.start,w.target,t)
         let p = project(b,w.screen,d.screens)
         let q = project(w.start,w.screen,d.screens)
-        if t == 1.0 || p.x != q.x || p.y != q.y {
-            place(w.ax,p,t == 1.0)
+        let resize = p.w != w.start.w || p.h != w.start.h
+        if p.x != q.x || p.y != q.y || (t == 1.0 && resize) {
+            place(w.ax,p,t == 1.0 && resize)
         }
     }
 }
+test "observed progress works in both directions without overshoot" {
+    assert measured(-945.0,189.0,-378.0) == 0.5
+    assert measured(189.0,-945.0,-378.0) == 0.5
+    assert measured(189.0,-945.0,-952.0) == 1.0
+    assert measured(-945.0,189.0,-960.0) == 0.0
+}
+
 priv fn raiseWindow(d:Desktop) needs { Mac } {
     let id = selected(d.strips[d.active])
     let i = index(d,id)
@@ -268,4 +310,15 @@ test "reverse direction from the current position" {
     assert halfway.x == -300.0
     assert interpolated(halfway,start,0.0).x == -300.0
     assert interpolated(halfway,start,1.0).x == 150.0
+}
+
+test "neighbor stays adjacent through irregular native movement" {
+    let from = Box { x:189.0,y:33.0,w:1134.0,h:949.0 }
+    let to = Box { x:1323.0,y:33.0,w:1134.0,h:949.0 }
+    let samples = [-945.0f64,-944.0,-858.0,-776.0,-184.0,21.0,189.0]
+    let expected = [189.0f64,190.0,276.0,358.0,950.0,1155.0,1323.0]
+    for i in 0..samples.len() {
+        let b = interpolated(from,to,measured(-945.0,189.0,samples[i]))
+        assert b.x>expected[i]-0.01 && b.x<expected[i]+0.01
+    }
 }

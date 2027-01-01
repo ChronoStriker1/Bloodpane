@@ -235,6 +235,8 @@ priv fn run(menu:u64) needs { Mac } {
     let tap = 0u64
     let refresh:f64 = 0.0
     let motion:f64 = 0.0
+    let fraction:f64 = 0.0
+    let settle:f64 = 0.0
     let activate = false
     let hint:f64 = 0.0
     let wheel:f64 = 0.0
@@ -263,11 +265,11 @@ priv fn run(menu:u64) needs { Mac } {
                 }
                 if changed { releaseAll(mut d) }
                 if scan(mut d) {
-                    hideFrom(0)
+                    fraction = 0.0
                     arrange(mut d)
                     motion = Mac.time()
                     updateMenu(menu,d)
-                }
+                } else { glass(d,Mac.auto(Mac.list(1,0))) }
             }
         }
         if hint>0.0 && now>=hint {
@@ -286,7 +288,7 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 5 || (k>=160 && k<=190) {
                 if k == 5 { toggle(c"NoGlass") } else { put(defaults(),ns(c"Opacity"),num(k-100)) }
                 updateMenu(menu,d)
-                glass(d)
+                glass(d,Mac.auto(Mac.list(1,0)))
                 continue
             }
             if k == 102 { toggle(c"HideGuide"); updateMenu(menu,d); continue }
@@ -311,14 +313,14 @@ priv fn run(menu:u64) needs { Mac } {
             }
             if idle { idle = false; let _ = scan(mut d) }
             if motion>0.0 {
-                let progress = std.num.clamp((Mac.time()-motion)/0.21,0.0,1.0)
+                let progress = fraction
                 for n in 0..d.windows.len() {
                     let b = interpolated(d.windows[n].start,d.windows[n].target,progress)
                     d.windows[n].target = b
                 }
             }
             dispatch(mut d,k)
-            hideFrom(0)
+            fraction = 0.0
             arrange(mut d)
             motion = Mac.time()
             activate = k != 9 && k != 35 && k<119
@@ -326,16 +328,22 @@ priv fn run(menu:u64) needs { Mac } {
             updateMenu(menu,d)
         }
         if motion>0.0 {
-            let t = std.num.min(1.0,(Mac.time()-motion)/0.21)
-            paint(d,t)
-            if t == 1.0 {
+            let scene = Mac.auto(Mac.list(1,0))
+            fraction = std.num.max(fraction,progress(d,Mac.time()-motion,scene))
+            paint(d,fraction)
+            if fraction == 1.0 {
                 motion = 0.0
                 if activate { raiseWindow(d); activate = false }
-                glass(d)
-                refresh = Mac.time()+0.25
+                settle = Mac.time()+0.10
+                refresh = Mac.time()+0.32
             }
+            glass(d,scene)
+        } else if settle>0.0 && now>=settle {
+            glass(d,Mac.auto(Mac.list(1,0)))
+            settle = 0.0
         }
         let wait = if hint>0.0 { std.num.min(refresh,hint) } else { refresh }
-        pump(if motion>0.0 { 0.008 } else if g.drag != 0 { 0.05 } else { std.num.max(0.001,wait-Mac.time()) })
+        if settle>0.0 { wait = std.num.min(wait,settle) }
+        pump(if motion>0.0 { 0.005 } else if g.drag != 0 { 0.05 } else { std.num.max(0.001,wait-Mac.time()) })
     }
 }
