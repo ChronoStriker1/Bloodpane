@@ -1,0 +1,179 @@
+namespace bloodpane
+
+priv fn codes() -> [u64;24] { [4u64,37,38,40,16,31,32,34,36,45,46,3,8,9,35,33,30,43,47,5,49,41,51,53] }
+priv fn actionName(code:u64) -> u64 needs { Mac } {
+    let all = actions()
+    let names = get(all,c"allKeys")
+    for i in 0..get(names,c"count") {
+        let name = send(names,c"objectAtIndex:",i)
+        if get(send(all,c"objectForKey:",name),c"unsignedLongLongValue") == code { return name }
+    }
+    0
+}
+priv fn actionTitle(slot:u64) -> u64 needs { Mac } {
+    [
+        ns(c"Focus previous"),ns(c"Focus next"),ns(c"Focus down"),ns(c"Focus up"),
+        ns(c"Move left"),ns(c"Move right"),ns(c"Stack below"),ns(c"Stack above"),
+        ns(c"Pair windows"),ns(c"Narrow"),ns(c"Widen"),ns(c"Fill window"),
+        ns(c"Carousel"),ns(c"Float window"),ns(c"Float app"),ns(c"Previous display"),
+        ns(c"Next display"),ns(c"Send to previous display"),ns(c"Send to next display"),ns(c"Transparency"),
+        ns(c"Window overview"),ns(c"Previous window"),ns(c"Undo layout change"),ns(c"Restore windows")
+    ][slot]
+}
+priv fn standardKeys() -> Vec<u64> {
+    let keys = Vec.new<u64>()
+    for code in codes() { keys.push(code) }
+    keys
+}
+priv fn slotOf(list:[u64],value:u64) -> u64 {
+    for i in 0..list.len() { if list[i] == value { return i } }
+    list.len()
+}
+priv fn assign(mut keys:Vec<u64>,slot:u64,key:u64) {
+    let other = slotOf(keys,key)
+    if other<keys.len() { keys[other] = keys[slot] }
+    keys[slot] = key
+}
+priv fn usable(keys:[u64]) -> bool {
+    if keys.len() != 24 { return false }
+    for i in 0..keys.len() {
+        if keys[i]>=128 || (keys[i]>=54 && keys[i]<=63) || slotOf(keys,keys[i]) != i { return false }
+    }
+    true
+}
+priv fn chosenKeys() -> Vec<u64> needs { Mac } {
+    let keys = standardKeys()
+    let saved = send(defaults(),c"dictionaryForKey:",ns(c"Shortcuts"))
+    if get(saved,c"count") == 0 { return keys }
+    for i in 0..keys.len() {
+        let value = send(saved,c"objectForKey:",actionName(codes()[i]))
+        if value != 0 && send(value,c"isKindOfClass:",Mac.cls(c"NSNumber")) != 0 { keys[i] = get(value,c"unsignedLongLongValue") }
+    }
+    if usable(keys) { keys } else { standardKeys() }
+}
+priv fn useKeys(keys:[u64]) needs { Mac } {
+    let lookup = dict()
+    for i in 0..keys.len() { put(lookup,num(keys[i]),num(codes()[i])) }
+    put(state(),ns(c"BPKeys"),lookup)
+}
+priv fn saveKeys(keys:[u64]) needs { Mac } {
+    let saved = dict()
+    for i in 0..keys.len() { if keys[i] != codes()[i] { put(saved,actionName(codes()[i]),num(keys[i])) } }
+    put(defaults(),ns(c"Shortcuts"),saved)
+    useKeys(keys)
+}
+priv fn actionFor(key:u64) -> u64 needs { Mac } { get(send(field(state(),c"BPKeys"),c"objectForKey:",num(key)),c"unsignedLongLongValue") }
+
+priv fn functionKey(key:u64) -> u64 {
+    slotOf([122u64,120,99,118,96,97,98,100,101,109,103,111,105,107,113,106,64,79,80,90],key)+1
+}
+priv fn keyName(key:u64) -> u64 needs { Mac } {
+    let special = [49u64,36,51,53,48,123,124,125,126,117,115,119,116,121,76]
+    let words = [ns(c"Space"),ns(c"Return"),ns(c"Delete"),ns(c"Escape"),ns(c"Tab"),ns(c"Left"),ns(c"Right"),ns(c"Down"),ns(c"Up"),ns(c"Forward Delete"),ns(c"Home"),ns(c"End"),ns(c"Page Up"),ns(c"Page Down"),ns(c"Enter")]
+    let i = slotOf(special,key)
+    if i<special.len() { return words[i] }
+    let f = functionKey(key)
+    if f<=20 { return send(ns(c"F"),c"stringByAppendingString:",get(num(f),c"stringValue")) }
+    let event = Mac.auto(Mac.keyEvent(0,key.to_u16(),true))
+    let text = get(send(Mac.cls(c"NSEvent"),c"eventWithCGEvent:",event),c"charactersIgnoringModifiers")
+    let plain = get(send(text,c"stringByTrimmingCharactersInSet:",get(Mac.cls(c"NSCharacterSet"),c"whitespaceAndNewlineCharacterSet")),c"uppercaseString")
+    if get(plain,c"length") == 0 { return send(ns(c"Key "),c"stringByAppendingString:",get(num(key),c"stringValue")) }
+    if slotOf([65u64,67,69,71,75,78,81,82,83,84,85,86,87,88,89,91,92],key)<17 { return send(ns(c"Keypad "),c"stringByAppendingString:",plain) }
+    plain
+}
+priv fn keySign(key:u64) -> u64 needs { Mac } {
+    let i = slotOf([36u64,51,53,123,124,125,126,117],key)
+    if i<8 { return [ns(c"↩"),ns(c"⌫"),ns(c"Esc"),ns(c"←"),ns(c"→"),ns(c"↓"),ns(c"↑"),ns(c"⌦")][i] }
+    keyName(key)
+}
+priv fn keyNamed(name:u64) -> u64 needs { Mac } {
+    for key in 0u64..128 {
+        if (key<54 || key>63) && send(keyName(key),c"caseInsensitiveCompare:",name) == 0 { return key }
+    }
+    128
+}
+priv fn shortcutInfo() -> u64 needs { Mac } {
+    let info = dict()
+    let keys = chosenKeys()
+    for i in 0..keys.len() { put(info,actionName(codes()[i]),keyName(keys[i])) }
+    info
+}
+priv fn changeKey(code:u64,key:u64) -> bool needs { Mac } {
+    let slot = slotOf(codes(),code)
+    let keys = chosenKeys()
+    if slot == keys.len() { return false }
+    assign(mut keys,slot,key)
+    if !usable(keys) { return false }
+    saveKeys(keys)
+    true
+}
+
+priv fn recording() -> u64 needs { Mac } { get(field(state(),c"BPRecord"),c"unsignedLongLongValue") }
+priv fn listenFor(code:u64) needs { Mac } {
+    put(state(),ns(c"BPRecord"),num(code))
+    syncShortcuts()
+}
+priv fn syncShortcuts() needs { Mac } {
+    let view = field(state(),c"BPShortcutsView")
+    if view == 0 { return }
+    let keys = chosenKeys()
+    let active = recording()
+    for i in 0..keys.len() {
+        let code = codes()[i]
+        let button = send(view,c"viewWithTag:",400+code)
+        let _ = send(button,c"setTitle:",if code == active { ns(c"Press a key") } else { keyName(keys[i]) })
+        let _ = send(button,c"setAccessibilityLabel:",actionTitle(i))
+    }
+}
+priv fn openShortcuts() needs { Mac } {
+    let window = field(state(),c"BPShortcutsWindow")
+    if window == 0 {
+        let frame = Box { x:0.0,y:0.0,w:620.0,h:520.0 }
+        let view = Mac.auto(Mac.rect(get(Mac.cls(c"NSView"),c"alloc"),Mac.sel(c"initWithFrame:"),frame))
+        for i in 0u64..24 {
+            let x = 28.0+(i/12).to_f64()*292.0
+            let y = 442.0-(i%12).to_f64()*32.0
+            let _ = send(view,c"addSubview:",textLabel(actionTitle(i),Box { x:x,y:y,w:160.0,h:18.0 }))
+            let button = pushButton(ns(c""),400+codes()[i])
+            let _ = Mac.rect(button,Mac.sel(c"setFrame:"),Box { x:x+162.0,y:y-5.0,w:110.0,h:28.0 })
+            let _ = send(view,c"addSubview:",button)
+        }
+        let note = textLabel(ns(c"Hold Hyper with each key. Choosing a key that is in use swaps the two."),Box { x:28.0,y:28.0,w:440.0,h:18.0 })
+        let _ = send(note,c"setTextColor:",get(Mac.cls(c"NSColor"),c"secondaryLabelColor"))
+        let _ = send(view,c"addSubview:",note)
+        let reset = pushButton(ns(c"Reset All"),134)
+        let _ = Mac.rect(reset,Mac.sel(c"setFrame:"),Box { x:482.0,y:22.0,w:110.0,h:28.0 })
+        let _ = send(view,c"addSubview:",reset)
+        window = settingsWindow(ns(c"Keyboard Shortcuts"),view,frame)
+        put(state(),ns(c"BPShortcutsView"),view)
+        put(state(),ns(c"BPShortcutsWindow"),window)
+    }
+    syncShortcuts()
+    present(window)
+}
+
+test "choosing a used key swaps the two and never leaves a clash" {
+    let keys = standardKeys()
+    assert usable(keys)
+    assign(mut keys,0,37)
+    assert keys[0] == 37 && keys[1] == 4
+    assign(mut keys,0,122)
+    assert keys[0] == 122 && slotOf(keys,37) == keys.len()
+    let seed = 991u64
+    for _n in 0..2000 {
+        seed = (seed*48271)%2147483647
+        let key = (seed/31)%128
+        if key>=54 && key<=63 { continue }
+        assign(mut keys,seed%24,key)
+        assert usable(keys) && keys[seed%24] == key
+    }
+    keys[3] = keys[4]
+    assert !usable(keys)
+    keys[3] = 56
+    assert !usable(keys)
+    let _ = keys.pop() ?? 0
+    assert !usable(keys)
+}
+test "function keys are numbered in order" {
+    assert functionKey(122) == 1 && functionKey(111) == 12 && functionKey(90) == 20 && functionKey(4) == 21
+}

@@ -9,13 +9,19 @@ priv fn startLive() needs { Mac } {
     put(state(),ns(c"BPStreams"),dict())
     put(state(),ns(c"BPShare"),dict())
     put(state(),ns(c"BPThumbs"),dict())
-    let memory = send(Mac.cls(c"NSMutableData"),c"dataWithLength:",48)
-    let base = get(memory,c"mutableBytes")
-    let _ = Mac.store(base,[Mac.symbol(-2,c"_NSConcreteGlobalBlock"),0x10000000,Mac.symbol(-2,c"bp_found"),base+32,0,32],48)
-    put(state(),ns(c"BPFound"),memory)
+    put(state(),ns(c"BPFound"),block(c"bp_found",0))
+    assert Mac.method(target,Mac.sel(c"bpShot:"),Mac.symbol(-2,c"bp_pictured"),c"v@:@")
+    assert Mac.method(target,Mac.sel(c"bpAgain:"),Mac.symbol(-2,c"bp_again"),c"v@:@")
+    put(state(),ns(c"BPBlocks"),dict())
     setFlag(c"BPLive",disabled(c"LiveComposite") && Mac.canCapture())
 }
 
+priv fn block(name:std.ffi.CStr,value:u64) -> u64 needs { Mac } {
+    let memory = send(Mac.cls(c"NSMutableData"),c"dataWithLength:",56)
+    let base = get(memory,c"mutableBytes")
+    let _ = Mac.store(base,[Mac.symbol(-2,c"_NSConcreteGlobalBlock"),0x10000000,Mac.symbol(-2,name),base+32,0,32,value],56)
+    memory
+}
 priv fn liveKey(screen:u64,id:u64) -> u64 { screen*0x100000000+id }
 priv fn streams() -> u64 needs { Mac } { field(state(),c"BPStreams") }
 priv fn count(entry:u64,k:std.ffi.CStr) -> u64 needs { Mac } { get(field(entry,k),c"unsignedLongLongValue") }
@@ -101,18 +107,10 @@ priv fn begin(entry:u64,id:u64,screen:u64) needs { Mac } {
     if resized && count(entry,c"streamWidth") != 0 { let _ = send(share,c"removeObjectForKey:",num(id)) }
     put(entry,ns(c"streamWidth"),num(w))
     put(entry,ns(c"streamHeight"),num(h))
-    let window = send(share,c"objectForKey:",num(id))
-    if window == 0 { seek(now); return }
-    if window == get(Mac.cls(c"NSNull"),c"null") { return }
-    let scale = Mac.scalar(send(get(Mac.cls(c"NSScreen"),c"screens"),c"objectAtIndex:",screen),Mac.sel(c"backingScaleFactor")).to_u64()
-    let filter = Mac.auto(send(get(Mac.cls(c"SCContentFilter"),c"alloc"),c"initWithDesktopIndependentWindow:",window))
-    let config = Mac.auto(get(Mac.cls(c"SCStreamConfiguration"),c"new"))
-    let _ = send(config,c"setWidth:",w*scale)
-    let _ = send(config,c"setHeight:",h*scale)
-    let _ = send(config,c"setPixelFormat:",0x42475241)
-    let _ = send(config,c"setShowsCursor:",0)
+    let filter = filterFor(id,now)
+    if filter == 0 { return }
+    let config = captureConfig(w,h,screen)
     let _ = send(config,c"setQueueDepth:",3)
-    let _ = send(config,c"setIgnoreShadowsSingleWindow:",1)
     let stream = Mac.auto(Mac.triple(get(Mac.cls(c"SCStream"),c"alloc"),Mac.sel(c"initWithFilter:configuration:delegate:"),filter,config,app()))
     if !Mac.output(stream,Mac.sel(c"addStreamOutput:type:sampleHandlerQueue:error:"),app(),0,Mac.symbol(-2,c"_dispatch_main_q"),0) { return }
     clear(entry,c"heard")
@@ -121,6 +119,82 @@ priv fn begin(entry:u64,id:u64,screen:u64) needs { Mac } {
     put(entry,ns(c"since"),Mac.real(Mac.cls(c"NSNumber"),Mac.sel(c"numberWithDouble:"),now))
     put(entry,ns(c"stream"),stream)
     let _ = send(stream,c"startCaptureWithCompletionHandler:",0)
+}
+
+priv fn filterFor(id:u64,now:f64) -> u64 needs { Mac } {
+    let window = send(field(state(),c"BPShare"),c"objectForKey:",num(id))
+    if window == 0 { seek(now); return 0 }
+    if window == get(Mac.cls(c"NSNull"),c"null") { return 0 }
+    Mac.auto(send(get(Mac.cls(c"SCContentFilter"),c"alloc"),c"initWithDesktopIndependentWindow:",window))
+}
+priv fn captureConfig(w:u64,h:u64,screen:u64) -> u64 needs { Mac } {
+    let scale = Mac.scalar(send(get(Mac.cls(c"NSScreen"),c"screens"),c"objectAtIndex:",screen),Mac.sel(c"backingScaleFactor")).to_u64()
+    let config = Mac.auto(get(Mac.cls(c"SCStreamConfiguration"),c"new"))
+    let _ = send(config,c"setWidth:",w*scale)
+    let _ = send(config,c"setHeight:",h*scale)
+    let _ = send(config,c"setPixelFormat:",0x42475241)
+    let _ = send(config,c"setShowsCursor:",0)
+    let _ = send(config,c"setIgnoreShadowsSingleWindow:",1)
+    config
+}
+priv fn picture(layer:u64,pixels:u64) needs { Mac } {
+    let transaction = Mac.cls(c"CATransaction")
+    let _ = get(transaction,c"begin")
+    let _ = send(transaction,c"setDisableActions:",1)
+    let _ = send(layer,c"setContents:",Mac.surface(pixels))
+    let _ = get(transaction,c"commit")
+}
+priv fn snap(id:u64) needs { Mac } {
+    let entry = send(thumbs(),c"objectForKey:",num(id))
+    if entry == 0 || field(entry,c"busy") != 0 { return }
+    let filter = filterFor(id,Mac.time())
+    if filter == 0 { return }
+    let blocks = field(state(),c"BPBlocks")
+    let done = send(blocks,c"objectForKey:",num(id))
+    if done == 0 {
+        done = block(c"bp_shot",id)
+        put(blocks,num(id),done)
+    }
+    put(entry,ns(c"busy"),num(1))
+    let config = captureConfig(count(entry,c"width"),count(entry,c"height"),count(entry,c"screen"))
+    let _ = Mac.triple(Mac.cls(c"SCScreenshotManager"),Mac.sel(c"captureSampleBufferWithFilter:configuration:completionHandler:"),filter,config,get(done,c"mutableBytes"))
+}
+
+@export("bp_shot")
+pub fn shotTaken(literal:u64,sample:u64,_error:u64) {
+    provide { Mac } {
+        let pool = Mac.pool()
+        defer Mac.drain(pool)
+        let id = [0u64]
+        let _ = Mac.copy(mut id,literal+48,8)
+        let note = dict()
+        put(note,ns(c"id"),num(id[0]))
+        if sample != 0 { put(note,ns(c"sample"),sample) }
+        let _ = Mac.triple(app(),Mac.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"),Mac.sel(c"bpShot:"),note,0)
+    }
+}
+
+@export("bp_pictured")
+pub fn pictured(sender:u64,_action:u64,note:u64) {
+    provide { Mac } {
+        let id = field(note,c"id")
+        let entry = send(thumbs(),c"objectForKey:",id)
+        if entry == 0 { return }
+        let sample = field(note,c"sample")
+        let pixels = if sample == 0 { 0 } else { Mac.pixels(sample) }
+        if pixels != 0 { picture(field(entry,c"layer"),pixels) } else { let _ = send(field(state(),c"BPShare"),c"removeObjectForKey:",id) }
+        let again = Mac.sel(c"bpAgain:")
+        let _ = Mac.triple(Mac.cls(c"NSObject"),Mac.sel(c"cancelPreviousPerformRequestsWithTarget:selector:object:"),sender,again,id)
+        let _ = Mac.later(sender,Mac.sel(c"performSelector:withObject:afterDelay:"),again,id,if pixels == 0 { 1.0 } else { 0.1 })
+    }
+}
+
+@export("bp_again")
+pub fn snapAgain(_sender:u64,_action:u64,id:u64) {
+    provide { Mac } {
+        clear(send(thumbs(),c"objectForKey:",id),c"busy")
+        snap(get(id,c"unsignedLongLongValue"))
+    }
 }
 
 priv fn seek(now:f64) needs { Mac } {
@@ -161,12 +235,10 @@ pub fn windowsFound(_sender:u64,_action:u64,content:u64) {
 }
 
 priv fn owner(stream:u64) -> u64 needs { Mac } {
-    for group in [streams(),thumbs()] {
-        let all = get(group,c"allValues")
-        for i in 0..get(all,c"count") {
-            let entry = send(all,c"objectAtIndex:",i)
-            if field(entry,c"stream") == stream { return entry }
-        }
+    let all = get(streams(),c"allValues")
+    for i in 0..get(all,c"count") {
+        let entry = send(all,c"objectAtIndex:",i)
+        if field(entry,c"stream") == stream { return entry }
     }
     0
 }
@@ -208,11 +280,7 @@ pub fn frameArrived(_sender:u64,_action:u64,stream:u64,sample:u64,_kind:u64) {
             if paceFor(after) != paceFor(before) { pace(entry,stream,after) }
         }
         if pixels == 0 { return }
-        let transaction = Mac.cls(c"CATransaction")
-        let _ = get(transaction,c"begin")
-        let _ = send(transaction,c"setDisableActions:",1)
-        let _ = send(field(entry,c"layer"),c"setContents:",Mac.surface(pixels))
-        let _ = get(transaction,c"commit")
+        picture(field(entry,c"layer"),pixels)
         put(entry,ns(c"heard"),sample)
         clear(entry,c"tries")
     }

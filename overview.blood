@@ -200,6 +200,7 @@ priv fn drawMap(d:Desktop,mut m:Map) needs { Mac } {
         }
         put(entry,ns(c"width"),num(s.rect.w.to_u64()))
         put(entry,ns(c"height"),num(s.rect.h.to_u64()))
+        put(entry,ns(c"screen"),num(m.screen))
         put(fresh,key,entry)
         let tile = plainLayer()
         let _ = Mac.rect(tile,Mac.sel(c"setFrame:"),inside(s.rect,area))
@@ -232,11 +233,6 @@ priv fn drawMap(d:Desktop,mut m:Map) needs { Mac } {
         if get(title,c"length") == 0 { title = get(w.app,c"localizedName") }
         if row.x+row.w-x>12.0 && title != 0 { let _ = caption(view,title,Box { x:x,y:row.y,w:row.x+row.w-x,h:18.0 },false) }
     }
-    let gone = get(old,c"allKeys")
-    for i in 0..get(gone,c"count") {
-        let key = send(gone,c"objectAtIndex:",i)
-        if send(fresh,c"objectForKey:",key) == 0 { halt(send(old,c"objectForKey:",key)) }
-    }
     put(state(),ns(c"BPThumbs"),fresh)
     put(state(),ns(c"BPTiles"),tiles)
     let ring = plainLayer()
@@ -263,7 +259,7 @@ priv fn showPick(m:Map,area:Box) needs { Mac } {
 }
 priv fn streamMap(m:Map) needs { Mac } {
     if !m.open || !Mac.canCapture() { return }
-    for s in m.spots { begin(send(thumbs(),c"objectForKey:",num(s.id)),s.id,m.screen) }
+    for s in m.spots { snap(s.id) }
 }
 priv fn openMap(d:Desktop,mut m:Map) needs { Mac } {
     m = closedMap()
@@ -284,23 +280,23 @@ priv fn closeMap(mut m:Map) needs { Mac } {
     m.open = false
     m.held = 0
     let _ = send(mapPanel(),c"orderOut:",0)
-    let list = get(thumbs(),c"allValues")
-    for i in 0..get(list,c"count") { halt(send(list,c"objectAtIndex:",i)) }
     put(state(),ns(c"BPThumbs"),dict())
     put(state(),ns(c"BPTiles"),dict())
 }
 
 priv fn mapKey(d:Desktop,mut m:Map,key:u64) -> u64 needs { Mac } {
     let n = digit(key)
+    let code = actionFor(key)
+    let direction = if code == 4 || code == 37 || code == 38 || code == 40 { code } else { key }
     if key == 53 { closeMap(mut m); return 0 }
     if key == 36 || key == 76 || key == 49 || (n>0 && n<=m.spots.len()) {
         let id = m.spots[if n>0 { n-1 } else { m.pick }].id
         closeMap(mut m)
         return 0x100000000+id
     }
-    for arrow in [123u64,124,125,126,4,37,38,40,48] {
-        if key == arrow {
-            m.pick = stride(m.spots,m.pick,key)
+    for arrow in [123u64,124,125,126,48] {
+        if key == arrow || (code == direction && arrow == 48) {
+            m.pick = stride(m.spots,m.pick,direction)
             showPick(m,d.screens[m.screen])
         }
     }

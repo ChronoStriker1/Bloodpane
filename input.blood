@@ -1,11 +1,5 @@
 namespace bloodpane
 
-priv fn binding(k:u64) -> bool {
-    for key in [4u64,38,40,37,16,32,34,31,45,46,3,8,9,35,36,53,33,30,43,47,5,51,49,41] {
-        if k == key { return true }
-    }
-    false
-}
 priv fn flag(k:std.ffi.CStr) -> bool needs { Mac } { get(send(state(),c"objectForKey:",ns(k)),c"boolValue") != 0 }
 priv fn setFlag(k:std.ffi.CStr,v:bool) needs { Mac } { put(state(),ns(k),num(if v { 1 } else { 0 })) }
 priv fn handleInput(kind:u32,e:u64) -> u64 needs { Mac } {
@@ -22,11 +16,19 @@ priv fn handleInput(kind:u32,e:u64) -> u64 needs { Mac } {
             post(if hyper { 110 } else { 111 })
         }
     }
+    if recording() != 0 {
+        let command = !hyper && (Mac.flags(e) & 0x100000) != 0
+        if kind == 10 && !command {
+            if Mac.field(e,8) == 0 { post(if !hyper && Mac.field(e,9) == 53 { 137 } else { 30000+Mac.field(e,9).to_u64() }) }
+            return 0
+        }
+        if kind == 1 || (kind == 10 && command) { post(137) }
+    }
     if flag(c"BPMapOpen") {
         let command = !hyper && (Mac.flags(e) & 0x100000) != 0
         if kind == 10 {
             let k = Mac.field(e,9).to_u64()
-            if command || (hyper && k == 49) { if Mac.field(e,8) == 0 { post(20053) } } else { post(20000+k) }
+            if command || (hyper && actionFor(k) == 49) { if Mac.field(e,8) == 0 { post(20053) } } else { post(20000+k) }
         }
         if kind == 10 || kind == 11 { return if command { e } else { 0 } }
         if kind == 1 || kind == 2 || kind == 6 {
@@ -36,8 +38,8 @@ priv fn handleInput(kind:u32,e:u64) -> u64 needs { Mac } {
         if kind == 3 || kind == 4 || kind == 7 || kind == 22 { return 0 }
     }
     if kind == 10 || kind == 11 {
-        let k = Mac.field(e,9).to_u64()
-        if hyper && binding(k) {
+        let k = if hyper { actionFor(Mac.field(e,9).to_u64()) } else { 0 }
+        if k != 0 {
             if kind == 10 && ((k != 49 && k != 41) || Mac.field(e,8) == 0) { post(k) }
             return 0
         }

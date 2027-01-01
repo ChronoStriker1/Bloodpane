@@ -74,7 +74,7 @@ priv fn actions() -> u64 needs { Mac } {
         [ns(c"toggle_carousel"),8],[ns(c"toggle_float"),9],[ns(c"toggle_app_float"),35],
         [ns(c"previous_display"),33],[ns(c"next_display"),30],[ns(c"send_previous"),43],[ns(c"send_next"),47],
         [ns(c"toggle_live_background"),106],[ns(c"toggle_default_carousel"),131],[ns(c"open_settings"),108],[ns(c"request_accessibility"),103],[ns(c"quit"),104],
-        [ns(c"toggle_glass"),5],[ns(c"toggle_guide"),102],[ns(c"toggle_pause"),100],[ns(c"restore"),53],[ns(c"undo"),51],[ns(c"overview"),49],[ns(c"previous_window"),41],[ns(c"toggle_open_at_login"),132]
+        [ns(c"toggle_glass"),5],[ns(c"toggle_guide"),102],[ns(c"toggle_pause"),100],[ns(c"restore"),53],[ns(c"undo"),51],[ns(c"overview"),49],[ns(c"previous_window"),41],[ns(c"reset_shortcuts"),134],[ns(c"open_shortcuts"),136],[ns(c"toggle_open_at_login"),132]
     ] { put(keys,pair[0],num(pair[1])) }
     keys
 }
@@ -112,6 +112,7 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         put(info,ns(c"overview"),boolean(flag(c"BPMapOpen")))
         put(info,ns(c"liveBackground"),boolean(flag(c"BPLive")))
         put(info,ns(c"floatingApps"),rules())
+        put(info,ns(c"shortcuts"),shortcutInfo())
         put(info,ns(c"accessibility"),boolean(Mac.trust()))
         let text = Mac.auto(Mac.pair(get(Mac.cls(c"NSString"),c"alloc"),Mac.sel(c"initWithData:encoding:"),encode(info),4))
         return toolResult(text,false)
@@ -137,6 +138,20 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         wake()
         return toolResult(ns(c"Queued rule removal. Verify with layout."),false)
     }
+    if equal(name,c"set_shortcut") && get(args,c"count") == 2 {
+        let action = field(args,c"action")
+        let wanted = field(args,c"key")
+        let text = Mac.cls(c"NSString")
+        if send(action,c"isKindOfClass:",text) == 0 || send(wanted,c"isKindOfClass:",text) == 0 { return toolResult(ns(c"Expected action and key names"),true) }
+        let chosen = keyNamed(wanted)
+        if chosen == 128 { return toolResult(ns(c"Unknown key. Use a name like H, ;, F5, Space, Return or Left"),true) }
+        if !changeKey(get(send(actions(),c"objectForKey:",action),c"unsignedLongLongValue"),chosen) {
+            return toolResult(ns(c"Choose an action listed in layout.shortcuts"),true)
+        }
+        post(138)
+        wake()
+        return toolResult(get(Mac.auto(Mac.retain(shortcutInfo())),c"description"),false)
+    }
     let key = 0u64
     if equal(name,c"command") && get(args,c"count") == 1 {
         let action = field(args,c"action")
@@ -156,7 +171,7 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         if key == 0 { return toolResult(ns(c"Expected a tiled window ID from layout"),true) }
     }
     if key == 0 { return toolResult(ns(c"Unknown tool or invalid arguments"),true) }
-    if key != 100 && key != 5 && key != 102 && key != 103 && key != 104 && key != 106 && key != 108 && key != 131 && key != 132 && key != 53 && (get(field(info,c"paused"),c"boolValue") != 0 || !Mac.trust()) {
+    if key != 100 && key != 5 && key != 102 && key != 103 && key != 104 && key != 106 && key != 108 && key != 131 && key != 132 && key != 53 && key != 134 && key != 136 && (get(field(info,c"paused"),c"boolValue") != 0 || !Mac.trust()) {
         return toolResult(ns(c"Bloodpane is paused or lacks Accessibility access"),true)
     }
     post(key)

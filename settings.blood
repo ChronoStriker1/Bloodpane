@@ -119,7 +119,7 @@ priv fn checkPresets() needs { Mac } {
     for v in [160u64,175,190] { checked(levels,v,v == 100+preference(105)) }
 }
 
-priv fn settingsHeight() -> f64 { 638.0 }
+priv fn settingsHeight() -> f64 { 672.0 }
 priv fn settingsView() -> u64 needs { Mac } { field(state(),c"BPSettingsView") }
 priv fn rowBox(top:f64,x:f64,w:f64,h:f64) -> Box { Box { x:x,y:settingsHeight()-top-17.0-h/2.0,w:w,h:h } }
 
@@ -247,13 +247,15 @@ priv fn settingsContent() -> u64 needs { Mac } {
     divider(view,510.0)
     switchRow(view,518.0,ns(c"Hyper guide"),102)
     switchRow(view,552.0,ns(c"Open at login"),132)
-    nameRow(view,586.0,ns(c"Floating apps"))
-    let list = Mac.auto(Mac.rect(get(Mac.cls(c"NSPopUpButton"),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(586.0,354.0,170.0,26.0)))
+    nameRow(view,586.0,ns(c"Keyboard shortcuts"))
+    trailing(view,586.0,pushButton(ns(c"Change…"),136))
+    nameRow(view,620.0,ns(c"Floating apps"))
+    let list = Mac.auto(Mac.rect(get(Mac.cls(c"NSPopUpButton"),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(620.0,354.0,170.0,26.0)))
     let _ = send(list,c"setPullsDown:",1)
     let _ = send(list,c"setTag:",101)
     let _ = send(list,c"setAutoenablesItems:",0)
     let _ = send(list,c"setAccessibilityLabel:",ns(c"Floating apps"))
-    let _ = send(list,c"setToolTip:",ns(c"Hyper + P adds or removes the current app"))
+    let _ = send(list,c"setToolTip:",ns(c"The Float app shortcut adds or removes the current app"))
     let _ = send(view,c"addSubview:",list)
     view
 }
@@ -289,39 +291,49 @@ priv fn toggleLogin() needs { Mac } {
     let _ = send(loginItem(),if loginStatus() == 1 { c"unregisterAndReturnError:" } else { c"registerAndReturnError:" },0)
     if loginStatus() == 2 { let _ = get(Mac.cls(c"SMAppService"),c"openSystemSettingsLoginItems") }
 }
+priv fn pushButton(title:u64,tag:u64) -> u64 needs { Mac } {
+    let button = Mac.triple(Mac.cls(c"NSButton"),Mac.sel(c"buttonWithTitle:target:action:"),title,app(),Mac.sel(c"bloodpane:"))
+    let _ = send(button,c"setTag:",tag)
+    button
+}
+priv fn settingsWindow(title:u64,view:u64,frame:Box) -> u64 needs { Mac } {
+    let window = Mac.panel(get(Mac.cls(c"NSWindow"),c"alloc"),Mac.sel(c"initWithContentRect:styleMask:backing:defer:"),frame,32771,2,false)
+    let _ = send(window,c"setReleasedWhenClosed:",0)
+    let _ = send(window,c"setTitle:",title)
+    let _ = send(window,c"setTitlebarAppearsTransparent:",1)
+    let _ = send(window,c"setLevel:",3)
+    let _ = send(window,c"setCollectionBehavior:",2)
+    let glassClass = Mac.cls(c"NSGlassEffectView")
+    if glassClass != 0 {
+        let back = Mac.auto(Mac.rect(get(glassClass,c"alloc"),Mac.sel(c"initWithFrame:"),frame))
+        let _ = send(window,c"setOpaque:",0)
+        let _ = send(window,c"setBackgroundColor:",get(Mac.cls(c"NSColor"),c"clearColor"))
+        let _ = send(back,c"setContentView:",view)
+        let _ = send(window,c"setContentView:",back)
+    } else { let _ = send(window,c"setContentView:",view) }
+    let action = Mac.sel(c"bloodpaneClosed:")
+    let _ = Mac.method(Mac.cls(c"NSApplication"),action,Mac.symbol(-2,c"bp_closed"),c"v@:@")
+    Mac.observe(get(Mac.cls(c"NSNotificationCenter"),c"defaultCenter"),Mac.sel(c"addObserver:selector:name:object:"),app(),action,ns(c"NSWindowWillCloseNotification"),window)
+    let _ = get(window,c"center")
+    Mac.auto(window)
+}
+priv fn present(window:u64) needs { Mac } {
+    let _ = send(app(),c"activateIgnoringOtherApps:",1)
+    let _ = send(window,c"makeKeyAndOrderFront:",0)
+    let _ = get(window,c"orderFrontRegardless")
+}
 priv fn openSettings() needs { Mac } {
     let window = field(state(),c"BPSettingsWindow")
     if window == 0 {
-        let frame = Box { x:0.0,y:0.0,w:552.0,h:settingsHeight() }
-        window = Mac.panel(get(Mac.cls(c"NSWindow"),c"alloc"),Mac.sel(c"initWithContentRect:styleMask:backing:defer:"),frame,32771,2,false)
-        let _ = send(window,c"setReleasedWhenClosed:",0)
-        let _ = send(window,c"setTitle:",ns(c"Bloodpane Settings"))
-        let _ = send(window,c"setTitlebarAppearsTransparent:",1)
-        let _ = send(window,c"setLevel:",3)
-        let _ = send(window,c"setCollectionBehavior:",2)
         let view = settingsContent()
-        let glassClass = Mac.cls(c"NSGlassEffectView")
-        if glassClass != 0 {
-            let back = Mac.auto(Mac.rect(get(glassClass,c"alloc"),Mac.sel(c"initWithFrame:"),frame))
-            let _ = send(window,c"setOpaque:",0)
-            let _ = send(window,c"setBackgroundColor:",get(Mac.cls(c"NSColor"),c"clearColor"))
-            let _ = send(back,c"setContentView:",view)
-            let _ = send(window,c"setContentView:",back)
-        } else { let _ = send(window,c"setContentView:",view) }
+        window = settingsWindow(ns(c"Bloodpane Settings"),view,Box { x:0.0,y:0.0,w:552.0,h:settingsHeight() })
         put(state(),ns(c"BPSettingsView"),view)
         put(state(),ns(c"BPSettingsWindow"),window)
-        Mac.release(window)
-        let action = Mac.sel(c"bloodpaneClosed:")
-        assert Mac.method(Mac.cls(c"NSApplication"),action,Mac.symbol(-2,c"bp_closed"),c"v@:@")
-        Mac.observe(get(Mac.cls(c"NSNotificationCenter"),c"defaultCenter"),Mac.sel(c"addObserver:selector:name:object:"),app(),action,ns(c"NSWindowWillCloseNotification"),window)
-        let _ = get(window,c"center")
     }
     let image = wallpaper(get(Mac.cls(c"NSScreen"),c"mainScreen"))
     let _ = send(field(state(),c"BPPreview"),c"setContents:",image)
     syncSettings()
-    let _ = send(app(),c"activateIgnoringOtherApps:",1)
-    let _ = send(window,c"makeKeyAndOrderFront:",0)
-    let _ = get(window,c"orderFrontRegardless")
+    present(window)
 }
 priv fn closeShortcut() needs { Mac } {
     let bar = Mac.auto(get(Mac.cls(c"NSMenu"),c"new"))

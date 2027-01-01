@@ -45,6 +45,8 @@ priv extern service Mac {
     fn tap(location:u32, placement:u32, opts:u32, mask:u64, callback:u64, ctx:u64) -> u64 = "CGEventTapCreate";
     fn enable(tap:u64, on:bool) = "CGEventTapEnable";
     fn source(a:u64, port:u64, order:i64) -> u64 = "CFMachPortCreateRunLoopSource";
+    fn later(obj:u64,sel:u64,action:u64,arg:u64,delay:f64) -> u64 = "objc_msgSend";
+    fn keyEvent(source:u64,key:u16,down:bool) -> u64 = "CGEventCreateKeyboardEvent";
     fn mainLoop() -> u64 = "CFRunLoopGetMain";
     fn add(rl:u64, source:u64, mode:u64) = "CFRunLoopAddSource";
     fn field(event:u64, key:u32) -> i64 = "CGEventGetIntegerValueField";
@@ -215,6 +217,7 @@ pub fn main() -> i32 {
         }
         if !Mac.trust() { request() }
         startLive()
+        useKeys(chosenKeys())
         listenControl()
         run(menu)
         Mac.drain(pool)
@@ -231,6 +234,11 @@ priv fn showGuide(panel:u64,active:u64) needs { Mac } {
     Mac.windowFrame(panel,Mac.sel(c"setFrame:display:"),guideFrame(Mac.frame(screen,Mac.sel(c"visibleFrame"))),true)
     let _ = get(panel,c"orderFrontRegardless")
 }
+priv fn keyPair(first:u64,second:u64) -> u64 needs { Mac } {
+    let keys = chosenKeys()
+    send(send(keySign(keys[slotOf(codes(),first)]),c"stringByAppendingString:",ns(c"  ")),c"stringByAppendingString:",keySign(keys[slotOf(codes(),second)]))
+}
+priv fn keyOf(code:u64) -> u64 needs { Mac } { keySign(chosenKeys()[slotOf(codes(),code)]) }
 priv fn guide() -> u64 needs { Mac } {
     let frame = guideFrame(Mac.frame(get(Mac.cls(c"NSScreen"),c"mainScreen"),Mac.sel(c"visibleFrame")))
     let panel = Mac.panel(get(Mac.cls(c"NSPanel"),c"alloc"),Mac.sel(c"initWithContentRect:styleMask:backing:defer:"),frame,128,2,false)
@@ -239,13 +247,18 @@ priv fn guide() -> u64 needs { Mac } {
     let _ = send(panel,c"setHidesOnDeactivate:",0)
     let _ = send(panel,c"setOpaque:",0)
     let _ = send(panel,c"setBackgroundColor:",get(Mac.cls(c"NSColor"),c"clearColor"))
+    fillGuide(panel)
+    panel
+}
+priv fn fillGuide(panel:u64) needs { Mac } {
     let view = get(panel,c"contentView")
+    let _ = send(view,c"setSubviews:",array())
     let _ = send(view,c"setWantsLayer:",1)
     let layer = get(view,c"layer")
     let _ = Mac.real(layer,Mac.sel(c"setCornerRadius:"),16.0)
     let tint = Mac.tint(Mac.cls(c"NSColor"),Mac.sel(c"colorWithWhite:alpha:"),0.065,0.78)
     let _ = send(layer,c"setBackgroundColor:",get(tint,c"CGColor"))
-    let keys = [ns(c"H  L"),ns(c"J  K"),ns(c"Y  O"),ns(c"U  I"),ns(c"N  M"),ns(c"F"),ns(c"↩"),ns(c"C"),ns(c"[  ]"),ns(c",  ."),ns(c"V"),ns(c"P"),ns(c"G"),ns(c"Esc"),ns(c"Drag"),ns(c"⌫"),ns(c"Space"),ns(c";")]
+    let keys = [keyPair(4,37),keyPair(38,40),keyPair(16,31),keyPair(32,34),keyPair(45,46),keyOf(3),keyOf(36),keyOf(8),keyPair(33,30),keyPair(43,47),keyOf(9),keyOf(35),keyOf(5),keyOf(53),ns(c"Drag"),keyOf(51),keyOf(49),keyOf(41)]
     let labels = [ns(c"Previous / next"),ns(c"Down / up"),ns(c"Move left / right"),ns(c"Stack / unstack"),ns(c"Narrow / widen"),ns(c"Fill window"),ns(c"Pair windows"),ns(c"Carousel"),ns(c"Focus display"),ns(c"Send to display"),ns(c"Float window"),ns(c"Float app"),ns(c"Transparency"),ns(c"Restore windows"),ns(c"Move / resize"),ns(c"Undo layout change"),ns(c"Window overview"),ns(c"Previous window")]
     for i in 0u64..18 {
         let x = 20.0+(i/6).to_f64()*201.0
@@ -260,7 +273,6 @@ priv fn guide() -> u64 needs { Mac } {
             let _ = send(view,c"addSubview:",label)
         }
     }
-    panel
 }
 test "guide centers above the bottom of the usable display" {
     let a = guideFrame(Box { x:0.0,y:0.0,w:1512.0,h:949.0 })
@@ -435,8 +447,20 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 160 || k == 175 || k == 190 { setPreference(105,k-100); continue }
             if k == 108 { openSettings(); continue }
             if k == 132 { toggleLogin(); updateMenu(menu,mut d); continue }
+            if k == 136 { openShortcuts(); continue }
+            if k == 137 { listenFor(0); continue }
+            if k>=400 && k<528 { listenFor(k-400); continue }
+            if k == 134 || k == 138 || (k>=30000 && k<30128) {
+                if k == 134 { saveKeys(standardKeys()) } else if k != 138 { let _ = changeKey(recording(),k-30000) }
+                listenFor(0)
+                fillGuide(hud)
+                syncSettings()
+                continue
+            }
             if k == 109 {
-                if get(app(),c"isActive") != 0 { raiseWindow(d,d.front) }
+                if recording() != 0 { listenFor(0) }
+                let busy = get(field(state(),c"BPSettingsWindow"),c"isVisible") != 0 || get(field(state(),c"BPShortcutsWindow"),c"isVisible") != 0
+                if get(app(),c"isActive") != 0 && !busy { raiseWindow(d,d.front) }
                 continue
             }
             if k == 120 || k == 131 {
