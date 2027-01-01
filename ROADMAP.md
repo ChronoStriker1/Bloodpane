@@ -5,13 +5,13 @@ Work runs from top to bottom. The wallpaper engine starts after everything plann
 ## Planned
 
 1. **Finding windows**
-   - [ ] Zoomed-out overview with live thumbnails
-   - [ ] Jump to a window by number
-   - [ ] Return to the previous window
-   - [ ] Drag to reorder columns in the overview
+   - [x] Zoomed-out overview with live thumbnails
+   - [x] Jump to a window by number
+   - [x] Return to the previous window
+   - [x] Drag to reorder columns in the overview
 2. **Customizable shortcuts**
-   - [ ] Change the key for any action
-   - [ ] Hyper guide that follows the chosen keys
+   - [x] Change the key for any action
+   - [x] Hyper guide that follows the chosen keys
 3. **Gestures and mouse**
    - [ ] Gesture settings
    - [ ] Mouse thumb button as Hyper

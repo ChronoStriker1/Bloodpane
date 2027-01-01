@@ -41,15 +41,27 @@ priv fn usable(keys:[u64]) -> bool {
     }
     true
 }
-priv fn chosenKeys() -> Vec<u64> needs { Mac } {
+@derive(Copy)
+priv struct Change { slot:u64, key:u64 }
+priv fn rekeyed(keys:[u64]) -> Vec<Change> {
+    let result = Vec.new<Change>()
+    for i in 0..keys.len() { if keys[i] != codes()[i] { result.push(Change { slot:i,key:keys[i] }) } }
+    result
+}
+priv fn keysWith(changes:[Change]) -> Vec<u64> {
     let keys = standardKeys()
-    let saved = send(defaults(),c"dictionaryForKey:",ns(c"Shortcuts"))
-    if get(saved,c"count") == 0 { return keys }
-    for i in 0..keys.len() {
-        let value = send(saved,c"objectForKey:",actionName(codes()[i]))
-        if value != 0 && send(value,c"isKindOfClass:",Mac.cls(c"NSNumber")) != 0 { keys[i] = get(value,c"unsignedLongLongValue") }
-    }
+    for c in changes { if c.slot<keys.len() { keys[c.slot] = c.key } }
     if usable(keys) { keys } else { standardKeys() }
+}
+priv fn chosenKeys() -> Vec<u64> needs { Mac } {
+    let changes = Vec.new<Change>()
+    let saved = send(defaults(),c"dictionaryForKey:",ns(c"Shortcuts"))
+    if get(saved,c"count") == 0 { return standardKeys() }
+    for i in 0u64..24 {
+        let value = send(saved,c"objectForKey:",actionName(codes()[i]))
+        if value != 0 && send(value,c"isKindOfClass:",Mac.cls(c"NSNumber")) != 0 { changes.push(Change { slot:i,key:get(value,c"unsignedLongLongValue") }) }
+    }
+    keysWith(changes)
 }
 priv fn useKeys(keys:[u64]) needs { Mac } {
     let lookup = dict()
@@ -58,7 +70,7 @@ priv fn useKeys(keys:[u64]) needs { Mac } {
 }
 priv fn saveKeys(keys:[u64]) needs { Mac } {
     let saved = dict()
-    for i in 0..keys.len() { if keys[i] != codes()[i] { put(saved,actionName(codes()[i]),num(keys[i])) } }
+    for c in rekeyed(keys) { put(saved,actionName(codes()[c.slot]),num(c.key)) }
     put(defaults(),ns(c"Shortcuts"),saved)
     useKeys(keys)
 }
@@ -75,6 +87,7 @@ priv fn keyName(key:u64) -> u64 needs { Mac } {
     let f = functionKey(key)
     if f<=20 { return send(ns(c"F"),c"stringByAppendingString:",get(num(f),c"stringValue")) }
     let event = Mac.auto(Mac.keyEvent(0,key.to_u16(),true))
+    Mac.setFlags(event,0)
     let text = get(send(Mac.cls(c"NSEvent"),c"eventWithCGEvent:",event),c"charactersIgnoringModifiers")
     let plain = get(send(text,c"stringByTrimmingCharactersInSet:",get(Mac.cls(c"NSCharacterSet"),c"whitespaceAndNewlineCharacterSet")),c"uppercaseString")
     if get(plain,c"length") == 0 { return send(ns(c"Key "),c"stringByAppendingString:",get(num(key),c"stringValue")) }
@@ -173,6 +186,24 @@ test "choosing a used key swaps the two and never leaves a clash" {
     assert !usable(keys)
     let _ = keys.pop() ?? 0
     assert !usable(keys)
+}
+test "saved keys come back the same and damaged saves fall back to the defaults" {
+    let keys = standardKeys()
+    assert rekeyed(keys).is_empty()
+    let seed = 417u64
+    for _n in 0..500 {
+        seed = (seed*48271)%2147483647
+        let key = (seed/31)%128
+        if key>=54 && key<=63 { continue }
+        assign(mut keys,seed%24,key)
+        let again = keysWith(rekeyed(keys))
+        for i in 0..keys.len() { assert again[i] == keys[i] }
+        let broken = rekeyed(keys)
+        broken.push(Change { slot:seed%24,key:128+seed%9000 })
+        assert rekeyed(keysWith(broken)).is_empty()
+    }
+    assert keysWith([Change { slot:0,key:122 },Change { slot:900,key:5 }])[0] == 122
+    assert keysWith([Change { slot:0,key:37 }])[0] == 4
 }
 test "function keys are numbered in order" {
     assert functionKey(122) == 1 && functionKey(111) == 12 && functionKey(90) == 20 && functionKey(4) == 21

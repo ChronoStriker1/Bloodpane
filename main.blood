@@ -47,6 +47,7 @@ priv extern service Mac {
     fn source(a:u64, port:u64, order:i64) -> u64 = "CFMachPortCreateRunLoopSource";
     fn later(obj:u64,sel:u64,action:u64,arg:u64,delay:f64) -> u64 = "objc_msgSend";
     fn keyEvent(source:u64,key:u16,down:bool) -> u64 = "CGEventCreateKeyboardEvent";
+    fn setFlags(event:u64,flags:u64) = "CGEventSetFlags";
     fn mainLoop() -> u64 = "CFRunLoopGetMain";
     fn add(rl:u64, source:u64, mode:u64) = "CFRunLoopAddSource";
     fn field(event:u64, key:u32) -> i64 = "CGEventGetIntegerValueField";

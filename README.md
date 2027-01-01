@@ -29,6 +29,8 @@ Switching from an ad hoc build to a persistent identity can require a one-time r
 
 Hold **Hyper** (Control + Option + Shift + Command) to see a translucent guide at the bottom center of the active display. Bloodpane leaves your Caps Lock mapping alone. Turn the guide off with **Show Hyper Guide** in the menu.
 
+These are the default keys. To change one, open **Settings**, choose **Change…** beside **Keyboard shortcuts**, click the key and press a new one. Escape cancels. Choosing a key that is already in use swaps the two. The guide shows your keys, and **Reset All** brings back the defaults. Key names follow your keyboard layout.
+
 | Hyper + | Action |
 | --- | --- |
 | H / L | Focus the previous or next column |
@@ -91,6 +93,7 @@ Choose **Settings…** from the menu. Changes apply and save immediately. The pr
 | Inactive window opacity | 0% to 100% in steps of 5 | 75% |
 | Live background | On or off | Off |
 | Hyper guide | On or off | On |
+| Keyboard shortcuts | Any key for each of the 24 actions | See [the table](#keyboard) |
 | Open at login | On or off | Off |
 | Floating apps | Remove saved rules | iPhone Mirroring |
 
@@ -112,7 +115,7 @@ Some wallpaper apps pause when windows cover most of the screen. A tiled row nea
 
 ## Development status
 
-The app is a development build. The test suite covers scrolling, stacking, display boundaries, clipping, pop-up clearance, guide placement, layout memory, undo, and the overview. Sending windows between displays, unplugging and reconnecting were checked with a virtual second display and still need testing on physical ones. Window identification uses the private macOS function `_AXUIElementGetWindow`, which could change in future releases.
+The app is a development build. The test suite covers scrolling, stacking, display boundaries, clipping, pop-up clearance, guide placement, layout memory, undo, the overview and shortcut changes. Sending windows between displays, unplugging and reconnecting were checked with a virtual second display and still need testing on physical ones. Window identification uses the private macOS function `_AXUIElementGetWindow`, which could change in future releases.
 
 ## AI control with MCP
 
@@ -122,10 +125,11 @@ Open Bloodpane, then configure your MCP client to launch the installed executabl
 printf '%s\n' "$HOME/Applications/Bloodpane.app/Contents/MacOS/Bloodpane"
 ```
 
-- **layout** returns app names, window IDs, focus, floating state, display columns, a matching `widths` list of percentages (100 is full width) and layout settings. It includes `undoSteps`, `overview`, `openAtLogin`, `opacity`, `glass`, `liveBackground`, `guide`, `paused`, `accessibility`, `floatingApps`, `defaultWidthPercent`, `defaultCarousel`, `animationMilliseconds` and `scrollSensitivityPercent`. Rules for apps without bundle identifiers contain executable paths. It omits window titles and contents.
+- **layout** returns app names, window IDs, focus, floating state, display columns, a matching `widths` list of percentages (100 is full width) and layout settings. It includes `undoSteps`, `overview`, `openAtLogin`, `opacity`, `glass`, `liveBackground`, `shortcuts`, `guide`, `paused`, `accessibility`, `floatingApps`, `defaultWidthPercent`, `defaultCarousel`, `animationMilliseconds` and `scrollSensitivityPercent`. Rules for apps without bundle identifiers contain executable paths. It omits window titles and contents.
 - **set_opacity** takes an integer `percent` from 0 to 100 in steps of five, including the 60, 75 and 90 presets. It updates the slider and saves the value immediately.
 - **set_column_width** and **set_scroll_sensitivity** take an integer `percent`. **set_animation_duration** takes integer `milliseconds`. Each uses the range and step in the Settings table. To resize the focused column, use the `narrow`, `widen` and `toggle_full` commands.
 - **remove_floating_app** takes an exact `rule` from `floatingApps`, even if that app is closed.
+- **set_shortcut** takes an `action` and a `key`, such as `H`, `F5` or `Space`. `shortcuts` in the layout lists every action and its key. A key already in use swaps with the action's old one. The `reset_shortcuts` command restores the defaults and `open_shortcuts` shows the window.
 - **focus** takes a numeric `window_id` from a tiled column in the layout.
 - **command** takes an `action` from the tool schema. For example, use `move_left`, `stack_below`, `widen` or `toggle_pause`. Menu actions include `toggle_pause`, `restore`, `toggle_float`, `toggle_app_float` (persistent), `toggle_carousel`, `toggle_glass`, `toggle_live_background`, `toggle_guide`, `toggle_default_carousel`, `toggle_open_at_login` and `open_settings`. The `undo` action reverses the last layout change. The `overview` action opens or closes the overview, and `previous_window` returns to the window used before. The `request_accessibility` action asks macOS for access. Only the user can approve permissions. The `quit` action restores windows and exits the manager. Reopen Bloodpane to continue.
 

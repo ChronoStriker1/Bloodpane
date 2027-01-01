@@ -87,6 +87,7 @@ priv fn preferenceTool(tag:u64) -> u64 needs { Mac } {
 }
 priv fn preferenceArgument(tag:u64) -> u64 needs { Mac } { if tag == 121 { ns(c"milliseconds") } else { ns(c"percent") } }
 
+priv fn jsonText(info:u64) -> u64 needs { Mac } { Mac.auto(Mac.pair(get(Mac.cls(c"NSString"),c"alloc"),Mac.sel(c"initWithData:encoding:"),encode(info),4)) }
 priv fn toolResult(message:u64,failed:bool) -> u64 needs { Mac } {
     let content = dict()
     put(content,ns(c"type"),ns(c"text"))
@@ -114,8 +115,7 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         put(info,ns(c"floatingApps"),rules())
         put(info,ns(c"shortcuts"),shortcutInfo())
         put(info,ns(c"accessibility"),boolean(Mac.trust()))
-        let text = Mac.auto(Mac.pair(get(Mac.cls(c"NSString"),c"alloc"),Mac.sel(c"initWithData:encoding:"),encode(info),4))
-        return toolResult(text,false)
+        return toolResult(jsonText(info),false)
     }
     for tag in [105u64,120,121,122] {
         if send(preferenceTool(tag),c"isEqual:",name) == 0 || get(args,c"count") != 1 { continue }
@@ -150,7 +150,7 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         }
         post(138)
         wake()
-        return toolResult(get(Mac.auto(Mac.retain(shortcutInfo())),c"description"),false)
+        return toolResult(jsonText(shortcutInfo()),false)
     }
     let key = 0u64
     if equal(name,c"command") && get(args,c"count") == 1 {

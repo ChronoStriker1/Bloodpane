@@ -144,6 +144,19 @@ priv fn picture(layer:u64,pixels:u64) needs { Mac } {
     let _ = send(layer,c"setContents:",Mac.surface(pixels))
     let _ = get(transaction,c"commit")
 }
+priv fn covering(window:Box,w:f64,h:f64) -> Point {
+    if window.w<1.0 || window.h<1.0 { return Point { x:w,y:h } }
+    let scale = std.num.max(w/window.w,h/window.h)
+    Point { x:window.w*scale,y:window.h*scale }
+}
+test "a thumbnail keeps the window's shape and covers its tile" {
+    let wide = covering(Box { x:0.0,y:0.0,w:1000.0,h:500.0 },300.0,100.0)
+    assert wide.x == 300.0 && wide.y == 150.0
+    let tall = covering(Box { x:0.0,y:0.0,w:1000.0,h:500.0 },200.0,200.0)
+    assert tall.x == 400.0 && tall.y == 200.0
+    let none = covering(Box { x:0.0,y:0.0,w:0.0,h:0.0 },20.0,10.0)
+    assert none.x == 20.0 && none.y == 10.0
+}
 priv fn snap(id:u64) needs { Mac } {
     let entry = send(thumbs(),c"objectForKey:",num(id))
     if entry == 0 || field(entry,c"busy") != 0 { return }
