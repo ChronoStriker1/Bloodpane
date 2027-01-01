@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-labelledby="title desc">
+  <title id="title">Bloodpane</title>
+  <desc id="desc">A ruby drop divided into window panes. A focused window slides between a stack and its neighbor on a horizontal strip.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2=".3"><stop stop-color="#100e17"/><stop offset=".72" stop-color="#22121e"/><stop offset="1" stop-color="#150e19"/></linearGradient>
+    <radialGradient id="bloom"><stop stop-color="#fd224c" stop-opacity=".38"/><stop offset="1" stop-color="#f31850" stop-opacity="0"/></radialGradient>
+    <linearGradient id="ruby" x1=".2" y1="0" x2=".65" y2="1"><stop stop-color="#ff9a85"/><stop offset=".4" stop-color="#ff4356"/><stop offset="1" stop-color="#c20642"/></linearGradient>
+    <linearGradient id="pane" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ff6067"/><stop offset=".47" stop-color="#e62551"/><stop offset="1" stop-color="#8a113d"/></linearGradient>
+    <linearGradient id="edge" x2=".55" y2="1"><stop stop-color="#ffc1ad"/><stop offset="1" stop-color="#ff5675"/></linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#fff" opacity=".13"/></pattern>
+    <clipPath id="drop"><path d="M68 0C55 36 2 75 2 116a66 66 0 0 0 132 0C134 75 81 36 68 0Z"/></clipPath>
+    <g id="lights" fill="currentColor"><circle r="3"/><circle r="3" cx="10"/><circle r="3" cx="20"/></g>
+    <g id="stack"><rect width="124" height="90" rx="11" fill="#352433" stroke="#765065"/><use href="#lights" x="15" y="14" color="#ad798d"/><path d="M1 27h122" stroke="#624153"/></g>
+  </defs>
+  <rect width="1200" height="320" rx="24" fill="url(#bg)"/>
+  <ellipse cx="942" cy="162" rx="340" ry="230" fill="url(#bloom)"/>
+  <rect x="628" y="12" width="560" height="296" fill="url(#grid)"/>
+  <g transform="translate(64 67)" clip-path="url(#drop)">
+    <rect width="136" height="182" fill="url(#ruby)"/>
+    <path d="M-4 170L144 32v124L0 225Z" fill="#820329" opacity=".32"/>
+    <path d="M50 0v192M50 101h90" fill="none" stroke="#140f19" stroke-width="9"/>
+    <path d="M9 124Q4 95 44 52Q18 96 9 124" fill="#ffcec3" opacity=".64"/>
+  </g>
+  <g font-family="Helvetica Neue,Arial,sans-serif">
+    <text x="232" y="169" fill="#fff6f5" font-size="77" font-weight="700" letter-spacing="-3.5">Bloodpane</text>
+    <text x="237" y="213" fill="#e3bac6" font-size="23" letter-spacing=".15">Scrolling windows for macOS</text>
+  </g>
+  <g transform="translate(694 64)">
+    <use href="#stack"/><use href="#stack" y="102"/>
+    <rect x="136" width="232" height="192" rx="14" fill="url(#pane)" stroke="url(#edge)" stroke-width="2"/>
+    <use href="#lights" x="153" y="15" color="#ffe2de"/>
+    <path d="M137 29h230" stroke="#ffd7d4" opacity=".48"/>
+    <path d="M226 111h52m-17-17 17 17-17 17" fill="none" stroke="#fff5ef" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="380" width="108" height="192" rx="12" fill="#372234" stroke="#825269"/>
+    <use href="#lights" x="396" y="15" color="#b97e93"/>
+    <path d="M381 29h106" stroke="#684556"/>
+    <path d="M0 211h488" stroke="#925269" opacity=".6"/>
+    <rect x="215" y="209" width="74" height="4" rx="2" fill="#ff6a7e"/>
+  </g>
+</svg>
