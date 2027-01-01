@@ -3,8 +3,10 @@ set -euo pipefail
 cd "$(dirname "$0")"
 app=Bloodpane.app/Contents
 mkdir -p "$app/MacOS" "$app/Resources" .blood
+xcrun metal -mmacosx-version-min=15 -c scene.metal -o .blood/scene.air
+xcrun metallib .blood/scene.air -o "$app/Resources/default.metallib"
 blood build --emit staticlib -o .blood/core.a --emit-header .blood/core.h
-xcrun clang -mmacosx-version-min=15 -Wl,-e,_bp_main -Wl,-export_dynamic -Wl,-force_load,.blood/core.a -framework Cocoa -framework IOKit -framework CoreWLAN -framework CoreLocation -framework ApplicationServices -framework CoreGraphics -framework QuartzCore -framework ServiceManagement -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo -framework AVFoundation -framework ImageIO -o "$app/MacOS/Bloodpane"
+xcrun clang -mmacosx-version-min=15 -Wl,-e,_bp_main -Wl,-export_dynamic -Wl,-force_load,.blood/core.a -framework Metal -framework MetalKit -lcompression -framework Cocoa -framework IOKit -framework CoreWLAN -framework CoreLocation -framework ApplicationServices -framework CoreGraphics -framework QuartzCore -framework ServiceManagement -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo -framework AVFoundation -framework ImageIO -o "$app/MacOS/Bloodpane"
 cp docs/drop.svg docs/Bloodpane.icns "$app/Resources/"
 cp Info.plist "$app/"
 config="$HOME/Library/Application Support/Bloodpane/signing-identity"

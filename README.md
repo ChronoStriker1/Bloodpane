@@ -6,7 +6,7 @@ The split drop in the menu bar controls the app. Choose **Pause Bloodpane** to r
 
 ## Build
 
-This development build targets Apple silicon Macs. It uses Blood 0.0.25 and the Apple command line tools. The app contains a single executable and uses system frameworks directly.
+This development build targets Apple silicon Macs. It uses Blood 0.0.25 and the Apple command line tools with the Metal toolchain (`metal` and `metallib`). The app contains a single executable and uses system frameworks directly.
 
 ```sh
 blood check
@@ -140,25 +140,29 @@ Changes also apply to the app's open windows and clear the undo history. A windo
 
 Carousel applies to every display. Hyper + C changes only the current display. The preview follows a slider while you drag it.
 
-## Video wallpapers
+## Video and scene wallpapers
 
 Open **Wallpaper** in Settings and click **Choose Wallpaper…**. Search titles, tags or IDs, filter by type, rating or favorites, and sort by title, date added or recent use. Select a display or leave **All displays** selected. Click a card to select it, then click **Set Wallpaper** or double-click the card. Setting all displays replaces individual assignments.
 
-The picker reads local Mirage and Steam Workshop folders in place. Favorites belong to Bloodpane. The default list includes videos that can be converted. **All types** also shows unsupported entries such as scenes and web pages. **Add Video…** copies files into `~/Library/Application Support/Bloodpane/Wallpapers`. **Remove** moves only Bloodpane imports to the Trash. Originals stay in place.
+The picker reads local Mirage and Steam Workshop folders in place. Favorites belong to Bloodpane. The default list includes supported Metal scenes and videos that can be converted. **All types** also shows unsupported scenes and web pages. **Add Video…** copies files into `~/Library/Application Support/Bloodpane/Wallpapers`. **Remove** moves only Bloodpane imports to the Trash. Originals stay in place.
 
 The separate player uses AVFoundation and Core Animation to share playback between displays and dimmed tiles. Supported codecs use hardware decoding. For other video formats Bloodpane looks for FFmpeg in Homebrew or MacPorts and converts on first selection using the VideoToolbox HEVC encoder. Copies are cached in `~/Library/Application Support/Bloodpane/Converted`. Selecting another wallpaper on the same display cancels a pending conversion.
 
-Size, volume and manual pause apply across displays. The defaults are fill, muted and automatic pause when covered. A video stays active while visible through dimmed tiles or on another display. **Use macOS Wallpaper** stops Bloodpane playback without changing the system wallpaper. Other wallpaper apps can continue running underneath.
+**Scenes** lists Wallpaper Engine projects. A **Metal scene** badge marks supported packages. Bloodpane reads PKGV0023 and PKGV0024 archives with a single full-frame image, JPEG or PNG embedded in TEXB0004, and up to eight supported effects. Shake and iris use the project’s compressed masks. Fire uses procedural noise with an approximate color blend and is marked in the picker. Custom shaders and scripts are never executed. More complex scenes, older archives and other effects remain unsupported.
+
+The player uses a precompiled Metal kernel, then copies each frame on the GPU for the dimmed window layer. No video conversion or Mirage process is required for scenes. The same wallpaper IDs work in rules and MCP. For scenes, `list_wallpapers` reports `playable`, `renderer` (metal when supported) and `approximateFire` when applicable. Check `layout.wallpaper` for playback errors.
+
+Size, volume and manual pause apply across displays. The defaults are fill, muted and automatic pause when covered. A wallpaper stays active while visible through dimmed tiles or on another display. **Use macOS Wallpaper** stops Bloodpane playback without changing the system wallpaper. Other wallpaper apps can continue running underneath.
 
 ### Wallpaper Rules & Colors
 
-Open **Wallpaper Rules & Colors…** in Wallpaper settings or the Wallpaper menu. **Import Mirage** copies missing assignments by name, including IDs from referenced playlists. It leaves Mirage untouched. Imported lists start at 30 minutes per item. Review them before enabling rules. Scenes and web projects can be imported as IDs but cannot play yet. For a video needing conversion, play it once in the picker first.
+Open **Wallpaper Rules & Colors…** in Wallpaper settings or the Wallpaper menu. **Import Mirage** copies missing assignments by name, including IDs from referenced playlists. It leaves Mirage untouched. Imported lists start at 30 minutes per item. Review them before enabling rules. Unsupported scenes and web projects can be imported as IDs but cannot play yet. For a video needing conversion, play it once in the picker first.
 
 Choose **New rule**, give it a unique name and select a display. Leave Wi-Fi blank for any network. **Allow Wi-Fi…** requests macOS location permission so Bloodpane can read the network name. If the name is unavailable, only rules with an empty Wi-Fi field can match. Network matches take priority, then a specific display, then the first saved rule. Save under the same name to replace a rule.
 
-Choose a day video ID or enter a list like `123 | 456`. A blank night field follows day. Lists rotate on clock boundaries at the chosen interval (1–1440 minutes). **Follow macOS** follows light and dark appearance. Rules check every five seconds. With rules enabled, battery power and a focused full-screen window can pause playback independently of manual pause. Full-screen detection needs Accessibility access. A missing or unsupported selection falls back to the manual wallpaper. Setting a wallpaper manually turns off automatic rules across displays.
+Choose a day wallpaper ID or enter a list like `123 | 456`. A blank night field follows day. Lists rotate on clock boundaries at the chosen interval (1–1440 minutes). **Follow macOS** follows light and dark appearance. Rules check every five seconds. With rules enabled, battery power and a focused full-screen window can pause playback independently of manual pause. Full-screen detection needs Accessibility access. A missing or unsupported selection falls back to the manual wallpaper. Setting a wallpaper manually turns off automatic rules across displays.
 
-**Wallpaper accent in Bloodpane** works independently. It samples a preview from the first display’s video, the running Mirage project or the macOS desktop image. It colors the picker selection, overview and shortcut guide without running a theme script or changing system appearance.
+**Wallpaper accent in Bloodpane** works independently. It samples a preview from the first display’s wallpaper, the running Mirage project or the macOS desktop image. It colors the picker selection, overview and shortcut guide without running a theme script or changing system appearance.
 
 MCP tool `wallpaper_rules` supports `list`, `open`, `request_wifi`, `import`, `save`, `delete` and `options`. Save a complete rule with `name`, `display` (default `*`), `wifi`, `day`, `night` and `minutes`. Set individual options with `enabled`, `phase` (auto, day or night), `battery`, `fullscreen` and `accent`. Read back saved rules, effective phase, network visibility, display matches and problems, automatic pause and sampled RGB with `list`.
 
@@ -168,7 +172,7 @@ MCP tool `wallpaper_rules` supports `list`, `open`, `request_wifi`, `import`, `s
 
 Inactive windows share one sheet per display. Bloodpane keeps it directly beneath the focused window, and the other tiles slide under it. Because the sheet doesn't follow window edges, resizing and switching columns don't leave ghosts. Floating windows above the tiles stay clear. The sheet ignores clicks and leaves the original windows opaque.
 
-Bloodpane's own video plays on the sheet without screen capture. Otherwise the sheet starts with the system wallpaper picture. Enable **Live Background** to show what is really behind the tiles, including video wallpapers. This needs macOS Screen Recording permission. After granting access, reopen Bloodpane if prompted and check the menu item.
+Bloodpane's own video or scene plays on the sheet without screen capture. Otherwise the sheet starts with the system wallpaper picture. Enable **Live Background** to show what is really behind the tiles, including video wallpapers. This needs macOS Screen Recording permission. After granting access, reopen Bloodpane if prompted and check the menu item.
 
 Live Background uses ScreenCaptureKit to stream each window behind the tiles, such as the desktop picture, a video wallpaper or an untiled window. Frames stay in graphics memory and go straight to the sheet, so a moving wallpaper plays at its own frame rate, up to 60 frames per second. A background that has not changed for a second is checked twice a second until it moves again. Streams stop when nothing shows through. No audio is captured and no frames are saved or transmitted. macOS shows its screen sharing badge in the menu bar while a stream runs, and stopping the capture there turns Live Background off. Protected content may be absent. Turn off Live Background to return to wallpaper only.
 
@@ -203,4 +207,4 @@ printf '%s\n' "$HOME/Applications/Bloodpane.app/Contents/MacOS/Bloodpane"
 
 Actions enter the same queue as keyboard commands. Read the layout after the animation to confirm the result. The local message port is available to processes in your login session while Bloodpane runs. Only connect trusted clients. No network listener or separate Accessibility approval is needed.
 
-After building, run `python3 tests/mcp.py` to check the stdio protocol without moving windows.
+After building, run `python3 tests/mcp.py` to check the stdio protocol without moving windows. Run `uv run --python 3.11 --no-project --with pillow python3 tests/scene.py` on a Metal Mac to exercise the package parser and verify masked animation on the GPU.

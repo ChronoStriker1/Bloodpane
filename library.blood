@@ -32,7 +32,7 @@ test "project files cannot point outside their folder" {
     assert confined("a.mp4") && confined("sub/a.mp4") && confined("a..b.mp4")
     for bad in ["","/etc/passwd","../a.mp4","a/../../b.mp4","~/a.mp4","a/.."] { assert !confined(bad) }
 }
-test "only videos play today and older formats are converted first" {
+test "extensions alone never qualify a scene and older videos require conversion" {
     assert readiness("video","Clip.MP4") == "ready" && readiness("video","a.b.mov") == "ready"
     assert readiness("video","Clip.WebM") == "convert" && readiness("video","loop.gif") == "convert"
     assert readiness("video","noext") == "unsupported" && readiness("scene","scene.json") == "unsupported"
@@ -62,6 +62,15 @@ priv fn inspect(folder:u64,source:u64) -> u64 needs { Mac } {
     put(item,ns(c"source"),source)
     if confined(read(file)) { put(item,ns(c"file"),joined(folder,file)) }
     put(item,ns(c"state"),words(readiness(name,read(file))))
+    if name == "scene" && equal(file,c"scene.json") {
+        let packagePath = joined(folder,ns(c"scene.pkg"))
+        let project = sceneProject(packagePath)
+        if project != 0 {
+            if field(project,c"approximate") != 0 { put(item,ns(c"approximateFire"),boolean(true)) }
+            put(item,ns(c"file"),packagePath)
+            put(item,ns(c"state"),ns(c"scene"))
+        }
+    }
     let rating = textIn(info,c"contentrating")
     put(item,ns(c"rating"),if get(rating,c"length") == 0 { ns(c"Everyone") } else { rating })
     let tags = array()

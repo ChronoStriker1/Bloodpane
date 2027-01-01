@@ -34,6 +34,7 @@ priv fn playerMode() needs { Mac } {
     put(state(),ns(c"BPTapes"),dict())
     let _ = Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bpReady:"),Mac.symbol(-2,c"bp_ready"),c"v@:@")
     let _ = Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bpSwept:"),Mac.symbol(-2,c"bp_swept"),c"v@:@")
+    let _ = Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bpFrame:"),Mac.symbol(-2,c"bp_scene_frame"),c"v@:@")
     let input = get(Mac.cls(c"NSFileHandle"),c"fileHandleWithStandardInput")
     hear(ns(c"NSFileHandleReadCompletionNotification"),c"bpGone:",c"bp_gone",input)
     hear(ns(c"NSApplicationDidChangeScreenParametersNotification"),c"bpScreens:",c"bp_screens",0)
@@ -132,6 +133,8 @@ priv fn roll(show:u64,path:u64) needs { Mac } {
     put(show,ns(c"serial"),num(serial))
     put(show,ns(c"path"),path)
     clear(show,c"trouble")
+    clear(show,c"scene")
+    if equal(get(path,c"lastPathComponent"),c"scene.pkg") { mountScene(show,path); return }
     let player = field(tape(path),c"player")
     let fresh = array()
     for name in [ns(c"screen"),ns(c"shared")] {
@@ -218,7 +221,10 @@ priv fn perform(want:u64) needs { Mac } {
         let _ = send(kept,c"addObject:",name)
         let path = field(entry,c"path")
         if send(path,c"isEqual:",field(show,c"path")) == 0 { roll(show,path) }
-        let frame = Mac.frame(send(screens,c"objectAtIndex:",slot),Mac.sel(c"frame"))
+        let display = send(screens,c"objectAtIndex:",slot)
+        let frame = Mac.frame(display,Mac.sel(c"frame"))
+        let scale = Mac.scalar(display,Mac.sel(c"backingScaleFactor"))
+        put(show,ns(c"fit"),field(entry,c"fit"))
         let window = field(show,c"window")
         Mac.windowFrame(window,Mac.sel(c"setFrame:display:"),frame,true)
         let bounds = Box { x:0.0,y:0.0,w:frame.w,h:frame.h }
@@ -228,7 +234,9 @@ priv fn perform(want:u64) needs { Mac } {
             for i in 0..get(inner,c"count") {
                 let video = send(inner,c"objectAtIndex:",i)
                 let _ = Mac.rect(video,Mac.sel(c"setFrame:"),bounds)
-                let _ = send(video,c"setVideoGravity:",gravity(field(entry,c"fit")))
+                if send(video,c"isKindOfClass:",Mac.cls(c"CAMetalLayer")) != 0 {
+                    let _ = Mac.sized(video,Mac.sel(c"setDrawableSize:"),Point { x:frame.w*scale,y:frame.h*scale })
+                } else { let _ = send(video,c"setVideoGravity:",gravity(field(entry,c"fit"))) }
             }
         }
         put(show,ns(c"paused"),boolean(get(field(entry,c"paused"),c"boolValue")%256 != 0))
@@ -261,6 +269,7 @@ priv fn perform(want:u64) needs { Mac } {
         let _ = get(player,if used && moving { c"play" } else { c"pause" })
         if !used { let _ = send(tapes,c"removeObjectForKey:",path) }
     }
+    refreshScenes(true)
     report()
 }
 priv fn report() needs { Mac } {

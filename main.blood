@@ -1,6 +1,13 @@
 namespace bloodpane
 
 priv extern service Mac {
+    fn sliceData(obj:u64,sel:u64,move range:Span) -> u64 = "objc_msgSend";
+    fn device() -> u64 = "MTLCreateSystemDefaultDevice";
+    fn inflate(out:u64,size:u64,source:u64,bytes:u64,scratch:u64,algorithm:u32) -> u64 = "compression_decode_buffer";
+    fn upload(obj:u64,sel:u64,move area:Region,level:u64,data:u64,stride:u64) = "objc_msgSend";
+    fn download(obj:u64,sel:u64,data:u64,stride:u64,move area:Region,level:u64) = "objc_msgSend";
+    fn grid(obj:u64,sel:u64,move size:Grid,move group:Grid) = "objc_msgSend";
+    fn params(obj:u64,sel:u64,@ptr data:[u64],size:u64,index:u64) = "objc_msgSend";
     fn mix(obj:u64,sel:u64,amount:f64,other:u64) -> u64 = "objc_msgSend";
     fn power() -> u64 = "IOPSCopyPowerSourcesInfo";
     fn supply(info:u64) -> u64 = "IOPSGetProvidingPowerSourceType";
@@ -213,6 +220,11 @@ pub fn main() -> i32 {
     provide { Mac } {
         let pool = Mac.pool()
         let args = get(get(Mac.cls(c"NSProcessInfo"),c"processInfo"),c"arguments")
+        if get(args,c"count") == 3 && equal(send(args,c"objectAtIndex:",1),c"--scene-check") {
+            let result = checkScene(get(args,c"lastObject"))
+            Mac.drain(pool)
+            return result
+        }
         if get(args,c"count") == 2 && equal(get(args,c"lastObject"),c"--mcp") {
             serve()
             Mac.drain(pool)

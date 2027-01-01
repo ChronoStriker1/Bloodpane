@@ -38,7 +38,9 @@ Covers most of what Mirage does, written fresh in Blood for Bloodpane. Mirage is
    - [x] Import Mirage display assignments and referenced playlist IDs
    - [ ] Preserve playlist timing, shuffle and geographic sunrise/sunset behavior
 3. **Scene wallpapers**
-   - [ ] Shaders converted to Metal once on import
+   - [x] Native Metal rendering of single-image PKGV0023/24 scenes with shake, iris and approximate fire
+   - [x] Scene selection through the picker, rules and MCP with GPU frame sharing and pause
+   - [ ] Older package and texture formats, multilayer composition and additional shader translation
    - [ ] Shake and iris first, then every effect in the installed library, each compared with Mirage
 4. **Steam Workshop**
    - [ ] Browse, search, download and update

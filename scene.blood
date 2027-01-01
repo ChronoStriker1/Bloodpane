@@ -1,0 +1,305 @@
+namespace bloodpane
+
+@repr(C) @derive(Copy)
+priv struct Span { start:u64, length:u64 }
+@repr(C) @derive(Copy)
+priv struct Grid { x:u64,y:u64,z:u64 }
+@repr(C) @derive(Copy)
+priv struct Region { origin:Grid,size:Grid }
+
+priv fn wordAt(data:u64,pos:u64) -> u64 needs { Mac } {
+    if pos+4>get(data,c"length") { return 4294967295 }
+    let slot = [0u64]
+    let _ = Mac.copy(mut slot,get(data,c"bytes")+pos,4)
+    slot[0]
+}
+priv fn sectionData(data:u64,pos:u64,size:u64) -> u64 needs { Mac } {
+    if size == 0 || pos+size>get(data,c"length") { return 0 }
+    Mac.sliceData(data,Mac.sel(c"subdataWithRange:"),Span { start:pos,length:size })
+}
+priv fn partText(data:u64,pos:u64,size:u64) -> u64 needs { Mac } {
+    let bytes = sectionData(data,pos,size)
+    if bytes == 0 { return 0 }
+    Mac.auto(Mac.pair(get(Mac.cls(c"NSString"),c"alloc"),Mac.sel(c"initWithData:encoding:"),bytes,4))
+}
+priv fn sceneFiles(path:u64) -> u64 needs { Mac } {
+    let size = get(field(Mac.pair(files(),Mac.sel(c"attributesOfItemAtPath:error:"),path,0),c"NSFileSize"),c"unsignedLongLongValue")
+    if size<16 || size>268435456 { return 0 }
+    let data = Mac.triple(Mac.cls(c"NSData"),Mac.sel(c"dataWithContentsOfFile:options:error:"),path,1,0)
+    let version = partText(data,4,8)
+    if wordAt(data,0) != 8 || (!equal(version,c"PKGV0023") && !equal(version,c"PKGV0024")) { return 0 }
+    let total = wordAt(data,12)
+    if total == 0 || total>2048 { return 0 }
+    let cursor = 16u64
+    let index = dict()
+    for i in 0..total {
+        let length = wordAt(data,cursor)
+        if length == 0 || length>1024 || cursor+length+12>get(data,c"length") { return 0 }
+        let key = partText(data,cursor+4,length)
+        if key == 0 || send(index,c"objectForKey:",key) != 0 { return 0 }
+        cursor += length+4
+        put(index,key,num(cursor))
+        cursor += 8
+    }
+    let archive = dict()
+    put(archive,ns(c"index"),index)
+    put(archive,ns(c"bytes"),data)
+    put(archive,ns(c"start"),num(cursor))
+    archive
+}
+priv fn assetData(archive:u64,name:u64,limit:u64) -> u64 needs { Mac } {
+    if name == 0 { return 0 }
+    let offset = get(send(field(archive,c"index"),c"objectForKey:",name),c"unsignedLongLongValue")
+    if offset == 0 { return 0 }
+    let data = field(archive,c"bytes")
+    let size = wordAt(data,offset+4)
+    if size>limit { return 0 }
+    let start = count(archive,c"start")+wordAt(data,offset)
+    if size == 0 || start+size>get(data,c"length") { return 0 }
+    return Mac.triple(Mac.cls(c"NSData"),Mac.sel(c"dataWithBytesNoCopy:length:freeWhenDone:"),get(data,c"bytes")+start,size,0)
+}
+priv fn texFile(archive:u64,name:u64,kind:u64) -> u64 needs { Mac } {
+    let stem = read(name)
+    if stem == "" { return 0 }
+    let tex = assetData(archive,words("materials/$stem.tex"),67108864)
+    if !equal(partText(tex,0,8),c"TEXV0005") || !equal(partText(tex,9,8),c"TEXI0001") || !equal(partText(tex,46,8),c"TEXB0004") { return 0 }
+    let w = wordAt(tex,71)
+    let h = wordAt(tex,75)
+    if w == 0 || h == 0 || w>8192 || h>8192 || w*h>16777216 || wordAt(tex,18) != kind || wordAt(tex,87)+91>get(tex,c"length") { return 0 }
+    if kind == 0 {
+        let jpeg = wordAt(tex,59) == 2 && wordAt(tex,91)%65536 == 55551
+        let png = wordAt(tex,59) == 13 && wordAt(tex,91) == 0x474e5089 && wordAt(tex,95) == 0x0a1a0a0d
+        if wordAt(tex,79) != 0 || (!jpeg && !png) { return 0 }
+    } else if wordAt(tex,79) != 1 || wordAt(tex,83) != w*h*(10-kind) { return 0 }
+    tex
+}
+priv fn sceneProject(path:u64) -> u64 needs { Mac } {
+    let archive = sceneFiles(path)
+    let scene = decode(assetData(archive,ns(c"scene.json"),1048576))
+    let objects = listOrEmpty(field(scene,c"objects"))
+    if get(objects,c"count") != 1 { return 0 }
+    let image = get(objects,c"firstObject")
+    let model = decode(assetData(archive,textIn(image,c"image"),65536))
+    let material = decode(assetData(archive,textIn(model,c"material"),65536))
+    let passes = listOrEmpty(field(material,c"passes"))
+    let base = get(passes,c"firstObject")
+    if get(passes,c"count") != 1 || !equal(field(base,c"shader"),c"genericimage4") { return 0 }
+    let texture = texFile(archive,get(listOrEmpty(field(base,c"textures")),c"firstObject"),0)
+    if texture == 0 { return 0 }
+    let result = dict()
+    put(result,ns(c"archive"),archive)
+    put(result,ns(c"image"),texture)
+    let effects = listOrEmpty(field(image,c"effects"))
+    if get(effects,c"count")>8 { return 0 }
+    let totalBytes = 0u64
+    let layers = array()
+    for i in 0..get(effects,c"count") {
+        let effect = send(effects,c"objectAtIndex:",i)
+        let visible = field(effect,c"visible")
+        if visible != 0 && send(visible,c"isEqual:",boolean(false)) != 0 { continue }
+        let file = field(effect,c"file")
+        let kind = if equal(file,c"effects/shake/effect.json") { 1u64 } else if equal(file,c"effects/iris/effect.json") { 2u64 } else if equal(file,c"effects/fire/effect.json") { 3u64 } else { return 0 }
+        let steps = listOrEmpty(field(effect,c"passes"))
+        if get(steps,c"count") != 1 { return 0 }
+        let pass = get(steps,c"firstObject")
+        let masks = listOrEmpty(field(pass,c"textures"))
+        if get(masks,c"count")<2 { return 0 }
+        let mask = texFile(archive,send(masks,c"objectAtIndex:",1),if kind == 2 { 9 } else { 8 })
+        if mask == 0 { return 0 }
+        totalBytes += wordAt(mask,83)
+        if totalBytes>134217728 { return 0 }
+        if kind == 3 { put(result,ns(c"approximate"),boolean(true)) }
+        let layer = dict()
+        put(layer,ns(c"kind"),num(kind))
+        put(layer,ns(c"mask"),mask)
+        let constants = field(pass,c"constantshadervalues")
+        if constants != 0 { put(layer,ns(c"constants"),constants) }
+        let _ = send(layers,c"addObject:",layer)
+    }
+    put(result,ns(c"layers"),layers)
+    result
+}
+
+priv fn graphics() -> u64 needs { Mac } {
+    let known = field(state(),c"BPMetal")
+    if known != 0 { return known }
+    let device = Mac.auto(Mac.device())
+    let lib = Mac.auto(get(device,c"newDefaultLibrary"))
+    let kernel = Mac.auto(send(lib,c"newFunctionWithName:",ns(c"wallpaper")))
+    if kernel == 0 { return 0 }
+    let pipeline = Mac.auto(Mac.pair(device,Mac.sel(c"newComputePipelineStateWithFunction:error:"),kernel,0))
+    let commands = Mac.auto(get(device,c"newCommandQueue"))
+    if pipeline == 0 || commands == 0 { return 0 }
+    let gpu = dict()
+    put(gpu,ns(c"device"),device)
+    put(gpu,ns(c"pipeline"),pipeline)
+    put(gpu,ns(c"commands"),commands)
+    put(state(),ns(c"BPMetal"),gpu)
+    gpu
+}
+priv fn gpuTexture(w:u64,h:u64,formatID:u64) -> u64 needs { Mac } {
+    let desc = Mac.four(Mac.cls(c"MTLTextureDescriptor"),Mac.sel(c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:"),formatID,w,h,0)
+    let _ = send(desc,c"setStorageMode:",0)
+    let _ = send(desc,c"setUsage:",if formatID == 80 { 2 } else { 1 })
+    Mac.auto(send(field(graphics(),c"device"),c"newTextureWithDescriptor:",desc))
+}
+priv fn extent(w:u64,h:u64) -> Region {
+    Region { origin:Grid { x:0,y:0,z:0 },size:Grid { x:w,y:h,z:1 } }
+}
+priv fn maskMap(tex:u64) -> u64 needs { Mac } {
+    let size = wordAt(tex,83)
+    let raw = send(Mac.cls(c"NSMutableData"),c"dataWithLength:",size)
+    let bytes = get(raw,c"mutableBytes")
+    if bytes == 0 || Mac.inflate(bytes,size,get(tex,c"bytes")+91,wordAt(tex,87),0,257) != size { return 0 }
+    let w = wordAt(tex,71)
+    let h = wordAt(tex,75)
+    let texture = gpuTexture(w,h,if wordAt(tex,18) == 9 { 10 } else { 30 })
+    if texture != 0 { Mac.upload(texture,Mac.sel(c"replaceRegion:mipmapLevel:withBytes:bytesPerRow:"),extent(w,h),0,bytes,size/h) }
+    texture
+}
+priv fn setting(values:u64,key:std.ffi.CStr,fallback:u64) -> u64 needs { Mac } {
+    let v = field(values,key)
+    if send(v,c"isKindOfClass:",Mac.cls(c"NSNumber")) == 0 { return fallback }
+    (std.num.clamp(Mac.scalar(v,Mac.sel(c"doubleValue")),0.0,100.0)*1000.0+0.5).to_u64()
+}
+priv fn prepareScene(path:u64) -> u64 needs { Mac } {
+    let project = sceneProject(path)
+    if project == 0 || graphics() == 0 { return 0 }
+    let tex = field(project,c"image")
+    let encoded = sectionData(tex,91,wordAt(tex,87))
+    let loader = Mac.auto(send(get(Mac.cls(c"MTKTextureLoader"),c"alloc"),c"initWithDevice:",field(graphics(),c"device")))
+    let options = dict()
+    let key = [0u64]
+    let symbol = Mac.symbol(-2,c"MTKTextureLoaderOptionSRGB")
+    if symbol == 0 { return 0 }
+    let _ = Mac.copy(mut key,symbol,8)
+    put(options,key[0],boolean(false))
+    let image = Mac.auto(Mac.triple(loader,Mac.sel(c"newTextureWithData:options:error:"),encoded,options,0))
+    if image == 0 || get(image,c"width") != wordAt(tex,71) || get(image,c"height") != wordAt(tex,75) { return 0 }
+    let reel = dict()
+    let layers = field(project,c"layers")
+    let maps = array()
+    let args = array()
+    for i in 0..get(layers,c"count") {
+        let layer = send(layers,c"objectAtIndex:",i)
+        let map = maskMap(field(layer,c"mask"))
+        if map == 0 { return 0 }
+        let _ = send(maps,c"addObject:",map)
+        let values = field(layer,c"constants")
+        let kind = count(layer,c"kind")
+        let amount = if kind == 1 { setting(values,c"strength",100) } else if kind == 2 { setting(values,c"noiseamount",500) } else { setting(values,c"alpha",2000) }
+        let scale = if kind == 2 { setting(values,c"rough",200) } else { setting(values,c"scale",2000) }
+        let phase = field(values,c"phase")
+        let offset = if send(phase,c"isKindOfClass:",Mac.cls(c"NSNumber")) == 0 { 1000u64 } else { ((1.0+std.num.clamp(Mac.scalar(phase,Mac.sel(c"doubleValue")),-1.0,1.0))*1000.0+0.5).to_u64() }
+        for v in [kind,setting(values,c"speed",1000),amount,scale,offset] { let _ = send(args,c"addObject:",num(v)) }
+    }
+    put(reel,ns(c"image"),image)
+    put(reel,ns(c"maps"),maps)
+    put(reel,ns(c"args"),args)
+    reel
+}
+priv fn drawScene(reel:u64,output:u64,fit:u64,time:u64) -> u64 needs { Mac } {
+    let gpu = graphics()
+    let cmd = get(field(gpu,c"commands"),c"commandBuffer")
+    let encoder = get(cmd,c"computeCommandEncoder")
+    let _ = send(encoder,c"setComputePipelineState:",field(gpu,c"pipeline"))
+    let image = field(reel,c"image")
+    let _ = Mac.pair(encoder,Mac.sel(c"setTexture:atIndex:"),image,0)
+    let maps = field(reel,c"maps")
+    for i in 0u64..8 {
+        let mask = if i<get(maps,c"count") { send(maps,c"objectAtIndex:",i) } else { image }
+        let _ = Mac.pair(encoder,Mac.sel(c"setTexture:atIndex:"),mask,i+1)
+    }
+    let _ = Mac.pair(encoder,Mac.sel(c"setTexture:atIndex:"),output,9)
+    let args = [0u64;42]
+    args[0] = time
+    args[1] = if equal(fit,c"fit") { 1 } else if equal(fit,c"stretch") { 2 } else { 0 }
+    let values = field(reel,c"args")
+    for i in 0..get(values,c"count") { args[i+2] = get(send(values,c"objectAtIndex:",i),c"unsignedLongLongValue") }
+    Mac.params(encoder,Mac.sel(c"setBytes:length:atIndex:"),args,336,0)
+    Mac.grid(encoder,Mac.sel(c"dispatchThreads:threadsPerThreadgroup:"),Grid { x:get(output,c"width"),y:get(output,c"height"),z:1 },Grid { x:16,y:16,z:1 })
+    let _ = get(encoder,c"endEncoding")
+    cmd
+}
+priv fn checkScene(path:u64) -> i32 needs { Mac } {
+    let reel = prepareScene(path)
+    if reel == 0 { return 2 }
+    let output = gpuTexture(640,360,80)
+    if output == 0 { return 3 }
+    let pixels = send(Mac.cls(c"NSMutableData"),c"dataWithLength:",921600)
+    for ms in [0u64,1500] {
+        let cmd = drawScene(reel,output,ns(c"fill"),ms)
+        let _ = get(cmd,c"commit")
+        let _ = get(cmd,c"waitUntilCompleted")
+        if get(cmd,c"status") != 4 { return 4 }
+        Mac.download(output,Mac.sel(c"getBytes:bytesPerRow:fromRegion:mipmapLevel:"),get(pixels,c"mutableBytes"),2560,extent(640,360),0)
+        let _ = send(get(Mac.cls(c"NSFileHandle"),c"fileHandleWithStandardOutput"),c"writeData:",pixels)
+    }
+    0
+}
+
+priv fn mountScene(show:u64,path:u64) needs { Mac } {
+    let reel = prepareScene(path)
+    if reel == 0 {
+        put(show,ns(c"trouble"),ns(c"Could not load the scene textures or Metal pipeline."))
+        return
+    }
+    let layers = array()
+    for root in [field(show,c"screen"),field(show,c"shared")] {
+        let layer = get(Mac.cls(c"CAMetalLayer"),c"layer")
+        let _ = send(layer,c"setDevice:",field(graphics(),c"device"))
+        let _ = send(layer,c"setFramebufferOnly:",0)
+        let _ = send(layer,c"setPixelFormat:",80)
+        let _ = send(root,c"setSublayers:",send(Mac.cls(c"NSArray"),c"arrayWithObject:",layer))
+        let _ = send(layers,c"addObject:",layer)
+    }
+    put(show,ns(c"fresh"),layers)
+    put(show,ns(c"scene"),reel)
+}
+priv fn refreshScenes(force:bool) needs { Mac } {
+    let shows = get(field(state(),c"BPShows"),c"allValues")
+    let now = Mac.time()
+    let active = false
+    for i in 0..get(shows,c"count") {
+        let show = send(shows,c"objectAtIndex:",i)
+        let reel = field(show,c"scene")
+        if reel == 0 { continue }
+        let paused = get(field(show,c"paused"),c"boolValue")%256 != 0
+        let last = field(reel,c"last")
+        let elapsed = Mac.scalar(field(reel,c"elapsed"),Mac.sel(c"doubleValue"))
+        if last != 0 { elapsed += std.num.clamp(now-Mac.scalar(last,Mac.sel(c"doubleValue")),0.0,0.25) }
+        put(reel,ns(c"elapsed"),decimal(elapsed))
+        if paused {
+            clear(reel,c"last")
+            if !force { continue }
+        } else {
+            put(reel,ns(c"last"),decimal(now))
+            if get(field(reel,c"maps"),c"count") != 0 { active = true } else if !force { continue }
+        }
+        let pair = field(show,c"fresh")
+        let screen = get(get(pair,c"firstObject"),c"nextDrawable")
+        let shared = get(get(pair,c"lastObject"),c"nextDrawable")
+        if screen == 0 || shared == 0 { active = true; continue }
+        let output = get(screen,c"texture")
+        let cmd = drawScene(reel,output,field(show,c"fit"),(elapsed*1000.0).to_u64())
+        let blit = get(cmd,c"blitCommandEncoder")
+        let _ = Mac.pair(blit,Mac.sel(c"copyFromTexture:toTexture:"),output,get(shared,c"texture"))
+        let _ = get(blit,c"endEncoding")
+        let _ = send(cmd,c"presentDrawable:",screen)
+        let _ = send(cmd,c"presentDrawable:",shared)
+        let _ = get(cmd,c"commit")
+    }
+    if active && !flag(c"BPFramePending") {
+        setFlag(c"BPFramePending",true)
+        soon(c"bpFrame:",0,1.0/60.0)
+    }
+}
+@export("bp_scene_frame")
+pub fn sceneFrame(_sender:u64,_action:u64,_note:u64) {
+    provide { Mac } {
+        let pool = Mac.pool()
+        setFlag(c"BPFramePending",false)
+        refreshScenes(false)
+        Mac.drain(pool)
+    }
+}
