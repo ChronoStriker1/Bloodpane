@@ -37,8 +37,8 @@ These are the default keys. To change one, open the **Shortcuts** tab in **Setti
 | J / K | Focus the lower or upper row, or move to the next or previous column |
 | Y / O | Move left or right, including out of a stack |
 | U / I | Join below or above a neighbor. Repeat to detach |
-| Return | Toggle a side-by-side pair or separate a stack |
-| N / M | Narrow or widen in 5% steps between 35% and 95% |
+| Return | Pair with the next column, end a pair or separate a stack |
+| N / M | Narrow or widen in 5% steps between 35% and 95%. In a pair, move the split |
 | F | Toggle full width for the current column |
 | C | Toggle Carousel on the current display |
 | V | Float or tile the current window |
@@ -50,6 +50,14 @@ These are the default keys. To change one, open the **Shortcuts** tab in **Setti
 | ; | Return to the previous window. Repeat to switch back |
 | Delete | Undo the last layout change |
 | Escape | Restore frames until the next layout command |
+
+## Pairs
+
+A pair is two columns that fill the display together. The rest of the row keeps its own widths, and you can have several pairs in one row. **Hyper + Return** pairs the current column with the one to its right, or to its left at the end of the row. Press it again to end the pair, and both columns go back to their own widths.
+
+To pair with a window further away, open the overview, select it and press **Hyper + Return** there. It moves next to the current window, even from another display.
+
+N and M move the split in 5% steps, from 20% to 80% for the current half. If the current app refuses to shrink that far, its half grows to fit. Y and O first swap the halves, then move the pair along the row as one. New windows open beside a pair, never inside it. A pair waits for a minimized half to return, and ends when its halves are moved apart.
 
 ## Layout memory and undo
 
@@ -73,7 +81,7 @@ Thumbnails are drawn by the GPU and need macOS Screen Recording permission. With
 
 ## Pointer and trackpad
 
-Hold Hyper and drag to float and move a window, or right-drag to resize it. Hyper with vertical scrolling follows pixel deltas in the scrolling strip, then settles on the nearest column after 105 ms without input. Notched wheels, pairs and Carousel step by column. Horizontal scrolling reorders them. Hyper with a pinch adjusts the current column's width. Settings can turn the pinch off and reverse the scrolling.
+Hold Hyper and drag to float and move a window, or right-drag to resize it. Hyper with vertical scrolling follows pixel deltas in the scrolling strip, then settles on the nearest column after 105 ms without input. Notched wheels and Carousel step by column. A pair counts as one stop. Horizontal scrolling reorders them. Hyper with a pinch adjusts the current column's width. Settings can turn the pinch off and reverse the scrolling.
 
 Three-finger swipes move between windows without Hyper. Choose four fingers, reverse them or turn them off under **Gestures**. Settings tells you when macOS already uses the same swipe. Swipes haven't been tested with real fingers on a trackpad yet.
 
@@ -106,7 +114,7 @@ Choose **Settings…** from the menu. Changes apply and save immediately. Tabs g
 | Open at login | On or off | Off |
 | Floating apps | Remove saved rules | iPhone Mirroring |
 
-Each column has its own width. **New column width** sets where new columns start and leaves existing ones alone. Hyper + N, M, F and pinch resize only the current column, and the columns beside it stay edge to edge. The window changes size throughout the animation, as fast as its app can redraw. Its width follows it when you move it, stack it or send it to another display. If an app refuses to shrink that far, its column grows to fit. A single column fills the display, and a pair splits it in half.
+Each column has its own width. **New column width** sets where new columns start and leaves existing ones alone. Hyper + N, M, F and pinch resize only the current column, and the columns beside it stay edge to edge. The window changes size throughout the animation, as fast as its app can redraw. Its width follows it when you move it, stack it or send it to another display. If an app refuses to shrink that far, its column grows to fit. A single column fills the display.
 
 Carousel applies to every display. Hyper + C changes only the current display. The preview follows a slider while you drag it.
 
@@ -134,9 +142,10 @@ Open Bloodpane, then configure your MCP client to launch the installed executabl
 printf '%s\n' "$HOME/Applications/Bloodpane.app/Contents/MacOS/Bloodpane"
 ```
 
-- **layout** returns app names, window IDs, focus, floating state, display columns, a matching `widths` list of percentages (100 is full width) and layout settings. It includes `undoSteps`, `overview`, `openAtLogin`, `opacity`, `glass`, `liveBackground`, `shortcuts`, `guide`, `paused`, `accessibility`, `floatingApps`, `defaultWidthPercent`, `defaultCarousel`, `animationMilliseconds`, `scrollSensitivityPercent`, `swipeFingers`, `reverseSwipe`, `reverseScroll`, `pinch` and `mouseHyper`. Rules for apps without bundle identifiers contain executable paths. It omits window titles and contents.
+- **layout** returns app names, window IDs, focus, floating state, display columns, a matching `widths` list of percentages (100 is full width), `pairs` with their splits and layout settings. It includes `undoSteps`, `overview`, `openAtLogin`, `opacity`, `glass`, `liveBackground`, `shortcuts`, `guide`, `paused`, `accessibility`, `floatingApps`, `defaultWidthPercent`, `defaultCarousel`, `animationMilliseconds`, `scrollSensitivityPercent`, `swipeFingers`, `reverseSwipe`, `reverseScroll`, `pinch` and `mouseHyper`. Rules for apps without bundle identifiers contain executable paths. It omits window titles and contents.
 - **set_opacity** takes an integer `percent` from 0 to 100 in steps of five, including the 60, 75 and 90 presets. It updates the slider and saves the value immediately.
 - **set_column_width** and **set_scroll_sensitivity** take an integer `percent`. **set_animation_duration** takes integer `milliseconds`. Each uses the range and step in the Settings table. To resize the focused column, use the `narrow`, `widen` and `toggle_full` commands.
+- **pair_with** takes a `window_id` and pairs that window with the focused one. **set_pair_split** takes the focused half's `percent`, from 20 to 80 in steps of five.
 - **remove_floating_app** takes an exact `rule` from `floatingApps`, even if that app is closed.
 - **set_shortcut** takes an `action` and a `key`, such as `H`, `F5` or `Space`. `shortcuts` in the layout lists every action and its key. A key already in use swaps with the action's old one. The `reset_shortcuts` command restores the defaults and `open_shortcuts` shows them in Settings.
 - **set_swipe_gesture** takes `fingers`: `off`, `three` or `four`. **set_mouse_hyper** takes `button`: `off`, `back` or `forward`. The `toggle_pinch`, `toggle_reverse_scroll` and `toggle_reverse_swipe` commands change the other gesture settings.

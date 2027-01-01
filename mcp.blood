@@ -2,7 +2,7 @@ namespace bloodpane
 
 priv fn toolsList() -> u64 needs { Mac } {
     let tools = array()
-    let names = [ns(c"layout"),ns(c"focus"),ns(c"command"),ns(c"set_opacity"),ns(c"remove_floating_app"),preferenceTool(120),preferenceTool(121),preferenceTool(122),ns(c"set_shortcut"),choiceTool(123),choiceTool(124)]
+    let names = [ns(c"layout"),ns(c"focus"),ns(c"command"),ns(c"set_opacity"),ns(c"remove_floating_app"),preferenceTool(120),preferenceTool(121),preferenceTool(122),ns(c"set_shortcut"),choiceTool(123),choiceTool(124),ns(c"pair_with"),ns(c"set_pair_split")]
     let descriptions = [
         ns(c"Read Bloodpane state including opacity, default column width, default Carousel, animation duration, scroll sensitivity, swipeFingers, mouseHyper, pinch, reverseScroll, reverseSwipe, openAtLogin, liveBackground, floatingApps, shortcuts and accessibility. undoSteps counts layout changes the undo command can reverse. Displays are zero-based. Columns list tiled IDs top to bottom, with each column's percentage in widths. 100 means full width. No window titles or contents."),
         ns(c"Focus a tiled window by ID from layout, switching displays if needed."),
@@ -14,7 +14,9 @@ priv fn toolsList() -> u64 needs { Mac } {
         ns(c"Set Hyper trackpad scroll sensitivity from 25 to 300 percent in steps of 25. 100 is the standard speed."),
         ns(c"Choose the key that runs an action while Hyper is held. layout.shortcuts lists every action and its key. A key that is already in use swaps with the action's old key. Names follow the current keyboard layout, such as H, ;, F5, Space, Return or Left. The reset_shortcuts command restores the defaults."),
         ns(c"Choose how many fingers swipe between windows on the trackpad, or off. macOS can use the same swipe for its own gestures."),
-        ns(c"Choose a mouse thumb button that acts as Hyper while held, or off. A quick click still does the button's normal job.")
+        ns(c"Choose a mouse thumb button that acts as Hyper while held, or off. A quick click still does the button's normal job."),
+        ns(c"Pair the focused window with another tiled window by ID, bringing it over from anywhere in the row or from another display. The two fill the display side by side. The toggle_pair command ends the pair."),
+        ns(c"Set the focused window's share of its pair, from 20 to 80 percent in steps of 5. The other half takes the rest. layout.displays.pairs shows each split.")
     ]
     for i in 0..names.len() {
         let tool = dict()
@@ -25,12 +27,17 @@ priv fn toolsList() -> u64 needs { Mac } {
         put(schema,ns(c"additionalProperties"),boolean(false))
         let props = dict()
         if i != 0 {
-            let tag = [0u64,0,0,105,0,120,121,122,0,0,0][i]
-            let key = if tag != 0 { preferenceArgument(tag) } else if i == 8 { ns(c"action") } else if i>8 { choiceArgument(114+i) } else { [0u64,ns(c"window_id"),ns(c"action"),0,ns(c"rule")][i] }
+            let tag = [0u64,0,0,105,0,120,121,122,0,0,0,0,0][i]
+            let key = if tag != 0 { preferenceArgument(tag) } else if i == 8 { ns(c"action") } else if i == 11 { ns(c"window_id") } else if i == 12 { ns(c"percent") } else if i>8 { choiceArgument(114+i) } else { [0u64,ns(c"window_id"),ns(c"action"),0,ns(c"rule")][i] }
             let spec = dict()
-            put(spec,ns(c"type"),if i == 1 || tag != 0 { ns(c"integer") } else { ns(c"string") })
+            put(spec,ns(c"type"),if i == 1 || i>10 || tag != 0 { ns(c"integer") } else { ns(c"string") })
             if i == 2 { put(spec,ns(c"enum"),send(get(actions(),c"allKeys"),c"sortedArrayUsingSelector:",Mac.sel(c"compare:"))) }
-            if i>8 { put(spec,ns(c"enum"),choiceNames(114+i)) }
+            if i == 12 {
+                put(spec,ns(c"minimum"),num(20))
+                put(spec,ns(c"maximum"),num(80))
+                put(spec,ns(c"multipleOf"),num(5))
+            }
+            if i == 9 || i == 10 { put(spec,ns(c"enum"),choiceNames(114+i)) }
             if tag != 0 {
                 let r = range(tag)
                 put(spec,ns(c"minimum"),num(r.low))

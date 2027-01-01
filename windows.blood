@@ -194,6 +194,11 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
 }
 
 priv fn columnWidth(s:Strip,i:u64,f:Box) -> f64 {
+    let p = partner(s.columns,i)
+    if p<s.columns.len() {
+        let first = (f.w*shareOf(s.columns,std.num.min(i,p)).to_f64()/100.0).to_i64().to_f64()
+        return if i<p { first } else { f.w-first }
+    }
     if s.columns[i].full || s.columns.len() == 1 { return f.w }
     (f.w*s.columns[i].width.to_f64()/100.0).to_i64().to_f64()
 }
@@ -202,20 +207,19 @@ priv fn target(s:Strip,id:u64,f:Box) -> Box {
     if i == s.columns.len() { return f }
     let count = s.columns.len()
     let now = s.current
-    let paired = s.pair && count>1
-    let w = if paired { f.w/2.0 } else { columnWidth(s,i,f) }
+    let mate = partner(s.columns,now)
+    let w = columnWidth(s,i,f)
     let middle = columnWidth(s,now,f)
-    let x = (f.w-middle)/2.0
-    if paired {
-        let start = std.num.min(now-now%2,count-2)
-        x = (i.to_i64()-start.to_i64()).to_f64()*w
+    let x = if mate == count { (f.w-middle)/2.0 } else if mate<now { f.w-middle } else { 0.0 }
+    if s.carousel && mate<count && i != now {
+        x = if i == mate { if i<now { 0.0 } else { middle } } else if i<now { -w } else { f.w }
     } else if s.carousel && i != now {
         x = if (i+1)%count == now { std.num.min(0.0,x+middle-w) } else if (now+1)%count == i { std.num.max(f.w-w,x) } else if w<=middle { (f.w-w)/2.0 } else { -w }
     } else {
         for n in i..now { x -= columnWidth(s,n,f) }
         for n in now..i { x += columnWidth(s,n,f) }
     }
-    let half = s.columns[i].bottom != 0 && (paired || !s.columns[i].full)
+    let half = s.columns[i].bottom != 0 && !s.columns[i].full
     let mid = (f.h/2.0).to_i64().to_f64()
     let bottom = half && s.columns[i].bottom == id
     Box { x:f.x+x,y:if bottom { f.y+mid } else { f.y },w:w,h:if bottom { f.h-mid } else if half { mid } else { f.h } }
@@ -225,7 +229,8 @@ priv fn centers(s:Strip,f:Box) -> Vec<f64> {
     let edge = 0.0
     for i in 0..s.columns.len() {
         let w = columnWidth(s,i,f)
-        result.push(edge+w/2.0)
+        let p = partner(s.columns,i)
+        result.push(if p == s.columns.len() { edge+w/2.0 } else if i<p { edge+f.w/2.0 } else { edge+w-f.w/2.0 })
         edge += w
     }
     result
@@ -308,8 +313,15 @@ priv fn confirm(mut d:Desktop) -> Confirmed needs { Mac } {
         }
         d.windows[i].checks = 0
         let n = locate(d.strips[w.screen],w.id)
-        if dx<=16.0 || d.strips[w.screen].pair || n == d.strips[w.screen].columns.len() { continue }
+        if dx<=16.0 || n == d.strips[w.screen].columns.len() { continue }
         let wider = fittingWidth(b.w,d.screens[w.screen].w)
+        if partner(d.strips[w.screen].columns,n)<d.strips[w.screen].columns.len() {
+            if w.id == d.front && wider<=80 && wider>shareOf(d.strips[w.screen].columns,n) {
+                setShare(mut d.strips[w.screen].columns,n,wider)
+                result = .Widened
+            }
+            continue
+        }
         if !d.strips[w.screen].columns[n].full && wider>d.strips[w.screen].columns[n].width {
             d.strips[w.screen].columns[n].width = wider
             result = .Widened

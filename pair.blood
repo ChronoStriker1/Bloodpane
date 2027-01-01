@@ -1,0 +1,264 @@
+namespace bloodpane
+
+priv fn holds(columns:[Column],i:u64,j:u64) -> bool {
+    let id = columns[i].mate
+    id != 0 && (columns[j].top == id || columns[j].bottom == id)
+}
+priv fn partner(columns:[Column],at:u64) -> u64 {
+    let i = 0u64
+    while i+1<columns.len() && i<=at {
+        if holds(columns,i,i+1) || holds(columns,i+1,i) {
+            if at == i { return i+1 }
+            if at == i+1 { return i }
+            i += 2
+        } else { i += 1 }
+    }
+    columns.len()
+}
+priv fn shareOf(columns:[Column],i:u64) -> i64 {
+    let p = partner(columns,i)
+    if p == columns.len() { return 0 }
+    if holds(columns,i,p) { columns[i].share } else { 100-columns[p].share }
+}
+priv fn setShare(mut columns:Vec<Column>,i:u64,share:i64) {
+    let p = partner(columns,i)
+    if p == columns.len() { return }
+    let part = std.num.clamp(share,20,80)
+    if holds(columns,i,p) { columns[i].share = part } else { columns[p].share = 100-part }
+}
+priv fn untie(mut columns:Vec<Column>,i:u64) {
+    let p = partner(columns,i)
+    if p == columns.len() { return }
+    columns[i].mate = 0
+    columns[p].mate = 0
+}
+priv fn tie(mut columns:Vec<Column>,i:u64,j:u64) {
+    for n in 0..columns.len() {
+        if holds(columns,n,i) || holds(columns,n,j) { columns[n].mate = 0 }
+    }
+    columns[i].mate = columns[j].top
+    columns[i].share = 50
+    columns[i].full = false
+    columns[j].mate = 0
+    columns[j].full = false
+}
+priv fn settlePairs(mut columns:Vec<Column>) {
+    for i in 0..columns.len() {
+        if columns[i].mate == 0 { continue }
+        let j = find(columns,columns[i].mate)
+        if j<columns.len() && partner(columns,i) != j { columns[i].mate = 0 }
+    }
+}
+priv fn lift(mut columns:Vec<Column>,at:u64) -> Column {
+    let c = columns[at]
+    for i in at+1..columns.len() {
+        let next = columns[i]
+        columns[i-1] = next
+    }
+    let _ = columns.pop() ?? c
+    c
+}
+priv fn marry(mut strips:Vec<Strip>,from:u64,to:u64,id:u64,with:u64) -> bool {
+    let j = locate(strips[from],with)
+    let i = locate(strips[to],id)
+    if j == strips[from].columns.len() || i == strips[to].columns.len() || (from == to && i == j) { return false }
+    if from == to && partner(strips[to].columns,i) == j { return true }
+    untie(mut strips[to].columns,i)
+    if from != to || (j != i+1 && i != j+1) {
+        let chosen = selected(strips[from])
+        let c = lift(mut strips[from].columns,j)
+        if from != to {
+            let n = find(strips[from].columns,chosen)
+            strips[from].current = if n<strips[from].columns.len() { n } else if j>0 { j-1 } else { 0 }
+        }
+        let slot = find(strips[to].columns,id)+1
+        slotIn(mut strips[to].columns,c,slot)
+    }
+    let a = find(strips[to].columns,id)
+    let b = find(strips[to].columns,with)
+    tie(mut strips[to].columns,a,b)
+    settlePairs(mut strips[from].columns)
+    settlePairs(mut strips[to].columns)
+    focus(mut strips[to],id)
+    true
+}
+priv fn march(mut s:Strip,left:bool) {
+    let count = s.columns.len()
+    let p = partner(s.columns,s.current)
+    let id = selected(s)
+    if p<count && (if left { p<s.current } else { p>s.current }) {
+        let here = s.columns[s.current]
+        let there = s.columns[p]
+        s.columns[p] = here
+        s.columns[s.current] = there
+        focus(mut s,id)
+        return
+    }
+    let units = Vec.new<u64>()
+    let mine = 0u64
+    for i in 0..count {
+        let q = partner(s.columns,i)
+        if q<i { continue }
+        if i == s.current || p == i { mine = units.len() }
+        units.push(i)
+    }
+    let n = units.len()
+    if n<2 || (!s.carousel && (if left { mine == 0 } else { mine+1 == n })) { return }
+    let other = if left { (mine+n-1)%n } else { (mine+1)%n }
+    let order = Vec.new<Column>()
+    for u in 0..n {
+        let start = units[if u == mine { other } else if u == other { mine } else { u }]
+        order.push(s.columns[start])
+        let q = partner(s.columns,start)
+        if q<count { order.push(s.columns[q]) }
+    }
+    s.columns = order
+    focus(mut s,id)
+}
+
+priv fn rowOf(count:u64) -> Strip {
+    let s = strip()
+    for id in 1..count+1 { insert(mut s,id,id-1) }
+    s
+}
+priv fn order(s:Strip) -> str {
+    let text = ""
+    for i in 0..s.columns.len() {
+        let c = s.columns[i]
+        text.push(if c.bottom == 0 { "${c.top}" } else { "${c.top}/${c.bottom}" })
+        let p = partner(s.columns,i)
+        text.push(if p == i+1 && p<s.columns.len() { "+" } else { " " })
+    }
+    text
+}
+test "a pair joins two neighbors and leaves the rest of the row alone" {
+    let s = rowOf(5)
+    focus(mut s,2)
+    command(mut s,36)
+    assert order(s) == "1 2+3 4 5 "
+    let f = Box { x:0.0,y:0.0,w:1000.0,h:600.0 }
+    assert target(s,2,f).x == 0.0 && target(s,2,f).w == 500.0
+    assert target(s,3,f).x == 500.0 && target(s,3,f).w == 500.0
+    assert target(s,4,f).x == 1000.0 && target(s,4,f).w == 750.0
+    assert target(s,1,f).x == -750.0
+    command(mut s,37)
+    assert selected(s) == 3 && target(s,2,f).x == 0.0
+    command(mut s,37)
+    assert selected(s) == 4 && target(s,4,f).x == 125.0 && target(s,3,f).x == -375.0
+    focus(mut s,3)
+    command(mut s,36)
+    assert order(s) == "1 2 3 4 5 "
+    focus(mut s,5)
+    command(mut s,36)
+    assert order(s) == "1 2 3 4+5 "
+}
+test "a pair can split sixty forty and the focused half changes" {
+    let s = rowOf(3)
+    focus(mut s,1)
+    command(mut s,36)
+    command(mut s,46)
+    command(mut s,46)
+    let f = Box { x:0.0,y:0.0,w:1000.0,h:600.0 }
+    assert shareOf(s.columns,0) == 60 && shareOf(s.columns,1) == 40
+    assert target(s,1,f).w == 600.0 && target(s,2,f).x == 600.0 && target(s,2,f).w == 400.0
+    focus(mut s,2)
+    command(mut s,46)
+    assert shareOf(s.columns,1) == 45
+    for _n in 0..20 { command(mut s,45) }
+    assert shareOf(s.columns,0) == 80 && shareOf(s.columns,1) == 20
+    command(mut s,370)
+    assert shareOf(s.columns,1) == 70
+    command(mut s,36)
+    assert s.columns[0].width == 75 && s.columns[1].width == 75
+}
+test "a pair moves as one and swaps its halves" {
+    let s = rowOf(5)
+    focus(mut s,2)
+    command(mut s,36)
+    command(mut s,46)
+    command(mut s,31)
+    assert order(s) == "1 3+2 4 5 " && shareOf(s.columns,2) == 55
+    command(mut s,31)
+    assert order(s) == "1 4 3+2 5 " && selected(s) == 2
+    focus(mut s,1)
+    command(mut s,31)
+    command(mut s,31)
+    assert order(s) == "4 3+2 1 5 "
+    command(mut s,16)
+    assert order(s) == "4 1 3+2 5 "
+}
+test "a distant window comes over to pair, from another display too" {
+    let strips = Vec.new<Strip>()
+    strips.push(rowOf(5))
+    focus(mut strips[0],1)
+    assert marry(mut strips,0,0,1,4)
+    assert order(strips[0]) == "1+4 2 3 5 " && selected(strips[0]) == 1
+    assert marry(mut strips,0,0,1,5)
+    assert order(strips[0]) == "1+5 4 2 3 "
+    focus(mut strips[0],3)
+    assert marry(mut strips,0,0,3,5)
+    assert order(strips[0]) == "1 4 2 3+5 "
+    let other = strip()
+    insert(mut other,9,0)
+    strips.push(other)
+    assert marry(mut strips,0,1,9,4)
+    assert order(strips[0]) == "1 2 3+5 " && order(strips[1]) == "9+4 "
+    assert !marry(mut strips,0,0,3,3) && !marry(mut strips,0,0,3,77)
+}
+test "new windows never open between two halves" {
+    let s = rowOf(3)
+    focus(mut s,1)
+    command(mut s,36)
+    insert(mut s,9,1)
+    assert order(s) == "1+2 9 3 " && selected(s) == 9
+}
+test "a pair waits for a hidden half and ends when its halves part" {
+    let s = rowOf(4)
+    focus(mut s,2)
+    command(mut s,36)
+    command(mut s,46)
+    let memory = s.columns.clone()
+    let now = visible(memory,[1,2,4])
+    assert partner(now,1) == now.len()
+    let back = visible(merge(memory,now,[3]),[1,2,3,4])
+    assert partner(back,1) == 2 && shareOf(back,1) == 55
+    let moved = [now[1],now[0],now[2]]
+    assert partner(moved,0) == moved.len()
+}
+test "random pairing keeps every window and always fills the screen" {
+    let f = Box { x:0.0,y:0.0,w:1800.0,h:1100.0 }
+    let seed = 88431u64
+    let strips = Vec.new<Strip>()
+    strips.push(rowOf(6))
+    strips.push(strip())
+    for id in 7u64..10 { insert(mut strips[1],id,id-7) }
+    for _n in 0..6000 {
+        seed = (seed*48271)%2147483647
+        let n = seed%2
+        seed = (seed*48271)%2147483647
+        let roll = seed%16
+        if roll<13 { command(mut strips[n],[4u64,38,40,37,16,32,34,31,45,46,3,36,340][roll]) } else if !strips[n].columns.is_empty() {
+            let with = 1+(seed/16)%9
+            let from = if locate(strips[0],with)<strips[0].columns.len() { 0u64 } else { 1 }
+            let id = selected(strips[n])
+            if marry(mut strips,from,n,id,with) { assert partner(strips[n].columns,locate(strips[n],id)) == locate(strips[n],with) }
+        }
+        let total = 0u64
+        for s in strips {
+            total += members(s.columns).len()
+            assert s.columns.is_empty() || s.current<s.columns.len()
+            for i in 0..s.columns.len() {
+                let p = partner(s.columns,i)
+                let c = s.columns[i]
+                assert c.width>=35 && c.width<=95 && c.share>=20 && c.share<=80 && c.share%5 == 0
+                if p == s.columns.len() { continue }
+                assert partner(s.columns,p) == i && !c.full && shareOf(s.columns,i)+shareOf(s.columns,p) == 100
+                let view = Strip { columns:s.columns.clone(),current:i,width:75,carousel:false }
+                let a = target(view,s.columns[std.num.min(i,p)].top,f)
+                let b = target(view,s.columns[std.num.max(i,p)].top,f)
+                assert a.x == 0.0 && b.x == a.w && b.x+b.w == 1800.0
+            }
+        }
+        assert total == 9
+    }
+}

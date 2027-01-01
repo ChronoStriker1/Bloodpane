@@ -77,7 +77,7 @@ priv fn handleInput(kind:u32,e:u64) -> u64 needs { Mac } {
         let command = !hyper && (Mac.flags(e) & 0x100000) != 0
         if kind == 10 {
             let k = Mac.field(e,9).to_u64()
-            if command || (hyper && actionFor(k) == 49) { if Mac.field(e,8) == 0 { post(20053) } } else { post(20000+k) }
+            if hyper && actionFor(k) == 36 { if Mac.field(e,8) == 0 { post(139) } } else if command || (hyper && actionFor(k) == 49) { if Mac.field(e,8) == 0 { post(20053) } } else { post(20000+k) }
         }
         if kind == 10 || kind == 11 { return if command { e } else { 0 } }
         if kind == 1 || kind == 2 || kind == 6 {

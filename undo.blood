@@ -15,11 +15,11 @@ priv fn shot(d:Desktop,key:u64) -> Shot needs { Mac } {
 priv fn alike(a:[Home],b:[Home]) -> bool {
     if a.len() != b.len() { return false }
     for i in 0..a.len() {
-        if a[i].pair != b[i].pair || a[i].carousel != b[i].carousel || a[i].columns.len() != b[i].columns.len() { return false }
+        if a[i].carousel != b[i].carousel || a[i].columns.len() != b[i].columns.len() { return false }
         for n in 0..a[i].columns.len() {
             let x = a[i].columns[n]
             let y = b[i].columns[n]
-            if x.top != y.top || x.bottom != y.bottom || x.width != y.width || x.full != y.full { return false }
+            if x.top != y.top || x.bottom != y.bottom || x.width != y.width || x.full != y.full || x.mate != y.mate || x.share != y.share { return false }
         }
     }
     true
@@ -51,7 +51,6 @@ priv fn rewound(current:[Home],wanted:[Home],count:u64,tiled:[u64]) -> Vec<Home>
             let extra = Vec.new<u64>()
             for id in members(h.columns) { if has(tiled,id) && !has(placed,id) { extra.push(id) } }
             h.columns = merge(current[i].columns,visible(wanted[i].columns,tiled),extra)
-            h.pair = wanted[i].pair
             h.carousel = wanted[i].carousel
         }
         result.push(h)
@@ -74,7 +73,6 @@ priv fn undo(mut d:Desktop) needs { Mac } {
     for id in hiddenTiles(d) { known.push(id) }
     d.homes = rewound(d.homes,last.homes,d.strips.len(),known)
     for i in 0..d.strips.len() {
-        d.strips[i].pair = d.homes[i].pair
         d.strips[i].carousel = d.homes[i].carousel
     }
     rebuild(mut d)
@@ -86,7 +84,7 @@ priv fn undo(mut d:Desktop) needs { Mac } {
     }
 }
 
-priv fn homeOf(s:Strip) -> Home { Home { key:"mac",pair:s.pair,carousel:s.carousel,columns:s.columns.clone() } }
+priv fn homeOf(s:Strip) -> Home { Home { key:"mac",carousel:s.carousel,columns:s.columns.clone() } }
 priv fn sampleShot(s:Strip,key:u64,time:f64) -> Shot { Shot { homes:[homeOf(s)],floating:[],key:key,front:selected(s),time:time } }
 test "undoing random commands walks back to the starting row" {
     let seed = 5521u64
@@ -107,7 +105,6 @@ test "undoing random commands walks back to the starting row" {
             let last = past.pop() ?? sampleShot(s,0,0.0)
             let next = rewound([homeOf(s)],last.homes,1,all)
             assert alike(next,last.homes)
-            s.pair = next[0].pair
             s.carousel = next[0].carousel
             show(mut s,next[0].columns)
             assert selected(s) != 0

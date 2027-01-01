@@ -1,7 +1,7 @@
 namespace bloodpane
 
 @derive(std.Json)
-priv struct Home { key:str, pair:bool, carousel:bool, columns:Vec<Column> }
+priv struct Home { key:str, carousel:bool, columns:Vec<Column> }
 @derive(std.Json)
 priv struct Away { id:u64, app:str, pid:i64, floating:bool, original:Box, until:f64 }
 @derive(std.Json)
@@ -33,7 +33,7 @@ priv fn only(c:Column,ids:[u64]) -> Option<Column> {
     let bottom = c.bottom != 0 && has(ids,c.bottom)
     if top && bottom { return .Some(c) }
     if !top && !bottom { return .None }
-    .Some(Column { top:if top { c.top } else { c.bottom },bottom:0,lower:false,width:c.width,full:c.full })
+    .Some(Column { top:if top { c.top } else { c.bottom },bottom:0,lower:false,width:c.width,full:c.full,mate:c.mate,share:c.share })
 }
 priv fn visible(columns:[Column],ids:[u64]) -> Vec<Column> {
     let result = Vec.new<Column>()
@@ -60,7 +60,10 @@ priv fn merge(memory:[Column],now:[Column],hidden:[u64]) -> Vec<Column> {
                 anchor = partner
             }
         } else if only(c,hidden) is .Some(kept) {
-            slotIn(mut result,kept,if anchor == 0 { 0 } else { find(result,anchor)+1 })
+            let n = find(now,kept.mate)
+            let old = kept
+            if n<now.len() && partner(now,n)<now.len() { old.mate = 0 }
+            slotIn(mut result,old,if anchor == 0 { 0 } else { find(result,anchor)+1 })
             anchor = kept.top
         }
     }
@@ -85,6 +88,7 @@ priv fn renamed(columns:[Column],from:u64,to:u64) -> Vec<Column> {
         let next = c
         if c.top == from { next.top = to }
         if c.bottom == from { next.bottom = to }
+        if c.mate == from { next.mate = to }
         result.push(next)
     }
     result
@@ -117,7 +121,7 @@ priv fn homeKeys(homes:[Home],count:u64,keys:[str],carousel:bool) -> Vec<Home> {
             if found>=count { fresh.push(result.len()) }
             used.push(found)
             result.push(homes[found].clone())
-        } else { result.push(Home { key:key.clone(),pair:false,carousel:carousel,columns:[] }) }
+        } else { result.push(Home { key:key.clone(),carousel:carousel,columns:[] }) }
     }
     for n in fresh {
         let claimed = members(result[n].columns)
@@ -163,12 +167,12 @@ priv fn sound(saved:Saved,session:str,now:f64) -> Saved {
     let tiled = Vec.new<u64>()
     for w in result.windows { if !w.floating { tiled.push(w.id) } }
     for h in saved.displays {
-        let home = Home { key:h.key.clone(),pair:h.pair,carousel:h.carousel,columns:[] }
+        let home = Home { key:h.key.clone(),carousel:h.carousel,columns:[] }
         let open = tiled.clone()
         for c in h.columns {
             let shift = if same { 0u64 } else { 0x10000000000 }
             if c.top>=0x100000000 || c.bottom>=0x100000000 { continue }
-            let wanted = Column { top:c.top+shift,bottom:if c.bottom == 0 || c.bottom == c.top { 0 } else { c.bottom+shift },lower:c.lower,width:stepped(range(120),std.num.clamp(c.width,0,100).to_f64()).to_i64(),full:c.full }
+            let wanted = Column { top:c.top+shift,bottom:if c.bottom == 0 || c.bottom == c.top { 0 } else { c.bottom+shift },lower:c.lower,width:stepped(range(120),std.num.clamp(c.width,0,100).to_f64()).to_i64(),full:c.full,mate:if c.mate == 0 || c.mate>=0x100000000 { 0 } else { c.mate+shift },share:std.num.clamp(c.share/5*5,20,80) }
             if only(wanted,open) is .Some(kept) {
                 home.columns.push(kept)
                 open = without(open,members([kept]))
@@ -232,7 +236,6 @@ priv fn remember(mut d:Desktop) {
     for i in 0..d.strips.len() {
         let next = merge(d.homes[i].columns,d.strips[i].columns,hidden)
         d.homes[i].columns = next
-        d.homes[i].pair = d.strips[i].pair
         d.homes[i].carousel = d.strips[i].carousel
     }
 }
@@ -325,7 +328,6 @@ priv fn reconnect(mut d:Desktop) needs { Mac } {
     d.strips.clear()
     for i in 0..d.screens.len() {
         let s = freshStrip()
-        s.pair = d.homes[i].pair
         s.carousel = d.homes[i].carousel
         d.strips.push(s)
     }
@@ -422,7 +424,7 @@ test "selection survives a neighbor leaving and falls left at the end" {
     assert selected(s) == 0 && s.current == 0
 }
 priv fn sampleHome(key:str,columns:[Column]) -> Home {
-    let h = Home { key:key.clone(),pair:false,carousel:false,columns:[] }
+    let h = Home { key:key.clone(),carousel:false,columns:[] }
     for c in columns { h.columns.push(c) }
     h
 }
@@ -436,6 +438,12 @@ test "a display takes its own columns back when it reconnects" {
     assert layout(back[0].columns) == "2/3:60 4:35 " && layout(back[1].columns) == "1:75 "
     let third = homeKeys(back,2,["pad","mac","tv"],true)
     assert third[2].carousel && third[2].columns.is_empty() && !third[0].carousel
+}
+test "a layout saved before pairs had their own windows still loads" {
+    let old = "{\"session\":\"a\",\"windows\":[{\"id\":5,\"app\":\"cmux\",\"pid\":1,\"floating\":false,\"original\":{\"x\":1.0,\"y\":2.0,\"w\":300.0,\"h\":200.0},\"until\":0.0}],\"displays\":[{\"key\":\"mac\",\"pair\":true,\"carousel\":true,\"columns\":[{\"top\":5,\"bottom\":0,\"lower\":false,\"width\":60,\"full\":false}]}]}"
+    let now = restored(old,"a",1.0)
+    assert now.displays.len() == 1 && now.displays[0].carousel && layout(now.displays[0].columns) == "5:60 "
+    assert now.displays[0].columns[0].mate == 0 && now.displays[0].columns[0].share == 50
 }
 priv fn sampleAway(id:u64,app:str,pid:i64,until:f64) -> Away {
     Away { id:id,app:app.clone(),pid:pid,floating:false,original:noBox(),until:until }
@@ -489,13 +497,14 @@ test "saved layouts round trip and damaged ones load safely" {
             saved.windows.push(w)
         }
         let h = sampleHome("37D8832A",[])
-        h.pair = seed%2 == 0
         h.carousel = seed%3 == 0
         for w in saved.windows {
             if w.floating { continue }
             seed = (seed*48271)%2147483647
             let c = col(w.id,0,(35+seed%13*5).to_i64())
             c.full = seed%4 == 0
+            c.mate = seed%9
+            c.share = (20+seed%13*5).to_i64()
             h.columns.push(c)
         }
         saved.displays.push(h)
@@ -515,7 +524,7 @@ test "saved layouts round trip and damaged ones load safely" {
             for place in safe.displays {
                 let seen = Vec.new<u64>()
                 for id in members(place.columns) { assert has(ids,id) && !has(seen,id); seen.push(id) }
-                for c in place.columns { assert c.top != 0 && c.width>=35 && c.width<=95 && c.width%5 == 0 && (!c.lower || c.bottom != 0) }
+                for c in place.columns { assert c.top != 0 && c.width>=35 && c.width<=95 && c.width%5 == 0 && c.share>=20 && c.share<=80 && c.share%5 == 0 && (!c.lower || c.bottom != 0) }
             }
         }
     }

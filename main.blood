@@ -321,7 +321,16 @@ priv fn pump(seconds:f64) needs { Mac } {
 }
 priv fn dispatch(mut d:Desktop,key:u64) needs { Mac } {
     let i = index(d,d.front)
-    if key >= 0x100000000 {
+    if key>=0x200000000 {
+        let j = index(d,key-0x200000000)
+        if i == d.windows.len() || j == d.windows.len() || d.windows[i].floating || d.windows[j].floating { return }
+        let from = d.windows[j].screen
+        let to = d.windows[i].screen
+        if marry(mut d.strips,from,to,d.front,d.windows[j].id) {
+            for id in members([d.strips[to].columns[locate(d.strips[to],d.windows[j].id)]]) { d.windows[index(d,id)].screen = to }
+            d.active = to
+        }
+    } else if key >= 0x100000000 {
         let id = key-0x100000000
         let target = index(d,id)
         if target<d.windows.len() && !d.windows[target].floating {
@@ -435,6 +444,13 @@ priv fn run(menu:u64) needs { Mac } {
                 continue
             }
             let k = if send(msg,c"isKindOfClass:",Mac.cls(c"NSNumber")) != 0 { get(msg,c"unsignedLongLongValue") } else if map.open { mapPointer(d,mut map,msg) } else { gesture(mut d,mut g,msg) }
+            if k == 139 {
+                if !map.open { continue }
+                let other = map.spots[map.pick].id
+                closeMap(mut map)
+                if other == d.front { continue }
+                k = 0x200000000+other
+            }
             if k>=20000 && k<21000 { k = if map.open { mapKey(d,mut map,k-20000) } else { 0 } }
             if k == 0 { continue }
             if map.open && (k == 49 || k == 41 || k == 53 || k == 100 || k == 104 || k == 108 || k>=0x100000000) {
@@ -516,7 +532,7 @@ priv fn run(menu:u64) needs { Mac } {
             if k>=5904 && k<=14096 {
                 let delta = (k.to_f64()-10000.0)*preference(122).to_f64()/100.0
                 let s = d.active
-                if !idle && !d.strips[s].carousel && !d.strips[s].pair && d.strips[s].columns.len()>1 && g.drag == 0 {
+                if !idle && !d.strips[s].carousel && d.strips[s].columns.len()>1 && g.drag == 0 {
                     let id = selected(d.strips[s])
                     let tile = target(d.strips[s],id,d.screens[s])
                     let points = centers(d.strips[s],d.screens[s])
@@ -562,7 +578,7 @@ priv fn run(menu:u64) needs { Mac } {
                 follow(mut recent,id,now,true)
                 k = 0x100000000+id
             }
-            if k>=0x100000000 {
+            if k>=0x100000000 && k<0x200000000 {
                 let i = index(d,k-0x100000000)
                 if i == d.windows.len() { continue }
                 if d.windows[i].floating {

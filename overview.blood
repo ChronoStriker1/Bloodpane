@@ -103,8 +103,15 @@ priv fn carry(mut strips:Vec<Strip>,from:u64,to:u64,id:u64,onto:u64,after:bool) 
     remove(mut strips[from],id)
     let slot = locate(strips[to],onto)+if after { 1 } else { 0 }
     insert(mut strips[to],id,slot)
-    strips[to].columns[slot].width = old.width
-    strips[to].columns[slot].full = old.full && old.bottom == 0
+    let n = locate(strips[to],id)
+    strips[to].columns[n].width = old.width
+    strips[to].columns[n].full = old.full && old.bottom == 0
+    if old.bottom == 0 {
+        strips[to].columns[n].mate = old.mate
+        strips[to].columns[n].share = old.share
+    }
+    settlePairs(mut strips[from].columns)
+    settlePairs(mut strips[to].columns)
     true
 }
 
@@ -167,6 +174,9 @@ priv fn caption(view:u64,text:u64,frame:Box,bold:bool) -> u64 needs { Mac } {
     label
 }
 
+priv fn hintText() -> u64 needs { Mac } {
+    send(send(ns(c"Return or a number opens a window. Hyper + "),c"stringByAppendingString:",keyOf(36)),c"stringByAppendingString:",ns(c" pairs it with the current one. Drag to reorder. Escape closes."))
+}
 priv fn drawMap(d:Desktop,mut m:Map) needs { Mac } {
     let chosen = if m.pick<m.spots.len() { m.spots[m.pick].id } else { m.front }
     let area = d.screens[m.screen]
@@ -249,7 +259,7 @@ priv fn drawMap(d:Desktop,mut m:Map) needs { Mac } {
     let _ = send(root,c"addSublayer:",mark)
     let _ = Mac.real(mark,Mac.sel(c"setZPosition:"),20.0)
     put(state(),ns(c"BPMark"),mark)
-    let hint = caption(view,ns(c"Return or a number opens a window. Drag to reorder. Escape closes."),Box { x:0.0,y:16.0,w:area.w,h:18.0 },false)
+    let hint = caption(view,hintText(),Box { x:0.0,y:16.0,w:area.w,h:18.0 },false)
     let _ = send(hint,c"setAlignment:",1)
     showPick(m,area)
     let _ = send(panel,c"setContentView:",view)

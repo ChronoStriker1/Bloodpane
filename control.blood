@@ -26,7 +26,17 @@ priv fn publishLayout(d:Desktop) needs { Mac } {
     for s in d.strips {
         let screen = dict()
         put(screen,ns(c"carousel"),boolean(s.carousel))
-        put(screen,ns(c"pair"),boolean(s.pair))
+        let pairs = array()
+        for i in 0..s.columns.len() {
+            let p = partner(s.columns,i)
+            if p == s.columns.len() || p<i { continue }
+            let entry = dict()
+            put(entry,ns(c"left"),num(s.columns[i].top))
+            put(entry,ns(c"right"),num(s.columns[p].top))
+            put(entry,ns(c"leftPercent"),num(shareOf(s.columns,i).to_u64()))
+            let _ = send(pairs,c"addObject:",entry)
+        }
+        put(screen,ns(c"pairs"),pairs)
         let columns = array()
         let widths = array()
         for col in s.columns {
@@ -181,13 +191,19 @@ priv fn control(params:u64) -> u64 needs { Mac } {
             key = get(send(actions(),c"objectForKey:",action),c"unsignedLongLongValue")
         }
     }
-    if equal(name,c"focus") && get(args,c"count") == 1 {
+    if equal(name,c"set_pair_split") && get(args,c"count") == 1 {
+        let wanted = field(args,c"percent")
+        let value = if send(wanted,c"isKindOfClass:",Mac.cls(c"NSNumber")) != 0 { Mac.scalar(wanted,Mac.sel(c"doubleValue")) } else { 0.0 }
+        if value<20.0 || value>80.0 || (value/5.0).to_u64().to_f64()*5.0 != value { return toolResult(ns(c"Use 20 to 80 percent in steps of 5"),true) }
+        key = 300+value.to_u64()
+    }
+    if (equal(name,c"focus") || equal(name,c"pair_with")) && get(args,c"count") == 1 {
         let id = field(args,c"window_id")
         let windows = field(info,c"windows")
         for i in 0..get(windows,c"count") {
             let w = send(windows,c"objectAtIndex:",i)
             if send(field(w,c"id"),c"isEqual:",id) != 0 && get(field(w,c"floating"),c"boolValue") == 0 {
-                key = 0x100000000+get(id,c"unsignedLongLongValue")
+                key = (if equal(name,c"focus") { 0x100000000 } else { 0x200000000 })+get(id,c"unsignedLongLongValue")
             }
         }
         if key == 0 { return toolResult(ns(c"Expected a tiled window ID from layout"),true) }
