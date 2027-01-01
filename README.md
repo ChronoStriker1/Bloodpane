@@ -63,3 +63,19 @@ Bloodpane clips a wallpaper layer to visible areas of inactive tiles. Core Anima
 ## Development status
 
 The app is a development build. The test suite covers scrolling, stacking, display boundaries, clipping, pop-up clearance, and guide placement. Multi-display behavior still needs testing on physical displays. Window identification uses the private macOS function `_AXUIElementGetWindow`, which could change in future releases.
+
+## AI control with MCP
+
+Open Bloodpane, then configure your MCP client to launch the installed executable with `--mcp` over stdio. For a user install, use the absolute path printed by this command.
+
+```sh
+printf '%s\n' "$HOME/Applications/Bloodpane.app/Contents/MacOS/Bloodpane"
+```
+
+- **layout** returns app names, window IDs, focus, floating state, display columns and layout settings. It omits window titles and contents.
+- **focus** takes a numeric `window_id` from a tiled column in the layout.
+- **command** takes an `action` from the tool schema. For example, use `move_left`, `stack_below`, `widen` or `toggle_pause`. The `toggle_app_float` action changes a persistent preference.
+
+Actions enter the same queue as keyboard commands. Read the layout after the animation to confirm the result. The local message port is available to processes in your login session while Bloodpane runs. Only connect trusted clients. No network listener or separate Accessibility approval is needed.
+
+After building, run `python3 tests/mcp.py` to check the stdio protocol without moving windows.

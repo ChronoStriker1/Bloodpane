@@ -1,0 +1,116 @@
+namespace bloodpane
+
+priv fn toolsList() -> u64 needs { Mac } {
+    let tools = array()
+    let names = [ns(c"layout"),ns(c"focus"),ns(c"command")]
+    let descriptions = [
+        ns(c"Read Bloodpane state. Displays are zero-based. Columns list tiled IDs top to bottom. No window titles or contents."),
+        ns(c"Focus a tiled window by ID from layout, switching displays if needed."),
+        ns(c"Queue a Bloodpane action on the active strip or focused window. Stack actions repeat to detach. toggle_app_float changes a persistent rule. restore releases frames until the next layout command. Verify with layout.")
+    ]
+    for i in 0..3 {
+        let tool = dict()
+        put(tool,ns(c"name"),names[i])
+        put(tool,ns(c"description"),descriptions[i])
+        let schema = dict()
+        put(schema,ns(c"type"),ns(c"object"))
+        put(schema,ns(c"additionalProperties"),boolean(false))
+        let props = dict()
+        if i != 0 {
+            let key = if i == 1 { ns(c"window_id") } else { ns(c"action") }
+            let spec = dict()
+            put(spec,ns(c"type"),if i == 1 { ns(c"integer") } else { ns(c"string") })
+            if i == 2 { put(spec,ns(c"enum"),send(get(actions(),c"allKeys"),c"sortedArrayUsingSelector:",Mac.sel(c"compare:"))) }
+            put(props,key,spec)
+            put(schema,ns(c"required"),send(Mac.cls(c"NSArray"),c"arrayWithObject:",key))
+        }
+        put(schema,ns(c"properties"),props)
+        put(tool,ns(c"inputSchema"),schema)
+        let hints = dict()
+        put(hints,ns(c"readOnlyHint"),boolean(i == 0))
+        put(tool,ns(c"annotations"),hints)
+        let _ = send(tools,c"addObject:",tool)
+    }
+    let result = dict()
+    put(result,ns(c"tools"),tools)
+    result
+}
+
+priv fn callApp(params:u64) -> u64 needs { Mac } {
+    let port = Mac.remotePort(0,controlName())
+    if port == 0 { return toolResult(ns(c"Open Bloodpane on this Mac first."),true) }
+    defer Mac.release(port)
+    let out = [0u64]
+    let status = Mac.rpc(port,1,encode(params),1.0,2.0,ns(c"kCFRunLoopDefaultMode"),mut out)
+    if status != 0 || out[0] == 0 { return toolResult(ns(c"No reply from Bloodpane. Check layout before retrying."),true) }
+    decode(Mac.auto(out[0]))
+}
+
+priv fn rpcError(code:i64,message:std.ffi.CStr) -> u64 needs { Mac } {
+    let error = dict()
+    put(error,ns(c"code"),send(Mac.cls(c"NSNumber"),c"numberWithLongLong:",code.to_u64()))
+    put(error,ns(c"message"),ns(message))
+    error
+}
+
+priv fn respond(request:u64) -> u64 needs { Mac } {
+    let response = dict()
+    let id = field(request,c"id")
+    let method = field(request,c"method")
+    let params = field(request,c"params")
+    put(response,ns(c"jsonrpc"),ns(c"2.0"))
+    put(response,ns(c"id"),if id == 0 { get(Mac.cls(c"NSNull"),c"null") } else { id })
+    let result = dict()
+    let error = 0u64
+    if request == 0 {
+        error = rpcError(-32700,c"Parse error")
+    } else if !equal(field(request,c"jsonrpc"),c"2.0") || send(method,c"isKindOfClass:",Mac.cls(c"NSString")) == 0 {
+        error = rpcError(-32600,c"Invalid request")
+    } else if id == 0 {
+        return 0
+    } else if equal(method,c"initialize") {
+        let version = field(params,c"protocolVersion")
+        if !equal(version,c"2024-11-05") && !equal(version,c"2025-03-26") && !equal(version,c"2025-06-18") { version = ns(c"2025-11-25") }
+        put(result,ns(c"protocolVersion"),version)
+        let caps = dict()
+        put(caps,ns(c"tools"),dict())
+        put(result,ns(c"capabilities"),caps)
+        let info = dict()
+        put(info,ns(c"name"),ns(c"Bloodpane"))
+        put(info,ns(c"version"),ns(c"0.1.0"))
+        put(result,ns(c"serverInfo"),info)
+    } else if equal(method,c"tools/list") {
+        result = toolsList()
+    } else if equal(method,c"tools/call") {
+        if send(field(params,c"name"),c"isKindOfClass:",Mac.cls(c"NSString")) == 0 {
+            error = rpcError(-32602,c"Missing tool name")
+        } else { result = callApp(params) }
+    } else if !equal(method,c"ping") {
+        error = rpcError(-32601,c"Method not found")
+    }
+    if error != 0 { put(response,ns(c"error"),error) } else { put(response,ns(c"result"),result) }
+    response
+}
+
+priv fn serve() needs { Mac } {
+    let output = get(Mac.cls(c"NSFileHandle"),c"fileHandleWithStandardOutput")
+    let newline = send(ns(c"\n"),c"dataUsingEncoding:",4)
+    while true {
+        let pool = Mac.pool()
+        defer Mac.drain(pool)
+        let line:Vec<u8> = []
+        while true {
+            let b = Mac.byte()
+            if b<0 { return }
+            if b == 10 { break }
+            if line.len()<=1048576 { line.push(b.to_u8()) }
+        }
+        if line.is_empty() { continue }
+        let data = Mac.bytes(Mac.cls(c"NSData"),Mac.sel(c"dataWithBytes:length:"),line,line.len())
+        let response = respond(if line.len()>1048576 { 0 } else { decode(data) })
+        if response != 0 {
+            let _ = send(output,c"writeData:",encode(response))
+            let _ = send(output,c"writeData:",newline)
+        }
+    }
+}

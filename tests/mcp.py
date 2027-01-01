@@ -1,0 +1,27 @@
+import json
+import random
+import subprocess
+from pathlib import Path
+
+binary = Path(__file__).resolve().parents[1] / "Bloodpane.app/Contents/MacOS/Bloodpane"
+rng = random.Random(734)
+ids = ["".join(rng.choices('abc🩸"\\\nø', k=rng.randrange(40))) for _ in range(100)]
+requests = [
+    {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+    {"method": "notifications/initialized"},
+    {"id": 2, "method": "tools/list"},
+    {"id": 3, "method": "unknown"},
+    {"id": 4, "method": "tools/call", "params": {}},
+    *[{"id": value, "method": "ping"} for value in ids],
+]
+lines = [json.dumps(dict(jsonrpc="2.0", **req), ensure_ascii=False) for req in requests]
+wire = "\n{invalid}\r\n" + "\n".join(lines) + "\n"
+run = subprocess.run([binary, "--mcp"], input=wire, text=True, stdout=subprocess.PIPE, timeout=10, check=True)
+bad, init, catalog, unknown, missing, *pings = map(json.loads, run.stdout.splitlines())
+assert bad["error"]["code"] == -32700
+assert init["result"]["protocolVersion"] == "2025-11-25"
+assert [tool["name"] for tool in catalog["result"]["tools"]] == ["layout", "focus", "command"]
+assert unknown["error"]["code"] == -32601
+assert missing["error"]["code"] == -32602
+assert [p["id"] for p in pings] == ids
+assert all(p["result"] == {} for p in pings)

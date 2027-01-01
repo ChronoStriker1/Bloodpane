@@ -1,6 +1,12 @@
 namespace bloodpane
 
 priv extern service Mac {
+    fn localPort(allocator:u64,name:u64,callback:u64,context:u64,freeInfo:u64) -> u64 = "CFMessagePortCreateLocal";
+    fn remotePort(allocator:u64,name:u64) -> u64 = "CFMessagePortCreateRemote";
+    fn portSource(allocator:u64,port:u64,order:i64) -> u64 = "CFMessagePortCreateRunLoopSource";
+    fn rpc(port:u64,id:i32,data:u64,sendTimeout:f64,receiveTimeout:f64,mode:u64,@ptr mut out:[u64]) -> i32 = "CFMessagePortSendRequest";
+    fn byte() -> i32 = "getchar";
+    fn bytes(cls:u64,sel:u64,@ptr buf:[u8],size:u64) -> u64 = "objc_msgSend";
     fn tint(obj:u64,sel:u64,white:f64,alpha:f64) -> u64 = "objc_msgSend";
     fn observe(o:u64,sel:u64,target:u64,action:u64,name:u64,object:u64) = "objc_msgSend";
     fn copy(@ptr mut out:[u64],source:u64,size:u64) -> u64 = "memcpy";
@@ -141,6 +147,12 @@ priv fn request() needs { Mac } {
 pub fn main() -> i32 {
     provide { Mac } {
         let pool = Mac.pool()
+        let args = get(get(Mac.cls(c"NSProcessInfo"),c"processInfo"),c"arguments")
+        if get(args,c"count") == 2 && equal(get(args,c"lastObject"),c"--mcp") {
+            serve()
+            Mac.drain(pool)
+            return 0
+        }
         let application = app()
         let _ = send(application,c"setActivationPolicy:",1)
         put(state(),ns(c"BPPanels"),get(Mac.cls(c"NSMutableArray"),c"array"))
@@ -157,6 +169,7 @@ pub fn main() -> i32 {
             Mac.observe(center,Mac.sel(c"addObserver:selector:name:object:"),application,action,name,0)
         }
         if !Mac.trust() { request() }
+        listenControl()
         run(menu)
         Mac.drain(pool)
     }
@@ -212,6 +225,7 @@ test "guide centers above the bottom of the usable display" {
 priv fn item(menu:u64,tag:u64) -> u64 needs { Mac } { send(menu,c"itemWithTag:",tag) }
 priv fn checked(menu:u64,tag:u64,on:bool) needs { Mac } { let _ = send(item(menu,tag),c"setState:",if on { 1 } else { 0 }) }
 priv fn updateMenu(menu:u64,d:Desktop) needs { Mac } {
+    publishLayout(d)
     let _ = send(item(menu,100),c"setTitle:",if d.paused { ns(c"Resume Bloodpane") } else { ns(c"Pause Bloodpane") })
     let _ = send(item(menu,103),c"setHidden:",if Mac.trust() { 1 } else { 0 })
     checked(menu,5,!disabled(c"NoGlass"))
@@ -241,7 +255,14 @@ priv fn pump(seconds:f64) needs { Mac } {
 }
 priv fn dispatch(mut d:Desktop,key:u64) needs { Mac } {
     let i = index(d,d.front)
-    if key == 9 && i<d.windows.len() {
+    if key >= 0x100000000 {
+        let id = key-0x100000000
+        let target = index(d,id)
+        if target<d.windows.len() && !d.windows[target].floating {
+            d.active = d.windows[target].screen
+            focus(mut d.strips[d.active],id)
+        }
+    } else if key == 9 && i<d.windows.len() {
         let on = !d.windows[i].floating
         floatWindow(mut d,i,on)
     } else if key == 35 && i<d.windows.len() {
@@ -365,7 +386,7 @@ priv fn run(menu:u64) needs { Mac } {
             fraction = 0.0
             arrange(mut d)
             motion = Mac.time()
-            activate = k != 9 && k != 35 && k<119
+            activate = (k != 9 && k != 35 && k<119) || k>=0x100000000
             if activate { d.front = selected(d.strips[d.active]) }
             updateMenu(menu,d)
         }

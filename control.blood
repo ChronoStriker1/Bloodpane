@@ -1,0 +1,130 @@
+namespace bloodpane
+
+priv fn dict() -> u64 needs { Mac } { get(Mac.cls(c"NSMutableDictionary"),c"dictionary") }
+priv fn array() -> u64 needs { Mac } { get(Mac.cls(c"NSMutableArray"),c"array") }
+priv fn field(o:u64,k:std.ffi.CStr) -> u64 needs { Mac } {
+    if send(o,c"isKindOfClass:",Mac.cls(c"NSDictionary")) == 0 { return 0 }
+    send(o,c"objectForKey:",ns(k))
+}
+priv fn equal(o:u64,s:std.ffi.CStr) -> bool needs { Mac } { send(ns(s),c"isEqual:",o) != 0 }
+priv fn boolean(on:bool) -> u64 needs { Mac } { send(Mac.cls(c"NSNumber"),c"numberWithBool:",if on { 1 } else { 0 }) }
+priv fn encode(o:u64) -> u64 needs { Mac } {
+    Mac.triple(Mac.cls(c"NSJSONSerialization"),Mac.sel(c"dataWithJSONObject:options:error:"),o,0,0)
+}
+priv fn decode(data:u64) -> u64 needs { Mac } {
+    Mac.triple(Mac.cls(c"NSJSONSerialization"),Mac.sel(c"JSONObjectWithData:options:error:"),data,0,0)
+}
+priv fn publishLayout(d:Desktop) needs { Mac } {
+    let info = dict()
+    put(info,ns(c"paused"),boolean(d.paused))
+    put(info,ns(c"activeDisplay"),num(d.active))
+    put(info,ns(c"focused"),num(d.front))
+    put(info,ns(c"glass"),boolean(!disabled(c"NoGlass")))
+    put(info,ns(c"guide"),boolean(!disabled(c"HideGuide")))
+    let displays = array()
+    for s in d.strips {
+        let screen = dict()
+        put(screen,ns(c"widthPercent"),num(s.width.to_u64()))
+        put(screen,ns(c"carousel"),boolean(s.carousel))
+        put(screen,ns(c"full"),boolean(s.full))
+        put(screen,ns(c"pair"),boolean(s.pair))
+        let columns = array()
+        for col in s.columns {
+            let ids = send(Mac.cls(c"NSMutableArray"),c"arrayWithObject:",num(col.top))
+            if col.bottom != 0 { let _ = send(ids,c"addObject:",num(col.bottom)) }
+            let _ = send(columns,c"addObject:",ids)
+        }
+        put(screen,ns(c"columns"),columns)
+        let _ = send(displays,c"addObject:",screen)
+    }
+    put(info,ns(c"displays"),displays)
+    let windows = array()
+    for w in d.windows {
+        let entry = dict()
+        put(entry,ns(c"id"),num(w.id))
+        put(entry,ns(c"display"),num(w.screen))
+        put(entry,ns(c"floating"),boolean(w.floating))
+        let name = get(w.app,c"localizedName")
+        if name != 0 { put(entry,ns(c"app"),name) }
+        let _ = send(windows,c"addObject:",entry)
+    }
+    put(info,ns(c"windows"),windows)
+    put(state(),ns(c"BPLayout"),info)
+}
+
+priv fn controlName() -> u64 needs { Mac } { ns(c"io.github.chronostriker1.Bloodpane.control") }
+priv fn listenControl() needs { Mac } {
+    let port = Mac.localPort(0,controlName(),Mac.symbol(-2,c"bp_control"),0,0)
+    if port == 0 { return }
+    let source = Mac.portSource(0,port,0)
+    Mac.add(Mac.mainLoop(),source,ns(c"kCFRunLoopDefaultMode"))
+    Mac.release(source)
+    Mac.release(port)
+}
+
+priv fn actions() -> u64 needs { Mac } {
+    let keys = dict()
+    for pair in [
+        [ns(c"left"),4u64],[ns(c"right"),37],[ns(c"down"),38],[ns(c"up"),40],
+        [ns(c"move_left"),16],[ns(c"move_right"),31],[ns(c"stack_below"),32],[ns(c"stack_above"),34],
+        [ns(c"toggle_pair"),36],[ns(c"narrow"),45],[ns(c"widen"),46],[ns(c"toggle_full"),3],
+        [ns(c"toggle_carousel"),8],[ns(c"toggle_float"),9],[ns(c"toggle_app_float"),35],
+        [ns(c"previous_display"),33],[ns(c"next_display"),30],[ns(c"send_previous"),43],[ns(c"send_next"),47],
+        [ns(c"toggle_glass"),5],[ns(c"toggle_guide"),102],[ns(c"toggle_pause"),100],[ns(c"restore"),53]
+    ] { put(keys,pair[0],num(pair[1])) }
+    keys
+}
+
+priv fn toolResult(message:u64,failed:bool) -> u64 needs { Mac } {
+    let content = dict()
+    put(content,ns(c"type"),ns(c"text"))
+    put(content,ns(c"text"),message)
+    let result = dict()
+    put(result,ns(c"content"),send(Mac.cls(c"NSArray"),c"arrayWithObject:",content))
+    put(result,ns(c"isError"),boolean(failed))
+    result
+}
+
+priv fn control(params:u64) -> u64 needs { Mac } {
+    let info = field(state(),c"BPLayout")
+    let name = field(params,c"name")
+    let args = field(params,c"arguments")
+    if args != 0 && send(args,c"isKindOfClass:",Mac.cls(c"NSDictionary")) == 0 { return toolResult(ns(c"Expected an arguments object"),true) }
+    if equal(name,c"layout") && get(args,c"count") == 0 {
+        let text = Mac.auto(Mac.pair(get(Mac.cls(c"NSString"),c"alloc"),Mac.sel(c"initWithData:encoding:"),encode(info),4))
+        return toolResult(text,false)
+    }
+    let key = 0u64
+    if equal(name,c"command") && get(args,c"count") == 1 {
+        let action = field(args,c"action")
+        if send(action,c"isKindOfClass:",Mac.cls(c"NSString")) != 0 {
+            key = get(send(actions(),c"objectForKey:",action),c"unsignedLongLongValue")
+        }
+    }
+    if equal(name,c"focus") && get(args,c"count") == 1 {
+        let id = field(args,c"window_id")
+        let windows = field(info,c"windows")
+        for i in 0..get(windows,c"count") {
+            let w = send(windows,c"objectAtIndex:",i)
+            if send(field(w,c"id"),c"isEqual:",id) != 0 && get(field(w,c"floating"),c"boolValue") == 0 {
+                key = 0x100000000+get(id,c"unsignedLongLongValue")
+            }
+        }
+        if key == 0 { return toolResult(ns(c"Expected a tiled window ID from layout"),true) }
+    }
+    if key == 0 { return toolResult(ns(c"Unknown tool or invalid arguments"),true) }
+    if key != 100 && key != 5 && key != 102 && (get(field(info,c"paused"),c"boolValue") != 0 || !Mac.trust()) {
+        return toolResult(ns(c"Bloodpane is paused or lacks Accessibility access"),true)
+    }
+    post(key)
+    wake()
+    toolResult(ns(c"Queued. Read layout to verify the result."),false)
+}
+
+@export("bp_control")
+pub fn receiveControl(_port:u64,_id:i32,data:u64,_info:u64) -> u64 {
+    provide { Mac } {
+        if data == 0 || get(data,c"length")>65536 { return 0 }
+        Mac.retain(encode(control(decode(data))))
+    }
+}
