@@ -401,7 +401,8 @@ priv fn currentTitles() -> u64 needs { Mac } {
         if get(title,c"length") != 0 && send(names,c"containsObject:",title) == 0 { let _ = send(names,c"addObject:",title) }
     }
     if get(names,c"count") == 0 { return ns(c"Using the macOS wallpaper.") }
-    send(ns(c"Playing "),c"stringByAppendingString:",send(names,c"componentsJoinedByString:",ns(c", ")))
+    let prefix = if disabled(c"WallpaperPaused") { ns(c"Paused ") } else { ns(c"Playing ") }
+    send(prefix,c"stringByAppendingString:",send(names,c"componentsJoinedByString:",ns(c", ")))
 }
 priv fn syncWallpaper() needs { Mac } {
     let view = settingsView()
