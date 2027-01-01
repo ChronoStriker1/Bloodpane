@@ -114,6 +114,18 @@ priv fn attach(mut d:Desktop,id:u64,screen:u64) {
     let slot = d.strips[screen].current+1
     insert(mut d.strips[screen],id,slot)
 }
+priv fn accessoryWindow(titled:bool,close:bool,minimize:bool,zoom:bool) -> bool {
+    titled && close && (minimize || zoom)
+}
+
+test "accessory apps can own document windows without tiling transient panels" {
+    assert accessoryWindow(true,true,true,true)
+    assert accessoryWindow(true,true,false,true)
+    assert !accessoryWindow(false,true,true,true)
+    assert !accessoryWindow(true,false,true,false)
+    assert !accessoryWindow(true,true,false,false)
+}
+
 priv fn scan(mut d:Desktop) -> bool needs { Mac } {
     let focused = front(d)
     let dirty = lapse(mut d)
@@ -179,7 +191,8 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
                 put(popups,num(id),el)
                 continue
             }
-            if !standard || get(a,c"activationPolicy") != 0 || get(attr(el,c"AXModal"),c"boolValue") != 0 || b.w<140.0 || b.h<100.0 { continue }
+            if !standard || get(attr(el,c"AXModal"),c"boolValue") != 0 || b.w<140.0 || b.h<100.0 { continue }
+            if get(a,c"activationPolicy") == 1 && !accessoryWindow(get(attr(el,c"AXTitle"),c"length")>0,attr(el,c"AXCloseButton") != 0,attr(el,c"AXMinimizeButton") != 0,attr(el,c"AXZoomButton") != 0) { continue }
             let screen = screenFor(d.screens,b)
             let floating = alwaysFloats(a)
             let home = d.activity
