@@ -48,7 +48,7 @@ Hold **Hyper** (Control + Option + Shift + Command) to see a translucent guide a
 
 ## Pointer and trackpad
 
-Hold Hyper and drag to float and move a window, or right-drag to resize it. Hyper with vertical scrolling changes columns. Horizontal scrolling reorders them. Hyper with a pinch adjusts the width. Three-finger swipes are experimental and can conflict with system gestures.
+Hold Hyper and drag to float and move a window, or right-drag to resize it. Hyper with vertical scrolling follows pixel deltas in the scrolling strip, then settles on the nearest column after 105 ms without input. Notched wheels, pairs and Carousel step by column. Horizontal scrolling reorders them. Hyper with a pinch adjusts the width. Three-finger swipes are experimental and can conflict with system gestures.
 
 ## Picture in Picture and pop-ups
 
@@ -58,7 +58,9 @@ Bloodpane leaves windows above the normal desktop layer alone. It uses window ro
 
 **Floating Apps** can remove a rule even when the app is closed. iPhone Mirroring floats by default. The menu also controls inactive window opacity at 60%, 75%, or 90%.
 
-Bloodpane clips a wallpaper layer to visible areas of inactive tiles. Core Animation composites the layer without recording the screen. This simulates transparency to the desktop. It cannot reveal live content behind the tile, and dynamic wallpaper may look different.
+By default Bloodpane clips a wallpaper layer to visible areas of inactive tiles. Enable **Live Background** to show changing content behind those tiles. This needs macOS Screen Recording permission. After granting access, reopen Bloodpane if prompted and check the menu item. The effect uses click-through Core Animation layers and leaves the original windows opaque.
+
+Live Background samples exposed regions beneath inactive tiles in memory. No audio is captured and no frames are saved or transmitted. Sampling pauses during strip motion and backs off from eight to two updates per second for unchanged regions up to one megapixel. Protected content may be absent. This mode uses the deprecated Core Graphics window image API, which may stop working in a future macOS release. Turn off Live Background to return to wallpaper only.
 
 ## Development status
 

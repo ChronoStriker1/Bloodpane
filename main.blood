@@ -1,6 +1,11 @@
 namespace bloodpane
 
 priv extern service Mac {
+    fn canCapture() -> bool = "CGPreflightScreenCaptureAccess";
+    fn requestCapture() -> bool = "CGRequestScreenCaptureAccess";
+    fn provider(image:u64) -> u64 = "CGImageGetDataProvider";
+    fn pixels(provider:u64) -> u64 = "CGDataProviderCopyData";
+    fn below(move rect:Box,options:u32,id:u32,flags:u32) -> u64 = "CGWindowListCreateImage";
     fn localPort(allocator:u64,name:u64,callback:u64,context:u64,freeInfo:u64) -> u64 = "CFMessagePortCreateLocal";
     fn remotePort(allocator:u64,name:u64) -> u64 = "CFMessagePortCreateRemote";
     fn portSource(allocator:u64,port:u64,order:i64) -> u64 = "CFMessagePortCreateRunLoopSource";
@@ -115,6 +120,7 @@ priv fn setup() -> u64 needs { Mac } {
     let _ = menuItem(menu,c"Floating Apps",101)
     let _ = menuItem(menu,c"Carousel",8)
     let _ = menuItem(menu,c"Inactive Window Transparency",5)
+    let _ = menuItem(menu,c"Live Background",106)
     let amount = menuItem(menu,c"Inactive Window Opacity",105)
     let levels = get(Mac.cls(c"NSMenu"),c"new")
     let _ = menuItem(levels,c"60%",160)
@@ -169,6 +175,7 @@ pub fn main() -> i32 {
             Mac.observe(center,Mac.sel(c"addObserver:selector:name:object:"),application,action,name,0)
         }
         if !Mac.trust() { request() }
+        startLive()
         listenControl()
         run(menu)
         Mac.drain(pool)
@@ -228,6 +235,7 @@ priv fn updateMenu(menu:u64,d:Desktop) needs { Mac } {
     publishLayout(d)
     let _ = send(item(menu,100),c"setTitle:",if d.paused { ns(c"Resume Bloodpane") } else { ns(c"Pause Bloodpane") })
     let _ = send(item(menu,103),c"setHidden:",if Mac.trust() { 1 } else { 0 })
+    checked(menu,106,flag(c"BPLive"))
     checked(menu,5,!disabled(c"NoGlass"))
     for v in [160u64,175,190] { checked(get(item(menu,105),c"submenu"),v,v == 100+opacity()) }
     checked(menu,8,d.strips[d.active].carousel)
@@ -291,6 +299,7 @@ priv fn run(menu:u64) needs { Mac } {
     let hud = guide()
     let tap = 0u64
     let refresh:f64 = 0.0
+    let sample:f64 = 0.0
     let motion:f64 = 0.0
     let fraction:f64 = 0.0
     let settle:f64 = 0.0
@@ -344,6 +353,14 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 0 { continue }
             if k == 104 { releaseAll(mut d); return }
             if k == 103 { request(); continue }
+            if k == 106 {
+                let on = !flag(c"BPLive") && (Mac.canCapture() || Mac.requestCapture())
+                setFlag(c"BPLive",on)
+                put(defaults(),ns(c"LiveComposite"),boolean(on))
+                updateMenu(menu,d)
+                glass(d,Mac.auto(Mac.list(1,0)))
+                continue
+            }
             if k == 5 || (k>=160 && k<=190) {
                 if k == 5 { toggle(c"NoGlass") } else { put(defaults(),ns(c"Opacity"),num(k-100)) }
                 updateMenu(menu,d)
@@ -456,6 +473,11 @@ priv fn run(menu:u64) needs { Mac } {
         }
         let wait = if hint>0.0 { std.num.min(refresh,hint) } else { refresh }
         if snap>0.0 { wait = if hint>0.0 { std.num.min(snap,hint) } else { snap } }
+        if motion>0.0 || snap>0.0 { sample = 0.0 }
+        if motion == 0.0 && snap == 0.0 && g.drag == 0 && flag(c"BPLive") && get(field(state(),c"BPRegions"),c"count")>0 {
+            if now>=sample { sampleLive(); sample = now+liveDelay(get(field(state(),c"BPStill"),c"unsignedLongLongValue")) }
+            wait = std.num.min(wait,sample)
+        }
         if settle>0.0 { wait = std.num.min(wait,settle) }
         pump(if motion>0.0 { 0.005 } else if g.drag != 0 { 0.05 } else { std.num.max(0.001,wait-Mac.time()) })
     }

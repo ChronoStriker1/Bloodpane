@@ -15,6 +15,7 @@ priv fn subtract(mut result:Vec<Box>,b:Box,cover:Box) {
 }
 priv fn panels() -> u64 needs { Mac } { send(state(),c"objectForKey:",ns(c"BPPanels")) }
 priv fn hideFrom(start:u64) needs { Mac } {
+    if start == 0 { put(state(),ns(c"BPRegions"),array()) }
     let list = panels()
     let i = start
     while i<get(list,c"count") {
@@ -36,7 +37,7 @@ priv fn opacity() -> u64 needs { Mac } {
     let saved = send(defaults(),c"integerForKey:",ns(c"Opacity"))
     if saved>=50 && saved<=95 { saved } else { 75 }
 }
-priv fn shade(slot:u64,b:Box,screen:u64,height:f64) needs { Mac } {
+priv fn shade(id:u64,slot:u64,b:Box,screen:u64,height:f64) needs { Mac } {
     let f = Mac.frame(screen,Mac.sel(c"frame"))
     let cacheKey = num(get(screen,c"hash"))
     let image = send(state(),c"objectForKey:",cacheKey)
@@ -44,7 +45,7 @@ priv fn shade(slot:u64,b:Box,screen:u64,height:f64) needs { Mac } {
         image = wallpaper(screen)
         if image != 0 { put(state(),cacheKey,image) }
     }
-    if image == 0 { return }
+    if image == 0 && !flag(c"BPLive") { return }
     let rect = Box { x:b.x,y:height-b.y-b.h,w:b.w,h:b.h }
     let list = panels()
     if slot == get(list,c"count") {
@@ -67,6 +68,13 @@ priv fn shade(slot:u64,b:Box,screen:u64,height:f64) needs { Mac } {
     let panel = send(list,c"objectAtIndex:",slot)
     Mac.windowFrame(panel,Mac.sel(c"setFrame:display:"),rect,true)
     let sub = get(get(get(get(panel,c"contentView"),c"layer"),c"sublayers"),c"firstObject")
+    if flag(c"BPLive") {
+        let job = dict()
+        put(job,ns(c"id"),num(id))
+        put(job,ns(c"rect"),Mac.rect(Mac.cls(c"NSValue"),Mac.sel(c"valueWithRect:"),b))
+        put(job,ns(c"layer"),sub)
+        let _ = send(field(state(),c"BPRegions"),c"addObject:",job)
+    }
     let _ = send(sub,c"setContents:",image)
     let _ = Mac.rect(sub,Mac.sel(c"setFrame:"),Box { x:f.x-rect.x,y:f.y-rect.y,w:f.w,h:f.h })
     let _ = Mac.real(panel,Mac.sel(c"setAlphaValue:"),1.0-opacity().to_f64()/100.0)
@@ -78,6 +86,8 @@ priv fn glass(d:Desktop,z:u64) needs { Mac } {
     if get(displays,c"count") != d.screens.len() { hideFrom(0); return }
     let height = Mac.frame(get(displays,c"firstObject"),Mac.sel(c"frame")).h
 
+    put(state(),ns(c"BPRegions"),array())
+    put(state(),ns(c"BPStill"),num(0))
     let above = Vec.new<Box>()
     let slot = 0u64
     let transaction = Mac.cls(c"CATransaction")
@@ -105,7 +115,7 @@ priv fn glass(d:Desktop,z:u64) needs { Mac } {
                 }
                 for piece in pieces {
                     if piece.w>2.0 && piece.h>2.0 && slot<32 {
-                        shade(slot,piece,send(displays,c"objectAtIndex:",screen),height)
+                        shade(id,slot,piece,send(displays,c"objectAtIndex:",screen),height)
                         slot += 1
                     }
                 }
@@ -131,4 +141,86 @@ test "settled 75 percent column leaves matching visible strips" {
     assert pieces.len() == 2
     assert pieces[0].x == 0.0 && pieces[0].w == 189.0
     assert pieces[1].x == 1323.0 && pieces[1].w == 189.0
+}
+
+priv fn startLive() needs { Mac } {
+    assert Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bpCapture:"),Mac.symbol(-2,c"bp_capture"),c"v@:@")
+    assert Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bpDisplay:"),Mac.symbol(-2,c"bp_display"),c"v@:@")
+    put(state(),ns(c"BPWorker"),Mac.auto(get(Mac.cls(c"NSOperationQueue"),c"new")))
+    setFlag(c"BPLive",disabled(c"LiveComposite") && Mac.canCapture())
+}
+priv fn sampleLive() needs { Mac } {
+    let jobs = field(state(),c"BPRegions")
+    if !flag(c"BPLive") || flag(c"BPBusy") || get(jobs,c"count") == 0 { return }
+    setFlag(c"BPBusy",true)
+    let op = Mac.triple(get(Mac.cls(c"NSInvocationOperation"),c"alloc"),Mac.sel(c"initWithTarget:selector:object:"),app(),Mac.sel(c"bpCapture:"),jobs)
+    let _ = send(field(state(),c"BPWorker"),c"addOperation:",Mac.auto(op))
+}
+
+@export("bp_capture")
+pub fn captureRegions(sender:u64,_action:u64,jobs:u64) {
+    provide { Mac } {
+        let pool = Mac.pool()
+        defer Mac.drain(pool)
+        let frames = dict()
+        put(frames,ns(c"jobs"),jobs)
+        for i in 0..get(jobs,c"count") {
+            let job = send(jobs,c"objectAtIndex:",i)
+            let id = get(field(job,c"id"),c"unsignedIntValue")
+            let b = Mac.frame(field(job,c"rect"),Mac.sel(c"rectValue"))
+            let image = Mac.below(b,4,id.to_u32(),16)
+            if image != 0 {
+                if b.w*b.h<=1000000.0 {
+                    let pixels = Mac.pixels(Mac.provider(image))
+                    if pixels != 0 {
+                        let same = send(pixels,c"isEqualToData:",field(job,c"previous")) != 0
+                        put(job,ns(c"previous"),pixels)
+                        Mac.release(pixels)
+                        if same { Mac.release(image); continue }
+                    }
+                }
+                put(frames,num(i),image)
+                Mac.release(image)
+            }
+        }
+        let _ = Mac.triple(sender,Mac.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"),Mac.sel(c"bpDisplay:"),frames,0)
+    }
+}
+
+@export("bp_display")
+pub fn displayRegions(_sender:u64,_action:u64,frames:u64) {
+    provide { Mac } {
+        setFlag(c"BPBusy",false)
+        let jobs = field(frames,c"jobs")
+        if !flag(c"BPLive") || jobs != field(state(),c"BPRegions") { return }
+        if get(frames,c"count") == 1 {
+            let still = get(field(state(),c"BPStill"),c"unsignedLongLongValue")
+            put(state(),ns(c"BPStill"),num(std.num.min(still+1,8)))
+            return
+        }
+        put(state(),ns(c"BPStill"),num(0))
+        let transaction = Mac.cls(c"CATransaction")
+        let _ = get(transaction,c"begin")
+        let _ = send(transaction,c"setDisableActions:",1)
+        for i in 0..get(jobs,c"count") {
+            let image = send(frames,c"objectForKey:",num(i))
+            if image == 0 { continue }
+            let job = send(jobs,c"objectAtIndex:",i)
+            let sub = field(job,c"layer")
+            let b = Mac.frame(field(job,c"rect"),Mac.sel(c"rectValue"))
+            let _ = Mac.rect(sub,Mac.sel(c"setFrame:"),Box { x:0.0,y:0.0,w:b.w,h:b.h })
+            let _ = send(sub,c"setContents:",image)
+        }
+        let _ = get(transaction,c"commit")
+    }
+}
+
+priv fn liveDelay(still:u64) -> f64 {
+    if still>=8 { 0.5 } else { 0.125 }
+}
+
+test "unchanged backgrounds back off after one second" {
+    assert liveDelay(0) == 0.125
+    assert liveDelay(7) == 0.125
+    assert liveDelay(8) == 0.5
 }
