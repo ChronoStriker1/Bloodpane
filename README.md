@@ -44,7 +44,18 @@ Hold **Hyper** (Control + Option + Shift + Command) to see a translucent guide a
 | [ / ] | Focus the previous or next display |
 | , / . | Send the window to the previous or next display |
 | G | Toggle the inactive-window effect |
+| Delete | Undo the last layout change |
 | Escape | Restore frames until the next layout command |
+
+## Layout memory and undo
+
+Bloodpane remembers the order, width, stack and display of every window. A window you minimize or hide returns to its old column. So do the windows on another Space, and the whole layout after a pause, **Restore Windows** or a restart of Bloodpane. Unplugging a display moves its columns to the end of a remaining strip, and they go back when that display reconnects.
+
+After you log in again, windows have new identities, so Bloodpane matches them by app for five minutes. If an app has several windows, they fill its old columns in the order macOS lists them. An app that quits and reopens within two minutes also gets its old columns back. Any other new window opens to the right of the focused one.
+
+**Hyper + Delete** undoes the last layout change, up to 50 steps. It covers moving, stacking, pairing, resizing, filling, Carousel, floating, Hyper-dragging a tile out of the strip and sending a window to another display. Quick presses of N or M count as one step. Undo leaves open windows open and doesn't change which one is focused. Changing a floating-app rule, the default Carousel setting or the connected displays clears the history.
+
+The layout is saved in Bloodpane's preferences on this Mac. It contains app identifiers, window numbers, frames and display identifiers, and no window titles or contents.
 
 ## Pointer and trackpad
 
@@ -68,11 +79,12 @@ Choose **Settings…** from the menu. Changes apply and save immediately. The pr
 | Inactive window opacity | 0% to 100% in steps of 5 | 75% |
 | Live background | On or off | Off |
 | Hyper guide | On or off | On |
+| Open at login | On or off | Off |
 | Floating apps | Remove saved rules | iPhone Mirroring |
 
-Each column has its own width. **New column width** sets where new columns start and leaves existing ones alone. Hyper + N, M, F and pinch resize only the current column, and the columns beside it stay edge to edge. The window changes size throughout the animation, as fast as its app can redraw. Its width follows it when you move it, stack it or send it to another display. Every column returns to the starting width after a restart, pause or restore. If an app refuses to shrink that far, its column grows to fit. A single column fills the display, and a pair splits it in half.
+Each column has its own width. **New column width** sets where new columns start and leaves existing ones alone. Hyper + N, M, F and pinch resize only the current column, and the columns beside it stay edge to edge. The window changes size throughout the animation, as fast as its app can redraw. Its width follows it when you move it, stack it or send it to another display. If an app refuses to shrink that far, its column grows to fit. A single column fills the display, and a pair splits it in half.
 
-Carousel applies to every display. Hyper + C still changes one display until the next restart, pause or restore. The preview follows a slider while you drag it.
+Carousel applies to every display. Hyper + C changes only the current display. The preview follows a slider while you drag it.
 
 ## Menu and appearance
 
@@ -86,7 +98,7 @@ Live Background captures the desktop and untiled windows in memory. No audio is 
 
 ## Development status
 
-The app is a development build. The test suite covers scrolling, stacking, display boundaries, clipping, pop-up clearance, and guide placement. Multi-display behavior still needs testing on physical displays. Window identification uses the private macOS function `_AXUIElementGetWindow`, which could change in future releases.
+The app is a development build. The test suite covers scrolling, stacking, display boundaries, clipping, pop-up clearance, guide placement, layout memory, and undo. Sending windows between displays, unplugging and reconnecting were checked with a virtual second display and still need testing on physical ones. Window identification uses the private macOS function `_AXUIElementGetWindow`, which could change in future releases.
 
 ## AI control with MCP
 
@@ -96,12 +108,12 @@ Open Bloodpane, then configure your MCP client to launch the installed executabl
 printf '%s\n' "$HOME/Applications/Bloodpane.app/Contents/MacOS/Bloodpane"
 ```
 
-- **layout** returns app names, window IDs, focus, floating state, display columns, a matching `widths` list of percentages (100 is full width) and layout settings. It includes `opacity`, `glass`, `liveBackground`, `guide`, `paused`, `accessibility`, `floatingApps`, `defaultWidthPercent`, `defaultCarousel`, `animationMilliseconds` and `scrollSensitivityPercent`. Rules for apps without bundle identifiers contain executable paths. It omits window titles and contents.
+- **layout** returns app names, window IDs, focus, floating state, display columns, a matching `widths` list of percentages (100 is full width) and layout settings. It includes `undoSteps`, `openAtLogin`, `opacity`, `glass`, `liveBackground`, `guide`, `paused`, `accessibility`, `floatingApps`, `defaultWidthPercent`, `defaultCarousel`, `animationMilliseconds` and `scrollSensitivityPercent`. Rules for apps without bundle identifiers contain executable paths. It omits window titles and contents.
 - **set_opacity** takes an integer `percent` from 0 to 100 in steps of five, including the 60, 75 and 90 presets. It updates the slider and saves the value immediately.
 - **set_column_width** and **set_scroll_sensitivity** take an integer `percent`. **set_animation_duration** takes integer `milliseconds`. Each uses the range and step in the Settings table. To resize the focused column, use the `narrow`, `widen` and `toggle_full` commands.
 - **remove_floating_app** takes an exact `rule` from `floatingApps`, even if that app is closed.
 - **focus** takes a numeric `window_id` from a tiled column in the layout.
-- **command** takes an `action` from the tool schema. For example, use `move_left`, `stack_below`, `widen` or `toggle_pause`. Menu actions include `toggle_pause`, `restore`, `toggle_float`, `toggle_app_float` (persistent), `toggle_carousel`, `toggle_glass`, `toggle_live_background`, `toggle_guide`, `toggle_default_carousel` and `open_settings`. The `request_accessibility` action asks macOS for access. Only the user can approve permissions. The `quit` action restores windows and exits the manager. Reopen Bloodpane to continue.
+- **command** takes an `action` from the tool schema. For example, use `move_left`, `stack_below`, `widen` or `toggle_pause`. Menu actions include `toggle_pause`, `restore`, `toggle_float`, `toggle_app_float` (persistent), `toggle_carousel`, `toggle_glass`, `toggle_live_background`, `toggle_guide`, `toggle_default_carousel`, `toggle_open_at_login` and `open_settings`. The `undo` action reverses the last layout change. The `request_accessibility` action asks macOS for access. Only the user can approve permissions. The `quit` action restores windows and exits the manager. Reopen Bloodpane to continue.
 
 Actions enter the same queue as keyboard commands. Read the layout after the animation to confirm the result. The local message port is available to processes in your login session while Bloodpane runs. Only connect trusted clients. No network listener or separate Accessibility approval is needed.
 

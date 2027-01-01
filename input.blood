@@ -1,7 +1,7 @@
 namespace bloodpane
 
 priv fn binding(k:u64) -> bool {
-    for key in [4u64,38,40,37,16,32,34,31,45,46,3,8,9,35,36,53,33,30,43,47,5] {
+    for key in [4u64,38,40,37,16,32,34,31,45,46,3,8,9,35,36,53,33,30,43,47,5,51] {
         if k == key { return true }
     }
     false
@@ -125,6 +125,7 @@ priv fn gesture(mut d:Desktop,mut g:Gesture,event:u64) -> u64 needs { Mac } {
                 g.frame = b
                 g.origin = p
                 if !d.windows[i].floating {
+                    record(mut d.past,shot(d,0))
                     remove(mut d.strips[d.windows[i].screen],id)
                     d.windows[i].floating = true
                 }

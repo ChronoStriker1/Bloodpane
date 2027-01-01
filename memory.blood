@@ -1,0 +1,523 @@
+namespace bloodpane
+
+@derive(std.Json)
+priv struct Home { key:str, pair:bool, carousel:bool, columns:Vec<Column> }
+@derive(std.Json)
+priv struct Away { id:u64, app:str, pid:i64, floating:bool, original:Box, until:f64 }
+@derive(std.Json)
+priv struct Saved { session:str, windows:Vec<Away>, displays:Vec<Home> }
+
+priv fn noBox() -> Box { Box { x:0.0,y:0.0,w:0.0,h:0.0 } }
+priv fn find(columns:[Column],id:u64) -> u64 {
+    for i in 0..columns.len() {
+        if columns[i].top == id || (id != 0 && columns[i].bottom == id) { return i }
+    }
+    columns.len()
+}
+priv fn slotIn(mut columns:Vec<Column>,c:Column,at:u64) {
+    columns.push(c)
+    let i = columns.len()-1
+    while i>at {
+        let old = columns[i-1]
+        columns[i] = old
+        i -= 1
+    }
+    columns[i] = c
+}
+priv fn has(ids:[u64],id:u64) -> bool {
+    for n in ids { if n == id { return true } }
+    false
+}
+priv fn only(c:Column,ids:[u64]) -> Option<Column> {
+    let top = has(ids,c.top)
+    let bottom = c.bottom != 0 && has(ids,c.bottom)
+    if top && bottom { return .Some(c) }
+    if !top && !bottom { return .None }
+    .Some(Column { top:if top { c.top } else { c.bottom },bottom:0,lower:false,width:c.width,full:c.full })
+}
+priv fn visible(columns:[Column],ids:[u64]) -> Vec<Column> {
+    let result = Vec.new<Column>()
+    for c in columns { if only(c,ids) is .Some(kept) { result.push(kept) } }
+    result
+}
+priv fn merge(memory:[Column],now:[Column],hidden:[u64]) -> Vec<Column> {
+    let result = Vec.new<Column>()
+    for c in now { result.push(c) }
+    let anchor = 0u64
+    for c in memory {
+        let live = if find(now,c.top)<now.len() { c.top } else if c.bottom != 0 && find(now,c.bottom)<now.len() { c.bottom } else { 0 }
+        if live != 0 {
+            anchor = live
+            let partner = if live == c.top { c.bottom } else { c.top }
+            if partner == 0 || !has(hidden,partner) || find(now,partner)<now.len() { continue }
+            let i = find(result,live)
+            if result[i].bottom == 0 {
+                result[i].top = c.top
+                result[i].bottom = c.bottom
+                result[i].lower = live == c.bottom
+            } else {
+                slotIn(mut result,Column { top:partner,bottom:0,lower:false,width:c.width,full:false },i+1)
+                anchor = partner
+            }
+        } else if only(c,hidden) is .Some(kept) {
+            slotIn(mut result,kept,if anchor == 0 { 0 } else { find(result,anchor)+1 })
+            anchor = kept.top
+        }
+    }
+    result
+}
+priv fn members(columns:[Column]) -> Vec<u64> {
+    let ids = Vec.new<u64>()
+    for c in columns {
+        ids.push(c.top)
+        if c.bottom != 0 { ids.push(c.bottom) }
+    }
+    ids
+}
+priv fn without(ids:[u64],other:[u64]) -> Vec<u64> {
+    let result = Vec.new<u64>()
+    for id in ids { if !has(other,id) { result.push(id) } }
+    result
+}
+priv fn renamed(columns:[Column],from:u64,to:u64) -> Vec<Column> {
+    let result = Vec.new<Column>()
+    for c in columns {
+        let next = c
+        if c.top == from { next.top = to }
+        if c.bottom == from { next.bottom = to }
+        result.push(next)
+    }
+    result
+}
+priv fn show(mut s:Strip,columns:[Column]) {
+    let chosen = selected(s)
+    let before = 0u64
+    for i in 0..s.columns.len() {
+        if i<s.current && find(columns,s.columns[i].top)<columns.len() { before += 1 }
+    }
+    s.columns.clear()
+    for c in columns { s.columns.push(c) }
+    s.current = if columns.is_empty() { 0 } else { std.num.min(before,columns.len()-1) }
+    if chosen != 0 { focus(mut s,chosen) }
+}
+priv fn claimable(away:[Away],app:str,pid:i64,now:f64) -> u64 {
+    for i in 0..away.len() {
+        if away[i].until>now && away[i].pid != pid && away[i].app == app { return i }
+    }
+    away.len()
+}
+priv fn homeKeys(homes:[Home],count:u64,keys:[str],carousel:bool) -> Vec<Home> {
+    let result = Vec.new<Home>()
+    let used = Vec.new<u64>()
+    let fresh = Vec.new<u64>()
+    for key in keys {
+        let found = homes.len()
+        for i in 0..homes.len() { if found == homes.len() && homes[i].key == key && !has(used,i) { found = i } }
+        if found<homes.len() {
+            if found>=count { fresh.push(result.len()) }
+            used.push(found)
+            result.push(homes[found].clone())
+        } else { result.push(Home { key:key.clone(),pair:false,carousel:carousel,columns:[] }) }
+    }
+    for n in fresh {
+        let claimed = members(result[n].columns)
+        for i in 0..result.len() {
+            if i != n {
+                let left = visible(result[i].columns,without(members(result[i].columns),claimed))
+                result[i].columns = left
+            }
+        }
+    }
+    for i in 0..homes.len() {
+        if !has(used,i) && !homes[i].columns.is_empty() { result.push(homes[i].clone()) }
+    }
+    result
+}
+priv fn onscreen(b:Box,frames:[Box]) -> Box {
+    for f in frames {
+        let part = intersect(b,f)
+        if part.w>=std.num.min(b.w,80.0) && part.h>=std.num.min(b.h,40.0) { return b }
+    }
+    if frames.is_empty() { return b }
+    let f = frames[0]
+    let w = std.num.min(b.w,f.w)
+    let h = std.num.min(b.h,f.h)
+    Box { x:std.num.clamp(b.x,f.x,f.x+f.w-w),y:std.num.clamp(b.y,f.y,f.y+f.h-h),w:w,h:h }
+}
+
+priv fn finite(v:f64) -> bool { v>= -100000.0 && v<=100000.0 }
+priv fn sound(saved:Saved,session:str,now:f64) -> Saved {
+    let result = Saved { session:session.clone(),windows:[],displays:[] }
+    let same = saved.session == session
+    let known = Vec.new<u64>()
+    for w in saved.windows {
+        if w.id == 0 || w.id>=0x100000000 || has(known,w.id) { continue }
+        known.push(w.id)
+        let b = w.original
+        let usable = finite(b.x) && finite(b.y) && finite(b.w) && finite(b.h) && b.w>0.0 && b.h>0.0
+        result.windows.push(Away {
+            id:if same { w.id } else { w.id+0x10000000000 },app:w.app.clone(),pid:if same { w.pid } else { 0 },floating:w.floating,
+            original:if usable && same { b } else { noBox() },until:if same { 0.0 } else { now+300.0 }
+        })
+    }
+    let tiled = Vec.new<u64>()
+    for w in result.windows { if !w.floating { tiled.push(w.id) } }
+    for h in saved.displays {
+        let home = Home { key:h.key.clone(),pair:h.pair,carousel:h.carousel,columns:[] }
+        let open = tiled.clone()
+        for c in h.columns {
+            let shift = if same { 0u64 } else { 0x10000000000 }
+            if c.top>=0x100000000 || c.bottom>=0x100000000 { continue }
+            let wanted = Column { top:c.top+shift,bottom:if c.bottom == 0 || c.bottom == c.top { 0 } else { c.bottom+shift },lower:c.lower,width:stepped(range(120),std.num.clamp(c.width,0,100).to_f64()).to_i64(),full:c.full }
+            if only(wanted,open) is .Some(kept) {
+                home.columns.push(kept)
+                open = without(open,members([kept]))
+            }
+        }
+        result.displays.push(home)
+    }
+    result
+}
+priv fn restored(text:str,session:str,now:f64) -> Saved {
+    let empty = Saved { session:"",windows:[],displays:[] }
+    sound(std.json.decode<Saved>(text) ?? empty,session,now)
+}
+
+priv fn words(s:str) -> u64 needs { Mac } {
+    Mac.auto(Mac.pair(get(Mac.cls(c"NSString"),c"alloc"),Mac.sel(c"initWithData:encoding:"),Mac.bytes(Mac.cls(c"NSData"),Mac.sel(c"dataWithBytes:length:"),s,s.len()),4))
+}
+priv fn read(o:u64) -> str needs { Mac } {
+    if send(o,c"isKindOfClass:",Mac.cls(c"NSString")) == 0 { return "" }
+    Mac.utf8(o,Mac.sel(c"UTF8String")).to_str() ?? ""
+}
+priv fn login() -> str needs { Mac } {
+    let boot = [0u8;64]
+    let size = [64u64]
+    let _ = Mac.system(c"kern.bootsessionuuid",mut boot,mut size,0,0)
+    let id = Mac.auto(Mac.pair(get(Mac.cls(c"NSString"),c"alloc"),Mac.sel(c"initWithData:encoding:"),Mac.bytes(Mac.cls(c"NSData"),Mac.sel(c"dataWithBytes:length:"),boot,36),4))
+    let about = Mac.sessionInfo()
+    if about == 0 { return read(id) }
+    let _ = Mac.auto(about)
+    let audit = read(get(field(about,c"kCGSSessionAuditIDKey"),c"stringValue"))
+    "${read(id)}/$audit"
+}
+priv fn displayKeys() -> Vec<str> needs { Mac } {
+    let result = Vec.new<str>()
+    let list = get(Mac.cls(c"NSScreen"),c"screens")
+    for i in 0..get(list,c"count") {
+        let number = send(get(send(list,c"objectAtIndex:",i),c"deviceDescription"),c"objectForKey:",ns(c"NSScreenNumber"))
+        let id = Mac.displayID(get(number,c"unsignedLongLongValue").to_u32())
+        if id == 0 { result.push("$i"); continue }
+        result.push(read(Mac.auto(Mac.idText(0,id))))
+        Mac.release(id)
+    }
+    result
+}
+priv fn pidOf(a:u64) -> i64 needs { Mac } { Mac.pid(a,Mac.sel(c"processIdentifier")).to_i64() }
+priv fn farewell(w:Window,original:Box) -> Away needs { Mac } {
+    Away { id:w.id,app:read(appKey(w.app)),pid:pidOf(w.app),floating:w.floating,original:original,until:0.0 }
+}
+priv fn hiddenTiles(d:Desktop) -> Vec<u64> {
+    let ids = Vec.new<u64>()
+    for a in d.away { if !a.floating { ids.push(a.id) } }
+    ids
+}
+priv fn shownTiles(d:Desktop) -> Vec<u64> {
+    let ids = Vec.new<u64>()
+    for w in d.windows { if !w.floating { ids.push(w.id) } }
+    ids
+}
+priv fn remember(mut d:Desktop) {
+    let hidden = hiddenTiles(d)
+    for i in 0..d.strips.len() {
+        let next = merge(d.homes[i].columns,d.strips[i].columns,hidden)
+        d.homes[i].columns = next
+        d.homes[i].pair = d.strips[i].pair
+        d.homes[i].carousel = d.strips[i].carousel
+    }
+}
+priv fn rebuild(mut d:Desktop) {
+    let shown = shownTiles(d)
+    for i in 0..d.strips.len() {
+        let next = visible(d.homes[i].columns,shown)
+        show(mut d.strips[i],next)
+        for n in 0..d.windows.len() {
+            if !d.windows[n].floating && find(next,d.windows[n].id)<next.len() { d.windows[n].screen = i }
+        }
+    }
+}
+priv fn homeless(d:Desktop) -> Vec<u64> {
+    let ids = shownTiles(d)
+    for s in d.strips { ids = without(ids,members(s.columns)) }
+    ids
+}
+priv fn adopt(mut d:Desktop) needs { Mac } {
+    for h in d.strips.len()..d.homes.len() {
+        for c in visible(d.homes[h].columns,homeless(d)) {
+            let screen = screenFor(d.screens,bounds(d.windows[index(d,c.top)].ax))
+            d.strips[screen].columns.push(c)
+            for id in members([c]) { d.windows[index(d,id)].screen = screen }
+        }
+    }
+    for id in homeless(d) { attach(mut d,id,d.windows[index(d,id)].screen) }
+}
+priv fn recall(mut d:Desktop,id:u64,app:str,pid:i64) -> Option<Away> needs { Mac } {
+    let found = d.away.len()
+    for i in 0..d.away.len() { if d.away[i].id == id { found = i } }
+    if found == d.away.len() { found = claimable(d.away,app,pid,Mac.time()) }
+    if found == d.away.len() { return .None }
+    let record = d.away[found].clone()
+    let rest = Vec.new<Away>()
+    for i in 0..d.away.len() { if i != found { rest.push(d.away[i].clone()) } }
+    d.away = rest
+    if record.id != id {
+        for h in 0..d.homes.len() {
+            let next = renamed(d.homes[h].columns,record.id,id)
+            d.homes[h].columns = next
+        }
+    }
+    .Some(record)
+}
+priv fn lapsed(until:f64,running:bool,now:f64) -> bool { until>0.0 && (until<=now || (running && until-115.0<=now)) }
+priv fn lapse(mut d:Desktop) -> bool needs { Mac } {
+    let now = Mac.time()
+    let kept = Vec.new<Away>()
+    for a in d.away {
+        let running = a.until>0.0 && a.pid != 0 && Mac.running(Mac.cls(c"NSRunningApplication"),Mac.sel(c"runningApplicationWithProcessIdentifier:"),a.pid.to_i32()) != 0
+        if !lapsed(a.until,running,now) { kept.push(a.clone()) }
+    }
+    if kept.len() == d.away.len() { return false }
+    d.away = kept
+    true
+}
+priv fn expire(mut d:Desktop) needs { Mac } {
+    if d.away.is_empty() { return }
+    let list = Mac.auto(Mac.list(0,0))
+    let alive = get(Mac.cls(c"NSMutableSet"),c"set")
+    for i in 0..get(list,c"count") {
+        let _ = send(alive,c"addObject:",send(send(list,c"objectAtIndex:",i),c"objectForKey:",ns(c"kCGWindowNumber")))
+    }
+    let now = Mac.time()
+    let kept = Vec.new<Away>()
+    for a in d.away {
+        let next = a.clone()
+        if send(alive,c"containsObject:",num(a.id)) != 0 { next.until = 0.0 } else if a.until == 0.0 { next.until = now+120.0 }
+        if next.until == 0.0 || next.until>now { kept.push(next) }
+    }
+    d.away = kept
+}
+priv fn forget(mut d:Desktop) {
+    let known = shownTiles(d)
+    for id in hiddenTiles(d) { known.push(id) }
+    for h in d.strips.len()..d.homes.len() {
+        let next = visible(d.homes[h].columns,known)
+        d.homes[h].columns = next
+    }
+}
+priv fn reconnect(mut d:Desktop) needs { Mac } {
+    let keys = displayKeys()
+    let moved = keys.len() != d.strips.len()
+    for i in 0..d.strips.len() { if !moved && d.homes[i].key != keys[i] { moved = true } }
+    d.homes = homeKeys(d.homes,d.strips.len(),keys,disabled(c"StartCarousel"))
+    if moved { d.past.clear() }
+    d.screens = screens()
+    d.areas.clear()
+    d.strips.clear()
+    for i in 0..d.screens.len() {
+        let s = freshStrip()
+        s.pair = d.homes[i].pair
+        s.carousel = d.homes[i].carousel
+        d.strips.push(s)
+    }
+    rebuild(mut d)
+    for i in 0..d.windows.len() {
+        if d.windows[i].floating { d.windows[i].screen = screenFor(d.screens,bounds(d.windows[i].ax)) }
+    }
+    adopt(mut d)
+    remember(mut d)
+    d.active = 0
+    d.front = 0
+}
+priv fn save(d:Desktop) needs { Mac } {
+    let saved = Saved { session:d.session.clone(),windows:[],displays:[] }
+    for a in d.away { saved.windows.push(a.clone()) }
+    for w in d.windows { saved.windows.push(farewell(w,w.original)) }
+    for h in d.homes { saved.displays.push(h.clone()) }
+    let text = words(std.json.encode(saved))
+    if send(text,c"isEqual:",send(defaults(),c"objectForKey:",ns(c"Layout"))) == 0 { put(defaults(),ns(c"Layout"),text) }
+}
+priv fn load(mut d:Desktop) needs { Mac } {
+    d.session = login()
+    let saved = restored(read(send(defaults(),c"objectForKey:",ns(c"Layout"))),d.session,Mac.time())
+    d.away = saved.windows.clone()
+    d.homes = saved.displays.clone()
+}
+
+priv fn col(top:u64,bottom:u64,width:i64) -> Column { Column { top:top,bottom:bottom,lower:false,width:width,full:false } }
+priv fn layout(columns:[Column]) -> str {
+    let text = ""
+    for c in columns { text.push(if c.bottom == 0 { "${c.top}:${c.width} " } else { "${c.top}/${c.bottom}:${c.width} " }) }
+    text
+}
+test "a hidden window returns to its column, width and stack row" {
+    let memory = [col(1,0,75),col(2,3,60),col(4,0,45)]
+    let now = visible(memory,[1,3])
+    assert layout(now) == "1:75 3:60 "
+    let kept = merge(memory,now,[2,4])
+    assert layout(kept) == "1:75 2/3:60 4:45 "
+    assert kept[1].lower
+    assert layout(visible(kept,[1,2,3,4])) == "1:75 2/3:60 4:45 "
+}
+test "hidden windows follow their left neighbor when the row is rearranged" {
+    let memory = [col(1,0,75),col(2,0,50),col(3,0,75),col(4,0,35)]
+    let now = [col(3,0,75),col(1,0,75)]
+    assert layout(merge(memory,now,[2,4])) == "3:75 4:35 1:75 2:50 "
+    assert layout(merge(memory,now,[4])) == "3:75 4:35 1:75 "
+    assert layout(merge(memory,[],[1,2,3,4])) == "1:75 2:50 3:75 4:35 "
+}
+test "a partner restacked while its twin was hidden keeps the new stack" {
+    let memory = [col(1,2,60),col(3,0,75)]
+    assert layout(merge(memory,[col(1,3,60)],[2])) == "1/3:60 2:60 "
+}
+test "random hiding and returning in any order restores the same row" {
+    let seed = 40127u64
+    for _round in 0..600 {
+        let s = strip()
+        for id in 1u64..9 { insert(mut s,id,id-1) }
+        for _n in 0..25 {
+            seed = (seed*48271)%2147483647
+            command(mut s,[4u64,38,40,37,16,32,34,31,45,46,3][seed%11])
+        }
+        let memory = s.columns.clone()
+        let hidden = Vec.new<u64>()
+        for id in 1u64..9 {
+            seed = (seed*48271)%2147483647
+            if seed%2 == 0 { hidden.push(id) }
+        }
+        let now = visible(memory,without([1,2,3,4,5,6,7,8],hidden))
+        show(mut s,now)
+        assert now.is_empty() || selected(s) != 0
+        let kept = merge(memory,now,hidden)
+        assert layout(kept) == layout(memory)
+        assert layout(merge(kept,now,hidden)) == layout(kept)
+        for _n in 0..6 {
+            seed = (seed*48271)%2147483647
+            command(mut s,[4u64,37,16,31,32,34,45,36][seed%8])
+        }
+        let moved = merge(memory,s.columns,hidden)
+        let all = members(moved)
+        assert all.len() == 8
+        for id in 1u64..9 { assert has(all,id) }
+        assert layout(visible(moved,members(s.columns))) == layout(s.columns)
+    }
+}
+test "selection survives a neighbor leaving and falls left at the end" {
+    let s = strip()
+    for id in 1u64..4 { insert(mut s,id*10,id-1) }
+    show(mut s,visible(s.columns.clone(),[20,30]))
+    assert selected(s) == 30 && s.current == 1
+    show(mut s,visible(s.columns.clone(),[20]))
+    assert selected(s) == 20
+    show(mut s,[])
+    assert selected(s) == 0 && s.current == 0
+}
+priv fn sampleHome(key:str,columns:[Column]) -> Home {
+    let h = Home { key:key.clone(),pair:false,carousel:false,columns:[] }
+    for c in columns { h.columns.push(c) }
+    h
+}
+test "a display takes its own columns back when it reconnects" {
+    let both = [sampleHome("mac",[col(1,0,75)]),sampleHome("pad",[col(2,3,60),col(4,0,35)])]
+    let alone = homeKeys(both,2,["mac"],false)
+    assert alone.len() == 2 && alone[0].key == "mac" && layout(alone[1].columns) == "2/3:60 4:35 "
+    let crowded = [sampleHome("mac",[col(1,0,75),col(2,3,60),col(4,0,35)]),alone[1].clone()]
+    let back = homeKeys(crowded,1,["pad","mac"],false)
+    assert back.len() == 2 && back[0].key == "pad"
+    assert layout(back[0].columns) == "2/3:60 4:35 " && layout(back[1].columns) == "1:75 "
+    let third = homeKeys(back,2,["pad","mac","tv"],true)
+    assert third[2].carousel && third[2].columns.is_empty() && !third[0].carousel
+}
+priv fn sampleAway(id:u64,app:str,pid:i64,until:f64) -> Away {
+    Away { id:id,app:app.clone(),pid:pid,floating:false,original:noBox(),until:until }
+}
+test "only a relaunched app can claim the place of a closed window" {
+    let away = [sampleAway(5,"cmux",100,0.0),sampleAway(6,"cmux",100,500.0),sampleAway(7,"ardia",200,500.0)]
+    assert claimable(away,"cmux",300,400.0) == 1
+    assert claimable(away,"cmux",100,400.0) == 3
+    assert claimable(away,"cmux",300,501.0) == 3
+    assert claimable(away,"ardia",300,400.0) == 2
+    assert claimable(away,"finder",300,400.0) == 3
+}
+test "a closed window gives up its place quickly unless its app quit" {
+    assert !lapsed(0.0,true,900.0)
+    assert !lapsed(1120.0,true,1004.0)
+    assert lapsed(1120.0,true,1005.0)
+    assert !lapsed(1120.0,false,1119.0)
+    assert lapsed(1120.0,false,1120.0)
+}
+test "original frames from a missing display come back on screen" {
+    let f = Box { x:0.0,y:33.0,w:1800.0,h:1130.0 }
+    let near = Box { x:1700.0,y:50.0,w:900.0,h:700.0 }
+    assert onscreen(near,[f]).x == 1700.0
+    let lost = onscreen(Box { x:2400.0,y:-900.0,w:2000.0,h:700.0 },[f])
+    assert lost.x == 0.0 && lost.y == 33.0 && lost.w == 1800.0 && lost.h == 700.0
+}
+test "a new login matches by app and the same login matches by window" {
+    let saved = Saved { session:"a",windows:[sampleAway(5,"cmux",100,9.0),sampleAway(6,"ardia",200,0.0)],displays:[sampleHome("mac",[col(5,6,60)])] }
+    saved.windows[0].original = Box { x:10.0,y:40.0,w:800.0,h:600.0 }
+    let text = std.json.encode(saved)
+    let same = restored(text,"a",1000.0)
+    assert layout(same.displays[0].columns) == "5/6:60 "
+    assert same.windows[0].until == 0.0 && same.windows[0].pid == 100 && same.windows[0].original.w == 800.0
+    let fresh = restored(text,"b",1000.0)
+    let slot = claimable(fresh.windows,"ardia",77,1200.0)
+    assert slot == 1 && fresh.windows[0].original.w == 0.0
+    assert layout(renamed(fresh.displays[0].columns,fresh.windows[1].id,41)) == "1099511627781/41:60 "
+    assert claimable(fresh.windows,"ardia",77,1301.0) == 2
+}
+test "saved layouts round trip and damaged ones load safely" {
+    let seed = 77231u64
+    for _round in 0..400 {
+        let saved = Saved { session:"s",windows:[],displays:[] }
+        seed = (seed*48271)%2147483647
+        let count = seed%9
+        for id in 1..count+1 {
+            seed = (seed*48271)%2147483647
+            let w = sampleAway(id,["com.a","/Apps/ø \"x\"\\y","日本"][seed%3],(seed%90000).to_i64(),0.0)
+            w.floating = seed%5 == 0
+            w.original = Box { x:(seed%4000).to_f64()-2000.0,y:(seed%900).to_f64()+0.5,w:(seed%1700).to_f64()+1.0,h:640.0 }
+            saved.windows.push(w)
+        }
+        let h = sampleHome("37D8832A",[])
+        h.pair = seed%2 == 0
+        h.carousel = seed%3 == 0
+        for w in saved.windows {
+            if w.floating { continue }
+            seed = (seed*48271)%2147483647
+            let c = col(w.id,0,(35+seed%13*5).to_i64())
+            c.full = seed%4 == 0
+            h.columns.push(c)
+        }
+        saved.displays.push(h)
+        let text = std.json.encode(saved)
+        let again = restored(text,"s",5.0)
+        assert std.json.encode(again) == text
+        let broken = std.bytes.of_str(text)
+        for _n in 0..3 {
+            seed = (seed*48271)%2147483647
+            broken[seed%broken.len()] = (32+seed%90).to_u8()
+        }
+        let damaged = std.text.from_utf8_slice(broken) ?? ""
+        for session in ["s","t"] {
+            let safe = restored(damaged,session,5.0)
+            let ids = Vec.new<u64>()
+            for w in safe.windows { assert w.id != 0 && !has(ids,w.id); ids.push(w.id) }
+            for place in safe.displays {
+                let seen = Vec.new<u64>()
+                for id in members(place.columns) { assert has(ids,id) && !has(seen,id); seen.push(id) }
+                for c in place.columns { assert c.top != 0 && c.width>=35 && c.width<=95 && c.width%5 == 0 && (!c.lower || c.bottom != 0) }
+            }
+        }
+    }
+    for junk in ["","{}","[]","null","{\"session\":1}","🩸"] { assert restored(junk,"s",5.0).displays.is_empty() }
+}

@@ -26,7 +26,7 @@ assert schemas["set_opacity"]["properties"]["percent"] == {"type": "integer", "m
 assert schemas["set_column_width"]["properties"]["percent"] == {"type": "integer", "minimum": 35, "maximum": 95, "multipleOf": 5}
 assert schemas["set_animation_duration"]["properties"]["milliseconds"] == {"type": "integer", "minimum": 0, "maximum": 450, "multipleOf": 30}
 assert schemas["set_scroll_sensitivity"]["properties"]["percent"] == {"type": "integer", "minimum": 25, "maximum": 300, "multipleOf": 25}
-assert {"open_settings", "toggle_default_carousel", "toggle_live_background", "request_accessibility", "quit"} <= set(schemas["command"]["properties"]["action"]["enum"])
+assert {"open_settings", "toggle_default_carousel", "toggle_live_background", "request_accessibility", "quit", "undo", "toggle_open_at_login"} <= set(schemas["command"]["properties"]["action"]["enum"])
 assert unknown["error"]["code"] == -32601
 assert missing["error"]["code"] == -32602
 assert [p["id"] for p in pings] == ids

@@ -119,7 +119,7 @@ priv fn checkPresets() needs { Mac } {
     for v in [160u64,175,190] { checked(levels,v,v == 100+preference(105)) }
 }
 
-priv fn settingsHeight() -> f64 { 604.0 }
+priv fn settingsHeight() -> f64 { 638.0 }
 priv fn settingsView() -> u64 needs { Mac } { field(state(),c"BPSettingsView") }
 priv fn rowBox(top:f64,x:f64,w:f64,h:f64) -> Box { Box { x:x,y:settingsHeight()-top-17.0-h/2.0,w:w,h:h } }
 
@@ -246,8 +246,9 @@ priv fn settingsContent() -> u64 needs { Mac } {
     switchRow(view,468.0,ns(c"Live background"),106)
     divider(view,510.0)
     switchRow(view,518.0,ns(c"Hyper guide"),102)
-    nameRow(view,552.0,ns(c"Floating apps"))
-    let list = Mac.auto(Mac.rect(get(Mac.cls(c"NSPopUpButton"),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(552.0,354.0,170.0,26.0)))
+    switchRow(view,552.0,ns(c"Open at login"),132)
+    nameRow(view,586.0,ns(c"Floating apps"))
+    let list = Mac.auto(Mac.rect(get(Mac.cls(c"NSPopUpButton"),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(586.0,354.0,170.0,26.0)))
     let _ = send(list,c"setPullsDown:",1)
     let _ = send(list,c"setTag:",101)
     let _ = send(list,c"setAutoenablesItems:",0)
@@ -269,7 +270,7 @@ priv fn syncSettings() needs { Mac } {
     let view = settingsView()
     if view == 0 { return }
     for tag in [105u64,120,121,122] { syncValue(view,tag) }
-    let on = [[5u64,if disabled(c"NoGlass") { 0 } else { 1 }],[102,if disabled(c"HideGuide") { 0 } else { 1 }],[106,if flag(c"BPLive") { 1 } else { 0 }],[131,if disabled(c"StartCarousel") { 1 } else { 0 }]]
+    let on = [[5u64,if disabled(c"NoGlass") { 0 } else { 1 }],[102,if disabled(c"HideGuide") { 0 } else { 1 }],[106,if flag(c"BPLive") { 1 } else { 0 }],[131,if disabled(c"StartCarousel") { 1 } else { 0 }],[132,if loginStatus() == 1 { 1 } else { 0 }]]
     for pair in on { let _ = send(send(view,c"viewWithTag:",pair[0]),c"setState:",pair[1]) }
     let list = send(view,c"viewWithTag:",101)
     let menu = Mac.auto(get(Mac.cls(c"NSMenu"),c"new"))
@@ -281,6 +282,12 @@ priv fn syncSettings() needs { Mac } {
     let _ = send(list,c"setMenu:",menu)
     let _ = send(list,c"setEnabled:",if count>0 { 1 } else { 0 })
     drawPreview(false)
+}
+priv fn loginItem() -> u64 needs { Mac } { get(Mac.cls(c"SMAppService"),c"mainAppService") }
+priv fn loginStatus() -> u64 needs { Mac } { get(loginItem(),c"status") }
+priv fn toggleLogin() needs { Mac } {
+    let _ = send(loginItem(),if loginStatus() == 1 { c"unregisterAndReturnError:" } else { c"registerAndReturnError:" },0)
+    if loginStatus() == 2 { let _ = get(Mac.cls(c"SMAppService"),c"openSystemSettingsLoginItems") }
 }
 priv fn openSettings() needs { Mac } {
     let window = field(state(),c"BPSettingsWindow")

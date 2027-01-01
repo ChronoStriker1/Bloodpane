@@ -51,6 +51,7 @@ priv extern service Mac {
     fn point(event:u64) -> Point = "CGEventGetLocation";
     fn ax(pid:i32) -> u64 = "AXUIElementCreateApplication";
     fn pid(app:u64,sel:u64) -> i32 = "objc_msgSend";
+    fn running(cls:u64,sel:u64,pid:i32) -> u64 = "objc_msgSend";
     fn attr(el:u64,key:u64,@ptr mut out:[u64]) -> i32 = "AXUIElementCopyAttributeValue";
     fn set(el:u64,key:u64,value:u64) -> i32 = "AXUIElementSetAttributeValue";
     fn perform(el:u64,key:u64) -> i32 = "AXUIElementPerformAction";
@@ -60,11 +61,16 @@ priv extern service Mac {
     fn release(obj:u64) = "CFRelease";
     fn retain(obj:u64) -> u64 = "CFRetain";
     fn auto(obj:u64) -> u64 = "objc_autorelease";
+    fn utf8(obj:u64,sel:u64) -> std.ffi.CStr = "objc_msgSend";
+    fn system(name:std.ffi.CStr,@ptr mut out:[u8],@ptr mut size:[u64],value:u64,length:u64) -> i32 = "sysctlbyname";
+    fn sessionInfo() -> u64 = "CGSessionCopyCurrentDictionary";
+    fn displayID(display:u32) -> u64 = "CGDisplayCreateUUIDFromDisplayID";
+    fn idText(allocator:u64,id:u64) -> u64 = "CFUUIDCreateString";
 }
 
 @repr(C) @derive(Copy)
 priv struct Point { x:f64, y:f64 }
-@repr(C) @derive(Copy)
+@repr(C) @derive(Copy, std.Json)
 priv struct Box { x:f64, y:f64, w:f64, h:f64 }
 
 priv fn get(o:u64, s:std.ffi.CStr) -> u64 needs { Mac } { Mac.get(o,Mac.sel(s)) }
@@ -129,8 +135,10 @@ priv fn setup() -> u64 needs { Mac } {
     let _ = send(button,c"setImage:",image)
     let _ = send(button,c"setToolTip:",ns(c"Bloodpane"))
     let menu = get(Mac.cls(c"NSMenu"),c"new")
+    let _ = send(menu,c"setAutoenablesItems:",0)
     let _ = send(item,c"setMenu:",menu)
     let _ = menuItem(menu,c"Pause Bloodpane",100)
+    let _ = menuItem(menu,c"Undo Layout Change",51)
     let _ = menuItem(menu,c"Restore Windows",53)
     let _ = menuItem(menu,c"Float This Window",9)
     let _ = menuItem(menu,c"Always Float This App",35)
@@ -211,7 +219,7 @@ pub fn main() -> i32 {
 }
 
 priv fn guideFrame(f:Box) -> Box {
-    Box { x:f.x+(f.w-632.0)/2.0,y:f.y+18.0,w:632.0,h:144.0 }
+    Box { x:f.x+(f.w-632.0)/2.0,y:f.y+18.0,w:632.0,h:167.0 }
 }
 priv fn showGuide(panel:u64,active:u64) needs { Mac } {
     let list = get(Mac.cls(c"NSScreen"),c"screens")
@@ -233,11 +241,11 @@ priv fn guide() -> u64 needs { Mac } {
     let _ = Mac.real(layer,Mac.sel(c"setCornerRadius:"),16.0)
     let tint = Mac.tint(Mac.cls(c"NSColor"),Mac.sel(c"colorWithWhite:alpha:"),0.065,0.78)
     let _ = send(layer,c"setBackgroundColor:",get(tint,c"CGColor"))
-    let keys = [ns(c"H  L"),ns(c"J  K"),ns(c"Y  O"),ns(c"U  I"),ns(c"N  M"),ns(c"F"),ns(c"↩"),ns(c"C"),ns(c"[  ]"),ns(c",  ."),ns(c"V"),ns(c"P"),ns(c"G"),ns(c"Esc"),ns(c"Drag")]
-    let labels = [ns(c"Previous / next"),ns(c"Down / up"),ns(c"Move left / right"),ns(c"Stack / unstack"),ns(c"Narrow / widen"),ns(c"Fill window"),ns(c"Pair windows"),ns(c"Carousel"),ns(c"Focus display"),ns(c"Send to display"),ns(c"Float window"),ns(c"Float app"),ns(c"Transparency"),ns(c"Restore windows"),ns(c"Move / resize")]
-    for i in 0u64..15 {
-        let x = 20.0+(i/5).to_f64()*201.0
-        let y = 109.0-(i%5).to_f64()*23.0
+    let keys = [ns(c"H  L"),ns(c"J  K"),ns(c"Y  O"),ns(c"U  I"),ns(c"N  M"),ns(c"F"),ns(c"↩"),ns(c"C"),ns(c"[  ]"),ns(c",  ."),ns(c"V"),ns(c"P"),ns(c"G"),ns(c"Esc"),ns(c"Drag"),ns(c"⌫")]
+    let labels = [ns(c"Previous / next"),ns(c"Down / up"),ns(c"Move left / right"),ns(c"Stack / unstack"),ns(c"Narrow / widen"),ns(c"Fill window"),ns(c"Pair windows"),ns(c"Carousel"),ns(c"Focus display"),ns(c"Send to display"),ns(c"Float window"),ns(c"Float app"),ns(c"Transparency"),ns(c"Restore windows"),ns(c"Move / resize"),ns(c"Undo layout change")]
+    for i in 0u64..16 {
+        let x = 20.0+(i/6).to_f64()*201.0
+        let y = 132.0-(i%6).to_f64()*23.0
         for part in 0u64..2 {
             let key = part == 0
             let label = send(Mac.cls(c"NSTextField"),c"labelWithString:",if key { keys[i] } else { labels[i] })
@@ -258,8 +266,11 @@ test "guide centers above the bottom of the usable display" {
 }
 priv fn item(menu:u64,tag:u64) -> u64 needs { Mac } { send(menu,c"itemWithTag:",tag) }
 priv fn checked(menu:u64,tag:u64,on:bool) needs { Mac } { let _ = send(item(menu,tag),c"setState:",if on { 1 } else { 0 }) }
-priv fn updateMenu(menu:u64,d:Desktop) needs { Mac } {
+priv fn updateMenu(menu:u64,mut d:Desktop) needs { Mac } {
+    remember(mut d)
+    save(d)
     publishLayout(d)
+    let _ = send(item(menu,51),c"setEnabled:",if d.past.is_empty() { 0 } else { 1 })
     let _ = send(item(menu,100),c"setTitle:",if d.paused { ns(c"Resume Bloodpane") } else { ns(c"Pause Bloodpane") })
     let _ = send(item(menu,103),c"setHidden:",if Mac.trust() { 1 } else { 0 })
     checked(menu,106,flag(c"BPLive"))
@@ -319,7 +330,8 @@ priv fn dispatch(mut d:Desktop,key:u64) needs { Mac } {
     }
 }
 priv fn run(menu:u64) needs { Mac } {
-    let d = Desktop { windows:[],areas:[],strips:[],screens:[],active:0,front:0,paused:false }
+    let d = Desktop { windows:[],areas:[],strips:[],screens:[],homes:[],away:[],past:[],session:"",active:0,front:0,paused:false }
+    load(mut d)
     releaseAll(mut d)
     let hud = guide()
     let tap = 0u64
@@ -337,7 +349,7 @@ priv fn run(menu:u64) needs { Mac } {
     let snap:f64 = 0.0
     let position:f64 = 0.0
     let g = Gesture { drag:0,origin:Point { x:0.0,y:0.0 },frame:d.screens[0],touches:false,pinch:0.0,last:0.0 }
-    updateMenu(menu,d)
+    updateMenu(menu,mut d)
     while true {
         let pool = Mac.pool()
         defer Mac.drain(pool)
@@ -346,7 +358,7 @@ priv fn run(menu:u64) needs { Mac } {
             refresh = now + if tap == 0 || d.paused || idle { 1.5 } else { 0.7 }
             if tap == 0 && Mac.trust() {
                 tap = listen()
-                updateMenu(menu,d)
+                updateMenu(menu,mut d)
             }
             if tap != 0 && !d.paused && !idle {
                 let current = screens()
@@ -358,13 +370,16 @@ priv fn run(menu:u64) needs { Mac } {
                         if a.x != b.x || a.y != b.y || a.w != b.w || a.h != b.h { changed = true }
                     }
                 }
-                if changed { releaseAll(mut d) }
-                if scan(mut d) {
+                if changed && !current.is_empty() {
+                    hideVeils()
+                    reconnect(mut d)
+                } else { changed = false }
+                if scan(mut d) || changed {
                     fraction = 0.0
                     trail = 0.0
                     arrange(mut d)
                     motion = Mac.time()
-                    updateMenu(menu,d)
+                    updateMenu(menu,mut d)
                 } else { glass(d,Mac.auto(Mac.list(1,0)),false) }
             }
         }
@@ -380,7 +395,7 @@ priv fn run(menu:u64) needs { Mac } {
             if send(msg,c"isKindOfClass:",Mac.cls(c"NSString")) != 0 {
                 if send(rules(),c"containsObject:",msg) != 0 {
                     toggleRule(mut d,msg)
-                    updateMenu(menu,d)
+                    updateMenu(menu,mut d)
                     if !d.paused && !idle {
                         arrange(mut d)
                         motion = Mac.time()
@@ -392,18 +407,19 @@ priv fn run(menu:u64) needs { Mac } {
             }
             let k = if send(msg,c"isKindOfClass:",Mac.cls(c"NSNumber")) != 0 { get(msg,c"unsignedLongLongValue") } else { gesture(mut d,mut g,msg) }
             if k == 0 { continue }
-            if k == 104 { releaseAll(mut d); return }
+            if k == 104 { releaseAll(mut d); save(d); return }
             if k == 103 { request(); continue }
             if k == 106 {
                 let on = !flag(c"BPLive") && (Mac.canCapture() || Mac.requestCapture())
                 setFlag(c"BPLive",on)
                 put(defaults(),ns(c"LiveComposite"),boolean(on))
-                updateMenu(menu,d)
+                updateMenu(menu,mut d)
                 glass(d,Mac.auto(Mac.list(1,0)),true)
                 continue
             }
             if k == 160 || k == 175 || k == 190 { setPreference(105,k-100); continue }
             if k == 108 { openSettings(); continue }
+            if k == 132 { toggleLogin(); updateMenu(menu,mut d); continue }
             if k == 109 {
                 if get(app(),c"isActive") != 0 { raiseWindow(d,d.front) }
                 continue
@@ -411,18 +427,19 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 120 || k == 131 {
                 if k == 131 { toggle(c"StartCarousel") }
                 let fresh = freshStrip()
+                if k == 131 { d.past.clear() }
                 for n in 0..d.strips.len() {
                     if k == 120 { d.strips[n].width = fresh.width } else { d.strips[n].carousel = fresh.carousel }
                 }
-                if k == 120 || d.paused || idle || tap == 0 { updateMenu(menu,d); continue }
+                if k == 120 || d.paused || idle || tap == 0 { updateMenu(menu,mut d); continue }
             }
             if k == 5 {
                 toggle(c"NoGlass")
-                updateMenu(menu,d)
+                updateMenu(menu,mut d)
                 glass(d,Mac.auto(Mac.list(1,0)),true)
                 continue
             }
-            if k == 102 { toggle(c"HideGuide"); updateMenu(menu,d); continue }
+            if k == 102 { toggle(c"HideGuide"); updateMenu(menu,mut d); continue }
             if k == 100 || k == 53 {
                 if k == 100 { d.paused = !d.paused; setFlag(c"BPPaused",d.paused) }
                 snap = 0.0
@@ -432,7 +449,7 @@ priv fn run(menu:u64) needs { Mac } {
                 motion = 0.0
                 activate = false
                 refresh = 0.0
-                updateMenu(menu,d)
+                updateMenu(menu,mut d)
                 continue
             }
             if k == 111 { hint = 0.0; let _ = send(hud,c"orderOut:",0); continue }
@@ -478,7 +495,9 @@ priv fn run(menu:u64) needs { Mac } {
                 snap = 0.0
                 moved = false
             }
+            let resumed = idle
             if idle { idle = false; let _ = scan(mut d) }
+            if k == 51 && !resumed && d.past.is_empty() { continue }
             if (k == 9 || k == 35 || k == 43 || k == 47) && motion == 0.0 {
                 let current = front(d)
                 if current == 0 || index(d,current) == d.windows.len() { continue }
@@ -492,18 +511,22 @@ priv fn run(menu:u64) needs { Mac } {
                     d.windows[n].target = b
                 }
             }
-            dispatch(mut d,k)
+            let before = shot(d,k)
+            if k != 51 { dispatch(mut d,k) } else if !resumed { undo(mut d) }
+            remember(mut d)
+            if k != 51 && k != 131 && k != 35 && (!alike(before.homes,d.homes) || before.floating != floatingIds(d)) { record(mut d.past,before) }
             if get(hud,c"isVisible") != 0 { showGuide(hud,d.active) }
             fraction = 0.0
             trail = 0.0
             arrange(mut d)
             motion = Mac.time()
             activate = (k != 9 && k != 35 && k<119) || k>=0x100000000
+            if k == 51 && (index(d,d.front) == d.windows.len() || d.windows[index(d,d.front)].floating) { activate = false }
             if activate {
                 d.front = selected(d.strips[d.active])
                 if !chained { raiseWindow(d,d.front); activate = false }
             }
-            updateMenu(menu,d)
+            updateMenu(menu,mut d)
         }
         if moved {
             pan(mut d,position)
@@ -524,7 +547,7 @@ priv fn run(menu:u64) needs { Mac } {
             fraction = 0.0
             trail = 0.0
             motion = Mac.time()
-            updateMenu(menu,d)
+            updateMenu(menu,mut d)
         }
         if motion>0.0 {
             fraction = std.num.max(fraction,progress(d,Mac.time()-motion,chained))
@@ -546,11 +569,13 @@ priv fn run(menu:u64) needs { Mac } {
                     .Done => {}
                     .Retry => { settle = Mac.time()+0.15 }
                     .Widened => {
+                        remember(mut d)
+                        if !d.past.is_empty() && alike(d.past[d.past.len()-1].homes,d.homes) { let _ = d.past.pop() ?? shot(d,0) }
                         arrange(mut d)
                         fraction = 0.0
                         trail = 0.0
                         motion = Mac.time()
-                        updateMenu(menu,d)
+                        updateMenu(menu,mut d)
                     }
                 }
             }

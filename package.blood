@@ -3,6 +3,6 @@ Package {
     version: "0.1.0"
     entry: "bloodpane.main"
     ffi: Ffi {
-        symbols: ["objc_*","sel_registerName","NS*","AX*","CF*","CG*","_AXUIElementGetWindow","class_addMethod","bp_*","dlsym","memcpy","getchar"]
+        symbols: ["objc_*","sel_registerName","NS*","AX*","CF*","CG*","_AXUIElementGetWindow","class_addMethod","bp_*","dlsym","memcpy","getchar","sysctlbyname"]
     }
 }
