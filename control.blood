@@ -24,17 +24,18 @@ priv fn publishLayout(d:Desktop) needs { Mac } {
     let displays = array()
     for s in d.strips {
         let screen = dict()
-        put(screen,ns(c"widthPercent"),num(s.width.to_u64()))
         put(screen,ns(c"carousel"),boolean(s.carousel))
-        put(screen,ns(c"full"),boolean(s.full))
         put(screen,ns(c"pair"),boolean(s.pair))
         let columns = array()
+        let widths = array()
         for col in s.columns {
             let ids = send(Mac.cls(c"NSMutableArray"),c"arrayWithObject:",num(col.top))
             if col.bottom != 0 { let _ = send(ids,c"addObject:",num(col.bottom)) }
             let _ = send(columns,c"addObject:",ids)
+            let _ = send(widths,c"addObject:",num(if col.full { 100 } else { col.width.to_u64() }))
         }
         put(screen,ns(c"columns"),columns)
+        put(screen,ns(c"widths"),widths)
         let _ = send(displays,c"addObject:",screen)
     }
     put(info,ns(c"displays"),displays)

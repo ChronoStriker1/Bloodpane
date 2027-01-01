@@ -305,9 +305,12 @@ priv fn dispatch(mut d:Desktop,key:u64) needs { Mac } {
         let next = (d.active+if key == 33 || key == 43 { count-1 } else { 1 })%count
         if (key == 43 || key == 47) && i<d.windows.len() && !d.windows[i].floating {
             let id = d.front
-            remove(mut d.strips[d.active],id)
+            let from = d.windows[i].screen
+            let width = d.strips[from].columns[locate(d.strips[from],id)].width
+            remove(mut d.strips[from],id)
             d.windows[i].screen = next
             attach(mut d,id,next)
+            d.strips[next].columns[d.strips[next].current].width = width
         }
         if !d.strips[next].columns.is_empty() { d.active = next }
     } else {
@@ -406,7 +409,7 @@ priv fn run(menu:u64) needs { Mac } {
                 for n in 0..d.strips.len() {
                     if k == 120 { d.strips[n].width = fresh.width } else { d.strips[n].carousel = fresh.carousel }
                 }
-                if d.paused || idle || tap == 0 { updateMenu(menu,d); continue }
+                if k == 120 || d.paused || idle || tap == 0 { updateMenu(menu,d); continue }
             }
             if k == 5 {
                 toggle(c"NoGlass")
@@ -437,19 +440,20 @@ priv fn run(menu:u64) needs { Mac } {
                 if !idle && !d.strips[s].carousel && !d.strips[s].pair && d.strips[s].columns.len()>1 && g.drag == 0 {
                     let id = selected(d.strips[s])
                     let tile = target(d.strips[s],id,d.screens[s])
+                    let points = centers(d.strips[s],d.screens[s])
                     if snap == 0.0 {
                         position = d.strips[s].current.to_f64()
                         if motion>0.0 {
                             let i = index(d,id)
                             if i<d.windows.len() {
                                 let x = interpolated(d.windows[i].start,d.windows[i].target,fraction).x
-                                position += (tile.x-x)/tile.w
+                                position = positionAt(points,centerAt(points,position)+tile.x-x)
                             }
                             motion = 0.0
                             activate = false
                         }
                     }
-                    position = scrollPosition(position,delta,tile.w,d.strips[s].columns.len())
+                    position = scrollPosition(position,delta,points)
                     snap = now+0.105
                     moved = true
                     continue
@@ -506,7 +510,7 @@ priv fn run(menu:u64) needs { Mac } {
         if motion>0.0 {
             let scene = Mac.auto(Mac.list(1,0))
             fraction = std.num.max(fraction,progress(d,Mac.time()-motion,scene))
-            paint(d,fraction)
+            paint(mut d,fraction)
             if fraction == 1.0 {
                 motion = 0.0
                 if activate { raiseWindow(d,selected(d.strips[d.active])); activate = false }
@@ -517,6 +521,18 @@ priv fn run(menu:u64) needs { Mac } {
         } else if settle>0.0 && now>=settle {
             glass(d,Mac.auto(Mac.list(1,0)))
             settle = 0.0
+            if snap == 0.0 {
+                match confirm(mut d) {
+                    .Done => {}
+                    .Retry => { settle = Mac.time()+0.15 }
+                    .Widened => {
+                        arrange(mut d)
+                        fraction = 0.0
+                        motion = Mac.time()
+                        updateMenu(menu,d)
+                    }
+                }
+            }
         }
         let wait = if hint>0.0 { std.num.min(refresh,hint) } else { refresh }
         if snap>0.0 { wait = if hint>0.0 { std.num.min(snap,hint) } else { snap } }

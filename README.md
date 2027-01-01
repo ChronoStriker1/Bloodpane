@@ -37,7 +37,7 @@ Hold **Hyper** (Control + Option + Shift + Command) to see a translucent guide a
 | U / I | Join below or above a neighbor. Repeat to detach |
 | Return | Toggle a side-by-side pair or separate a stack |
 | N / M | Narrow or widen in 5% steps between 35% and 95% |
-| F | Toggle full width |
+| F | Toggle full width for the current column |
 | C | Toggle Carousel on the current display |
 | V | Float or tile the current window |
 | P | Add or remove an always-floating rule for the current app |
@@ -48,7 +48,7 @@ Hold **Hyper** (Control + Option + Shift + Command) to see a translucent guide a
 
 ## Pointer and trackpad
 
-Hold Hyper and drag to float and move a window, or right-drag to resize it. Hyper with vertical scrolling follows pixel deltas in the scrolling strip, then settles on the nearest column after 105 ms without input. Notched wheels, pairs and Carousel step by column. Horizontal scrolling reorders them. Hyper with a pinch adjusts the width. Three-finger swipes are experimental and can conflict with system gestures.
+Hold Hyper and drag to float and move a window, or right-drag to resize it. Hyper with vertical scrolling follows pixel deltas in the scrolling strip, then settles on the nearest column after 105 ms without input. Notched wheels, pairs and Carousel step by column. Horizontal scrolling reorders them. Hyper with a pinch adjusts the current column's width. Three-finger swipes are experimental and can conflict with system gestures.
 
 ## Picture in Picture and pop-ups
 
@@ -60,7 +60,7 @@ Choose **Settings…** from the menu. Changes apply and save immediately. The pr
 
 | Setting | Range | Standard |
 | --- | --- | --- |
-| Column width | 35% to 95% in steps of 5 | 75% |
+| New column width | 35% to 95% in steps of 5 | 75% |
 | Carousel | On or off for every display | Off |
 | Animation duration | 0 to 450 ms in steps of 30 | 210 ms |
 | Trackpad scroll sensitivity | 25% to 300% in steps of 25 | 100% |
@@ -70,7 +70,9 @@ Choose **Settings…** from the menu. Changes apply and save immediately. The pr
 | Hyper guide | On or off | On |
 | Floating apps | Remove saved rules | iPhone Mirroring |
 
-Column width and Carousel apply to every display and become the starting point after a restart, pause or restore. Hyper + N, M and C still adjust one display until then. The preview follows a slider while you drag it. Your windows resize when you release the column width slider.
+Each column has its own width. **New column width** sets where new columns start and leaves existing ones alone. Hyper + N, M, F and pinch resize only the current column, and the columns beside it stay edge to edge. Its width follows it when you move it, stack it or send it to another display. Every column returns to the starting width after a restart, pause or restore. If an app refuses to shrink that far, its column grows to fit. A single column fills the display, and a pair splits it in half.
+
+Carousel applies to every display. Hyper + C still changes one display until the next restart, pause or restore. The preview follows a slider while you drag it.
 
 ## Menu and appearance
 
@@ -92,9 +94,9 @@ Open Bloodpane, then configure your MCP client to launch the installed executabl
 printf '%s\n' "$HOME/Applications/Bloodpane.app/Contents/MacOS/Bloodpane"
 ```
 
-- **layout** returns app names, window IDs, focus, floating state, display columns and layout settings. It includes `opacity`, `glass`, `liveBackground`, `guide`, `paused`, `accessibility`, `floatingApps`, `defaultWidthPercent`, `defaultCarousel`, `animationMilliseconds` and `scrollSensitivityPercent`. Rules for apps without bundle identifiers contain executable paths. It omits window titles and contents.
+- **layout** returns app names, window IDs, focus, floating state, display columns, a matching `widths` list of percentages (100 is full width) and layout settings. It includes `opacity`, `glass`, `liveBackground`, `guide`, `paused`, `accessibility`, `floatingApps`, `defaultWidthPercent`, `defaultCarousel`, `animationMilliseconds` and `scrollSensitivityPercent`. Rules for apps without bundle identifiers contain executable paths. It omits window titles and contents.
 - **set_opacity** takes an integer `percent` from 0 to 100 in steps of five, including the 60, 75 and 90 presets. It updates the slider and saves the value immediately.
-- **set_column_width** and **set_scroll_sensitivity** take an integer `percent`. **set_animation_duration** takes integer `milliseconds`. Each uses the range and step in the Settings table.
+- **set_column_width** and **set_scroll_sensitivity** take an integer `percent`. **set_animation_duration** takes integer `milliseconds`. Each uses the range and step in the Settings table. To resize the focused column, use the `narrow`, `widen` and `toggle_full` commands.
 - **remove_floating_app** takes an exact `rule` from `floatingApps`, even if that app is closed.
 - **focus** takes a numeric `window_id` from a tiled column in the layout.
 - **command** takes an `action` from the tool schema. For example, use `move_left`, `stack_below`, `widen` or `toggle_pause`. Menu actions include `toggle_pause`, `restore`, `toggle_float`, `toggle_app_float` (persistent), `toggle_carousel`, `toggle_glass`, `toggle_live_background`, `toggle_guide`, `toggle_default_carousel` and `open_settings`. The `request_accessibility` action asks macOS for access. Only the user can approve permissions. The `quit` action restores windows and exits the manager. Reopen Bloodpane to continue.

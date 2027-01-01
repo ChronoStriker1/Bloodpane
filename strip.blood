@@ -2,15 +2,15 @@ namespace bloodpane
 
 @derive(Copy)
 priv struct Column {
-    top:u64, bottom:u64, lower:bool
+    top:u64, bottom:u64, lower:bool, width:i64, full:bool
 }
 
 priv struct Strip {
-    columns:Vec<Column>, current:u64, width:i64, carousel:bool, pair:bool, full:bool
+    columns:Vec<Column>, current:u64, width:i64, carousel:bool, pair:bool
 }
 
 priv fn strip() -> Strip {
-    Strip { columns:[], current:0, width:75, carousel:false, pair:false, full:false }
+    Strip { columns:[], current:0, width:75, carousel:false, pair:false }
 }
 
 priv fn selected(s:Strip) -> u64 {
@@ -35,14 +35,15 @@ priv fn focus(mut s:Strip,id:u64) {
 }
 
 priv fn insert(mut s:Strip,id:u64,at:u64) {
-    s.columns.push(Column { top:id,bottom:0,lower:false })
+    let fresh = Column { top:id,bottom:0,lower:false,width:s.width,full:false }
+    s.columns.push(fresh)
     let i = s.columns.len()-1
     while i > at {
         let old = s.columns[i-1]
         s.columns[i] = old
         i -= 1
     }
-    s.columns[i] = Column { top:id,bottom:0,lower:false }
+    s.columns[i] = fresh
     s.current = i
 }
 
@@ -51,7 +52,7 @@ priv fn remove(mut s:Strip,id:u64) {
     if i == s.columns.len() { return }
     let c = s.columns[i]
     if c.bottom != 0 {
-        s.columns[i] = Column { top:if id == c.top { c.bottom } else { c.top },bottom:0,lower:false }
+        s.columns[i] = Column { top:if id == c.top { c.bottom } else { c.top },bottom:0,lower:false,width:c.width,full:false }
     } else {
         let before = i < s.current
         while i+1 < s.columns.len() {
@@ -64,11 +65,15 @@ priv fn remove(mut s:Strip,id:u64) {
     }
 }
 
+priv fn split(mut s:Strip,id:u64,at:u64,width:i64) {
+    remove(mut s,id)
+    insert(mut s,id,at)
+    s.columns[s.current].width = width
+}
+
 priv fn command(mut s:Strip,key:u64) {
     let count = s.columns.len()
     if key == 8 { s.carousel = !s.carousel }
-    if key == 46 && s.width < 95 { s.width += 5 }
-    if key == 45 && s.width > 35 { s.width -= 5 }
     if count == 0 { return }
     let i = s.current
     let c = s.columns[i]
@@ -76,12 +81,19 @@ priv fn command(mut s:Strip,key:u64) {
     let left = key == 4 || key == 40 || key == 16
     let next = if left { (i+count-1)%count } else { (i+1)%count }
     let edge = !s.carousel && (if left { i == 0 } else { i+1 == count })
-    if key == 3 { s.full = !s.full }
+    if key == 3 {
+        s.columns[i].full = s.pair || !c.full
+        s.pair = false
+    }
+    if (key == 45 || key == 46) && !s.pair && count>1 {
+        if c.full {
+            if key == 45 { s.columns[i].full = false; s.columns[i].width = 95 }
+        } else { s.columns[i].width = std.num.clamp(c.width+if key == 46 { 5 } else { -5 },35,95) }
+    }
     if key == 36 {
-        s.full = false
+        s.columns[i].full = false
         if c.bottom != 0 {
-            remove(mut s,c.bottom)
-            insert(mut s,c.bottom,i+1)
+            split(mut s,c.bottom,i+1,c.width)
             focus(mut s,id)
             s.pair = false
         } else { s.pair = !s.pair }
@@ -91,10 +103,8 @@ priv fn command(mut s:Strip,key:u64) {
     } else if key == 4 || key == 37 || key == 38 || key == 40 {
         if !edge { s.current = next }
     } else if key == 16 || key == 31 {
-        s.full = false
         if c.bottom != 0 {
-            remove(mut s,id)
-            insert(mut s,id,if left { i } else { i+1 })
+            split(mut s,id,if left { i } else { i+1 },c.width)
         } else if !edge {
             let other = s.columns[next]
             s.columns[next] = c
@@ -102,23 +112,22 @@ priv fn command(mut s:Strip,key:u64) {
             s.current = next
         }
     } else if key == 32 || key == 34 {
-        s.full = false
         s.pair = false
         let below = key == 32
         if c.bottom != 0 {
             if c.lower == below {
-                remove(mut s,id)
-                insert(mut s,id,if below { i+1 } else { i })
+                split(mut s,id,if below { i+1 } else { i },c.width)
             } else {
-                s.columns[i] = Column { top:c.bottom,bottom:c.top,lower:below }
+                s.columns[i] = Column { top:c.bottom,bottom:c.top,lower:below,width:c.width,full:false }
             }
         } else if count > 1 {
             let partner = if i+1<count && s.columns[i+1].bottom == 0 { i+1 } else if i>0 && s.columns[i-1].bottom == 0 { i-1 } else { i }
             if partner != i {
-                let other = s.columns[partner].top
+                let host = s.columns[partner]
+                let other = host.top
                 remove(mut s,id)
                 let slot = locate(s,other)
-                s.columns[slot] = Column { top:if below { other } else { id },bottom:if below { id } else { other },lower:below }
+                s.columns[slot] = Column { top:if below { other } else { id },bottom:if below { id } else { other },lower:below,width:host.width,full:false }
                 s.current = slot
             }
         }
@@ -183,13 +192,55 @@ test "mixed navigation never loses a window or selects an empty row" {
     for _n in 0..3000 {
         seed = (seed*48271)%2147483647
         command(mut s,keys[seed%13])
-        assert selected(s) != 0 && s.width >= 35 && s.width <= 95
+        assert selected(s) != 0
         let total = 0u64
         for c in s.columns {
             total += if c.bottom>0 { 2 } else { 1 }
             assert !c.lower || c.bottom>0
+            assert c.width>=35 && c.width<=95 && c.width%5 == 0
         }
         assert total == 9
         for id in 1u64..10 { assert locate(s,id)<s.columns.len() }
     }
+}
+
+test "resizing one column leaves the others alone and travels with it" {
+    let s = strip()
+    for id in 1u64..4 { insert(mut s,id,id-1) }
+    focus(mut s,2)
+    for _n in 0..3 { command(mut s,45) }
+    assert s.columns[0].width == 75 && s.columns[1].width == 60 && s.columns[2].width == 75
+    command(mut s,31)
+    assert s.columns[2].top == 2 && s.columns[2].width == 60 && s.columns[1].width == 75
+    command(mut s,46)
+    assert s.columns[2].width == 65
+    insert(mut s,4,3)
+    assert s.columns[3].width == 75
+}
+
+test "filling one column is independent and narrowing steps down from full" {
+    let s = strip()
+    insert(mut s,1,0)
+    insert(mut s,2,1)
+    command(mut s,3)
+    assert s.columns[1].full && !s.columns[0].full
+    command(mut s,46)
+    assert s.columns[1].full
+    command(mut s,3)
+    assert !s.columns[1].full && s.columns[1].width == 75
+    command(mut s,3)
+    command(mut s,45)
+    assert !s.columns[1].full && s.columns[1].width == 95
+}
+
+test "a stack keeps its host width and both halves keep it after separating" {
+    let s = strip()
+    insert(mut s,1,0)
+    insert(mut s,2,1)
+    command(mut s,45)
+    focus(mut s,1)
+    command(mut s,32)
+    assert s.columns.len() == 1 && s.columns[0].width == 70
+    command(mut s,32)
+    assert s.columns.len() == 2 && s.columns[0].width == 70 && s.columns[1].width == 70
 }

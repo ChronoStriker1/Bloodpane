@@ -186,8 +186,8 @@ priv fn previewTile() -> u64 needs { Mac } {
 }
 priv fn previewStrip(width:i64,carousel:bool,slot:u64) -> Strip {
     let s = strip()
-    for id in 1u64..5 { insert(mut s,id,id-1) }
     s.width = width
+    for id in 1u64..5 { insert(mut s,id,id-1) }
     s.carousel = carousel
     s.current = slot
     s
@@ -235,7 +235,7 @@ priv fn settingsContent() -> u64 needs { Mac } {
     put(state(),ns(c"BPPreviewSlot"),num(1))
     let _ = send(view,c"addSubview:",preview)
 
-    sliderRow(view,232.0,ns(c"Column width"),120)
+    sliderRow(view,232.0,ns(c"New column width"),120)
     switchRow(view,266.0,ns(c"Carousel"),131)
     divider(view,308.0)
     sliderRow(view,316.0,ns(c"Animation duration"),121)
