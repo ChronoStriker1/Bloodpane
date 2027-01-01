@@ -76,8 +76,10 @@ priv fn texFile(archive:u64,name:u64,kind:u64) -> u64 needs { Mac } {
     let w = wordAt(tex,at)
     let h = wordAt(tex,at+4)
     let length = wordAt(tex,at+16)
-    if wordAt(tex,at-4) == 0 || w == 0 || h == 0 || w>8192 || h>8192 || w*h>16777216 || wordAt(tex,18) != kind || length == 0 || length+at+20>get(tex,c"length") { return 0 }
-    if kind == 0 {
+    if wordAt(tex,at-4) == 0 || w == 0 || h == 0 || w>8192 || h>8192 || w*h>20971520 || (wordAt(tex,18) != kind && !(kind == 0 && wordAt(tex,18) == 4)) || length == 0 || length+at+20>get(tex,c"length") { return 0 }
+    if wordAt(tex,18) == 4 {
+        if w%4 != 0 || h%4 != 0 || wordAt(tex,at+8) != 1 || wordAt(tex,at+12) != w*h { return 0 }
+    } else if kind == 0 {
         let jpeg = length>=2 && wordAt(tex,59) == 2 && wordAt(tex,at+20)%65536 == 55551
         let png = length>=8 && wordAt(tex,59) == 13 && wordAt(tex,at+20) == 0x474e5089 && wordAt(tex,at+24) == 0x0a1a0a0d
         if wordAt(tex,at+8) != 0 || (!jpeg && !png) { return 0 }
@@ -112,7 +114,14 @@ priv fn axis(values:u64,i:u64) -> f64 needs { Mac } {
 priv fn sceneProject(path:u64) -> u64 needs { Mac } {
     let archive = sceneFiles(path)
     let scene = decode(assetData(archive,ns(c"scene.json"),1048576))
-    let objects = listOrEmpty(field(scene,c"objects"))
+    let source = listOrEmpty(field(scene,c"objects"))
+    let objects = array()
+    for i in 0..get(source,c"count") {
+        let obj = send(source,c"objectAtIndex:",i)
+        let visible = field(obj,c"visible")
+        if field(visible,c"value") != 0 { visible = field(visible,c"value") }
+        if send(visible,c"isEqual:",boolean(false)) == 0 { let _ = send(objects,c"addObject:",obj) }
+    }
     if get(objects,c"count") == 0 || get(objects,c"count")>9 { return 0 }
     let image = get(objects,c"firstObject")
     let texture = planeTexture(archive,image)
@@ -121,21 +130,73 @@ priv fn sceneProject(path:u64) -> u64 needs { Mac } {
     put(result,ns(c"archive"),archive)
     put(result,ns(c"image"),texture)
     let effects = listOrEmpty(field(image,c"effects"))
-    if get(effects,c"count")>8 { return 0 }
+    if get(effects,c"count")>16 { return 0 }
     let totalBytes = 0u64
     let layers = array()
     for i in 0..get(effects,c"count") {
         let effect = send(effects,c"objectAtIndex:",i)
         let visible = field(effect,c"visible")
+        if field(visible,c"value") != 0 { visible = field(visible,c"value") }
         if visible != 0 && send(visible,c"isEqual:",boolean(false)) != 0 { continue }
         let file = field(effect,c"file")
-        let kind = if equal(file,c"effects/shake/effect.json") { 1u64 } else if equal(file,c"effects/iris/effect.json") { 2u64 } else if equal(file,c"effects/fire/effect.json") { 3u64 } else { return 0 }
         let steps = listOrEmpty(field(effect,c"passes"))
-        if get(steps,c"count") != 1 { return 0 }
         let pass = get(steps,c"firstObject")
+        let constants = field(pass,c"constantshadervalues")
+        if equal(file,c"effects/fluidsimulation/effect.json") {
+            if get(steps,c"count") != 18 { return 0 }
+            let flow = send(steps,c"objectAtIndex:",14)
+            let names = listOrEmpty(field(flow,c"textures"))
+            if get(names,c"count") != 4 { return 0 }
+            let mask = texFile(archive,get(names,c"lastObject"),9)
+            let settings = field(flow,c"constantshadervalues")
+            let pos = vectorPair(field(settings,c"emitterPos0"))
+            if mask == 0 || pos == 0 { return 0 }
+            totalBytes += wordAt(mask,mipStart(mask)+12)
+            if totalBytes>134217728 { return 0 }
+            let layer = dict()
+            let params = array()
+            for v in [7u64,setting(settings,c"emitterSpeed0",1000),setting(settings,c"emitterAngle0",0)] { let _ = send(params,c"addObject:",num(v)) }
+            for j in 0..2 { let _ = send(params,c"addObject:",num((std.num.clamp(axis(pos,j),0.0,1.0)*1000.0).to_u64())) }
+            put(layer,ns(c"params"),params)
+            put(layer,ns(c"mask"),mask)
+            put(result,ns(c"approxEffects"),boolean(true))
+            let _ = send(layers,c"addObject:",layer)
+            continue
+        }
+        if equal(file,c"effects/waterripple/effect.json") && get(objects,c"count")>1 && get(effects,c"count") == 1 {
+            let names = listOrEmpty(field(pass,c"textures"))
+            if get(names,c"count") != 3 { return 0 }
+            let mask = texFile(archive,send(names,c"objectAtIndex:",1),0)
+            if mask == 0 { return 0 }
+            let layer = dict()
+            put(layer,ns(c"mask"),mask)
+            put(layer,ns(c"kind"),num(8))
+            put(result,ns(c"approxEffects"),boolean(true))
+            let _ = send(layers,c"addObject:",layer)
+            continue
+        }
+        if equal(file,c"effects/glitter/effect.json") || equal(file,c"effects/chromaticaberration/effect.json") {
+            let layer = dict()
+            let params = array()
+            if equal(file,c"effects/glitter/effect.json") {
+                if get(steps,c"count") != 2 { return 0 }
+                let sparkle = field(get(steps,c"lastObject"),c"constantshadervalues")
+                for v in [4u64,setting(constants,c"speed",300),setting(sparkle,c"alpha",400),setting(sparkle,c"scale",5000),setting(constants,c"density",150)] { let _ = send(params,c"addObject:",num(v)) }
+            } else {
+                for v in [5u64,0,setting(constants,c"ui_editor_properties_strength",300),0,0] { let _ = send(params,c"addObject:",num(v)) }
+            }
+            put(layer,ns(c"params"),params)
+            put(result,ns(c"approxEffects"),boolean(true))
+            let _ = send(layers,c"addObject:",layer)
+            continue
+        }
+        let kind = if equal(file,c"effects/shake/effect.json") { 1u64 } else if equal(file,c"effects/iris/effect.json") { 2u64 } else if equal(file,c"effects/fire/effect.json") { 3u64 } else if equal(file,c"effects/clouds/effect.json") { 6u64 } else { return 0 }
+        if get(steps,c"count") != 1 { return 0 }
         let masks = listOrEmpty(field(pass,c"textures"))
-        if get(masks,c"count")<2 { return 0 }
-        let mask = texFile(archive,send(masks,c"objectAtIndex:",1),if kind == 2 { 9 } else { 8 })
+        let slot = if kind == 6 { 2u64 } else { 1u64 }
+        if kind == 6 { put(result,ns(c"approxEffects"),boolean(true)) }
+        if get(masks,c"count")<=slot { return 0 }
+        let mask = texFile(archive,send(masks,c"objectAtIndex:",slot),if kind == 2 || kind == 6 { 9 } else { 8 })
         if mask == 0 { return 0 }
         totalBytes += wordAt(mask,mipStart(mask)+12)
         if totalBytes>134217728 { return 0 }
@@ -143,7 +204,6 @@ priv fn sceneProject(path:u64) -> u64 needs { Mac } {
         let layer = dict()
         put(layer,ns(c"kind"),num(kind))
         put(layer,ns(c"mask"),mask)
-        let constants = field(pass,c"constantshadervalues")
         if constants != 0 { put(layer,ns(c"constants"),constants) }
         let _ = send(layers,c"addObject:",layer)
     }
@@ -154,14 +214,15 @@ priv fn sceneProject(path:u64) -> u64 needs { Mac } {
         for key in [c"width",c"height"] {
             if send(field(projection,key),c"isKindOfClass:",Mac.cls(c"NSNumber")) == 0 { return 0 }
         }
-        if count(projection,c"width") != w || count(projection,c"height") != h || get(effects,c"count") != 0 { return 0 }
+        if count(projection,c"width") != w || count(projection,c"height") != h || (get(effects,c"count") != 0 && count(get(layers,c"firstObject"),c"kind") != 8) { return 0 }
         let pixels = w*h
         for i in 0..get(objects,c"count") {
             let obj = send(objects,c"objectAtIndex:",i)
             let visible = field(obj,c"visible")
             if field(visible,c"value") != 0 { visible = field(visible,c"value") }
             if equal(get(visible,c"description"),c"0") { if i == 0 { return 0 }; continue }
-            if get(listOrEmpty(field(obj,c"effects")),c"count") != 0 || field(obj,c"parent") != 0 { return 0 }
+            if i == 0 && count(get(layers,c"firstObject"),c"kind") == 8 { continue }
+            if field(obj,c"parent") != 0 { return 0 }
             let origin = vectorPair(field(obj,c"origin"))
             let size = vectorPair(field(obj,c"size"))
             let scale = vectorPair(field(obj,c"scale"))
@@ -189,6 +250,28 @@ priv fn sceneProject(path:u64) -> u64 needs { Mac } {
             for value in [x+100.0,y+100.0,width,height] { let _ = send(params,c"addObject:",num((value*1000000.0+0.5).to_u64())) }
             put(layer,ns(c"params"),params)
             let _ = send(layers,c"addObject:",layer)
+            let motion = listOrEmpty(field(obj,c"effects"))
+            if get(layers,c"count")+get(motion,c"count")>16 { return 0 }
+            for j in 0..get(motion,c"count") {
+                let effect = send(motion,c"objectAtIndex:",j)
+                let passes = listOrEmpty(field(effect,c"passes"))
+                if !equal(field(effect,c"file"),c"effects/shake/effect.json") || get(passes,c"count") != 1 { return 0 }
+                let pass = get(passes,c"firstObject")
+                let names = listOrEmpty(field(pass,c"textures"))
+                if get(names,c"count") != 2 { put(result,ns(c"approxEffects"),boolean(true)) }
+                if get(names,c"count")<2 { continue }
+                let mask = texFile(archive,send(names,c"objectAtIndex:",1),8)
+                if mask == 0 { mask = texFile(archive,send(names,c"objectAtIndex:",1),0) }
+                if mask == 0 { return 0 }
+                totalBytes += wordAt(mask,mipStart(mask)+12)
+                if totalBytes>134217728 { return 0 }
+                let shake = dict()
+                put(shake,ns(c"kind"),num(1))
+                put(shake,ns(c"mask"),mask)
+                let values = field(pass,c"constantshadervalues")
+                if values != 0 { put(shake,ns(c"constants"),values) }
+                let _ = send(layers,c"addObject:",shake)
+            }
         }
         put(result,ns(c"composite"),boolean(true))
     }
@@ -230,17 +313,19 @@ priv fn maskMap(tex:u64) -> u64 needs { Mac } {
     if bytes == 0 || Mac.inflate(bytes,size,get(tex,c"bytes")+at+20,wordAt(tex,at+16),0,257) != size { return 0 }
     let w = wordAt(tex,at)
     let h = wordAt(tex,at+4)
-    let texture = gpuTexture(w,h,if wordAt(tex,18) == 9 { 10 } else { 30 })
-    if texture != 0 { Mac.upload(texture,Mac.sel(c"replaceRegion:mipmapLevel:withBytes:bytesPerRow:"),extent(w,h),0,bytes,size/h) }
+    let texture = gpuTexture(w,h,if wordAt(tex,18) == 4 { 134 } else if wordAt(tex,18) == 9 { 10 } else { 30 })
+    if texture != 0 { Mac.upload(texture,Mac.sel(c"replaceRegion:mipmapLevel:withBytes:bytesPerRow:"),extent(w,h),0,bytes,if wordAt(tex,18) == 4 { w*4 } else { size/h }) }
     texture
 }
 priv fn setting(values:u64,key:std.ffi.CStr,fallback:u64) -> u64 needs { Mac } {
     let v = field(values,key)
+    if field(v,c"value") != 0 { v = field(v,c"value") }
     if send(v,c"isKindOfClass:",Mac.cls(c"NSNumber")) == 0 { return fallback }
     (std.num.clamp(Mac.scalar(v,Mac.sel(c"doubleValue")),0.0,100.0)*1000.0+0.5).to_u64()
 }
 priv fn planeMap(tex:u64) -> u64 needs { Mac } {
     let at = mipStart(tex)
+    if wordAt(tex,18) == 4 { return maskMap(tex) }
     let encoded = sectionData(tex,at+20,wordAt(tex,at+16))
     let loader = Mac.auto(send(get(Mac.cls(c"MTKTextureLoader"),c"alloc"),c"initWithDevice:",field(graphics(),c"device")))
     let options = dict()
@@ -272,7 +357,17 @@ priv fn prepareScene(path:u64) -> u64 needs { Mac } {
             put(reel,ns(c"composite"),boolean(true))
             continue
         }
-        let map = maskMap(field(layer,c"mask"))
+        if field(layer,c"params") != 0 {
+            let source = field(layer,c"mask")
+            let map = if source == 0 { image } else { maskMap(source) }
+            if map == 0 { return 0 }
+            let _ = send(maps,c"addObject:",map)
+            let _ = send(args,c"addObjectsFromArray:",field(layer,c"params"))
+            continue
+        }
+        put(reel,ns(c"animated"),boolean(true))
+        let source = field(layer,c"mask")
+        let map = if wordAt(source,18) == 0 { planeMap(source) } else { maskMap(source) }
         if map == 0 { return 0 }
         let _ = send(maps,c"addObject:",map)
         let values = field(layer,c"constants")
@@ -281,7 +376,12 @@ priv fn prepareScene(path:u64) -> u64 needs { Mac } {
         let scale = if kind == 2 { setting(values,c"rough",200) } else { setting(values,c"scale",2000) }
         let phase = field(values,c"phase")
         let offset = if send(phase,c"isKindOfClass:",Mac.cls(c"NSNumber")) == 0 { 1000u64 } else { ((1.0+std.num.clamp(Mac.scalar(phase,Mac.sel(c"doubleValue")),-1.0,1.0))*1000.0+0.5).to_u64() }
-        for v in [kind,setting(values,c"speed",1000),amount,scale,offset] { let _ = send(args,c"addObject:",num(v)) }
+        let speed = setting(values,c"speed",1000)
+        let rate = field(values,c"speed")
+        if send(rate,c"isKindOfClass:",Mac.cls(c"NSNumber")) != 0 && Mac.scalar(rate,Mac.sel(c"doubleValue"))<0.0 {
+            speed = 100001+(std.num.clamp(-Mac.scalar(rate,Mac.sel(c"doubleValue")),0.0,100.0)*1000.0).to_u64()
+        }
+        for v in [kind,speed,amount,scale,offset] { let _ = send(args,c"addObject:",num(v)) }
     }
     put(reel,ns(c"image"),image)
     put(reel,ns(c"maps"),maps)
@@ -296,17 +396,17 @@ priv fn drawScene(reel:u64,output:u64,fit:u64,time:u64) -> u64 needs { Mac } {
     let image = field(reel,c"image")
     let _ = Mac.pair(encoder,Mac.sel(c"setTexture:atIndex:"),image,0)
     let maps = field(reel,c"maps")
-    for i in 0u64..8 {
+    for i in 0u64..16 {
         let mask = if i<get(maps,c"count") { send(maps,c"objectAtIndex:",i) } else { image }
         let _ = Mac.pair(encoder,Mac.sel(c"setTexture:atIndex:"),mask,i+1)
     }
-    let _ = Mac.pair(encoder,Mac.sel(c"setTexture:atIndex:"),output,9)
-    let args = [0u64;42]
+    let _ = Mac.pair(encoder,Mac.sel(c"setTexture:atIndex:"),output,17)
+    let args = [0u64;82]
     args[0] = time
     args[1] = if equal(fit,c"fit") { 1 } else if equal(fit,c"stretch") { 2 } else { 0 }
     let values = field(reel,c"args")
     for i in 0..get(values,c"count") { args[i+2] = get(send(values,c"objectAtIndex:",i),c"unsignedLongLongValue") }
-    Mac.params(encoder,Mac.sel(c"setBytes:length:atIndex:"),args,336,0)
+    Mac.params(encoder,Mac.sel(c"setBytes:length:atIndex:"),args,656,0)
     Mac.grid(encoder,Mac.sel(c"dispatchThreads:threadsPerThreadgroup:"),Grid { x:get(output,c"width"),y:get(output,c"height"),z:1 },Grid { x:16,y:16,z:1 })
     let _ = get(encoder,c"endEncoding")
     cmd
@@ -364,7 +464,7 @@ priv fn refreshScenes(force:bool) needs { Mac } {
             if !force { continue }
         } else {
             put(reel,ns(c"last"),decimal(now))
-            if field(reel,c"composite") == 0 && get(field(reel,c"maps"),c"count") != 0 { active = true } else if !force { continue }
+            if field(reel,c"animated") != 0 || (field(reel,c"composite") == 0 && get(field(reel,c"maps"),c"count") != 0) { active = true } else if !force { continue }
         }
         let pair = field(show,c"fresh")
         let screen = get(get(pair,c"firstObject"),c"nextDrawable")

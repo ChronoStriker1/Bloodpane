@@ -1,10 +1,13 @@
 namespace bloodpane
 
 priv fn themeKey(i:u64) -> std.ffi.CStr {
-    [c"macOSAccent",c"ardiaTheme",c"terminalTheme",c"zellijTheme",c"sharedPalette"][i]
+    [c"macOSAccent",c"ardiaTheme",c"terminalTheme",c"zellijTheme",c"sharedPalette",c"t3Theme",c"hermesTheme",c"tmuxTheme",c"legcordTheme",c"braveTheme",c"chromiumTheme"][i]
+}
+priv fn themeLabel(i:u64) -> std.ffi.CStr {
+    [c"macOS accent and highlight",c"Ardia · default profile",c"Ghostty and cmux",c"Zellij",c"Shared wal palette",c"T3 Code",c"Hermes CLI",c"tmux",c"Legcord",c"Brave · policy helper",c"Helium and Brave manifests"][i]
 }
 priv fn usesPalette() -> bool needs { Mac } {
-    for i in 0..5 { if disabled(themeKey(i)) { return true } }
+    for i in 0..11 { if disabled(themeKey(i)) { return true } }
     disabled(c"WallpaperAccent")
 }
 priv fn hexColor(rgb:u64) -> str needs { Mac } {
@@ -63,7 +66,8 @@ priv fn publishPalette(colors:u64) -> str needs { Mac } {
     if send(wal,c"isEqual:",previous) == 0 {
         if Mac.pair(encode(wal),Mac.sel(c"writeToFile:atomically:"),file,1)%256 == 0 { return "Palette write failed" }
     }
-    "Published 16 colors for shells and app integrations"
+    if !shellColors(entries,special) { return "JSON saved · check colors.sh" }
+    "Published 16 colors"
 }
 priv fn terminalTheme(colors:u64,zellij:bool) -> str needs { Mac } {
     let target = picturePath(ns(c"~/.cache/wal/ghostty.conf"))
@@ -110,7 +114,7 @@ priv fn terminalTheme(colors:u64,zellij:bool) -> str needs { Mac } {
 priv fn syncTargets() needs { Mac } {
     let view = field(state(),c"BPTargetView")
     if view == 0 { return }
-    for i in 0..5 {
+    for i in 0..11 {
         let _ = send(send(view,c"viewWithTag:",861+i),c"setState:",if disabled(themeKey(i)) { 1 } else { 0 })
         let status = field(field(state(),c"BPThemeStatus"),themeKey(i))
         let _ = send(send(view,c"viewWithTag:",891+i),c"setStringValue:",if !disabled(themeKey(i)) { ns(c"Off") } else if status == 0 { ns(c"Waiting for a palette") } else { status })
@@ -122,10 +126,26 @@ priv fn applyTargets() needs { Mac } {
     let status = dict()
     let prior = field(state(),c"BPThemeStatus")
     if colors != 0 {
-        for i in 0..5 {
+        for i in 0..11 {
             let key = themeKey(i)
             if !disabled(key) { continue }
-            if i<2 && field(prior,key) != 0 && field(state(),c"BPThemeColors") == colors {
+            if (i<2 || i>=5) && field(prior,key) != 0 && field(state(),c"BPThemeColors") == colors {
+                if i == 9 && equal(field(prior,key),c"Waiting for policy") {
+                    let ack = Mac.triple(Mac.cls(c"NSString"),Mac.sel(c"stringWithContentsOfFile:encoding:error:"),picturePath(ns(c"~/.cache/themesAndColors/brave-policy-request.env.applied")),4,0)
+                    let epoch = count(state(),c"BPBraveEpoch")
+                    let lines = send(ack,c"componentsSeparatedByString:",ns(c"APPLIED_AT_EPOCH="))
+                    if send(ack,c"hasPrefix:",field(state(),c"BPBraveExpected")) != 0 && get(lines,c"count") == 2 && get(get(lines,c"lastObject"),c"longLongValue")>=epoch {
+                        let domain = ns(c"com.brave.Browser")
+                        let _ = Mac.saveGlobal(domain)
+                        let value = Mac.policyValue(ns(c"BrowserThemeColor"),domain)
+                        if value != 0 { Mac.release(value) }
+                        Mac.notifyPolicy(send(Mac.cls(c"NSArray"),c"arrayWithObject:",domain))
+                        if get(send(Mac.cls(c"NSRunningApplication"),c"runningApplicationsWithBundleIdentifier:",domain),c"count")>0 {
+                            let _ = launched(ns(c"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),[ns(c"--refresh-platform-policy"),ns(c"--no-startup-window")],0,0)
+                        }
+                        put(prior,ns(key),ns(c"Policy applied"))
+                    } else if Mac.time().to_u64()+978307200>epoch+30 { put(prior,ns(key),ns(c"Policy helper timed out")) }
+                }
                 put(status,ns(key),field(prior,key))
                 continue
             }
@@ -139,7 +159,7 @@ priv fn applyTargets() needs { Mac } {
                     let task = launched(cli,[ns(c"call"),ns(c"profiles.setLook"),ns(c"--timeout"),ns(c"3"),ns(c"-p"),ns(c"profile=default"),ns(c"-p"),words("theme=$hex")],0,0)
                     if task == 0 { message = "Ardia unavailable" } else { put(state(),ns(c"BPArdiaTask"),task); message = "Applying to default profile" }
                 }
-            } else if i == 4 { message = publishPalette(colors) } else { message = terminalTheme(colors,i == 3) }
+            } else if i>=5 { message = extraTheme(i,colors) } else if i == 4 { message = publishPalette(colors) } else { message = terminalTheme(colors,i == 3) }
             put(status,ns(key),words(message))
         }
         put(state(),ns(c"BPThemeColors"),colors)
@@ -154,13 +174,15 @@ priv fn targetAction(k:u64) needs { Mac } {
             let view = section()
             put(state(),ns(c"BPTargetView"),view)
             noteRow(view,44.0,ns(c"Follow the primary wallpaper. Turning a target off leaves its last colors in place."),0)
-            for i in 0..5 {
-                let top = 78.0+i.to_f64()*81.0
-                switchRow(view,top,ns([c"macOS accent and highlight",c"Ardia · default profile",c"Ghostty and cmux",c"Zellij",c"Shared wal palette"][i]),861+i)
-                noteRow(view,top+32.0,ns(c""),891+i)
-                divider(view,top+72.0)
+            for i in 0..11 {
+                let top = 72.0+i.to_f64()*37.0
+                switchRow(view,top,ns(themeLabel(i)),861+i)
+                let status = textLabel(ns(c""),rowBox(top,244.0,285.0,18.0))
+                let _ = send(status,c"setTag:",891+i)
+                let _ = send(view,c"addSubview:",status)
             }
-            editorButton(view,866,ns(c"Apply Again"),495.0,425.0,165.0)
+            editorButton(view,900,ns(c"Ask AI or Scan Apps…"),495.0,28.0,199.0)
+            editorButton(view,872,ns(c"Apply Again"),495.0,425.0,165.0)
             window = settingsWindow(ns(c"Wallpaper Themes"),view,Box { x:0.0,y:0.0,w:settingsWidth(),h:settingsHeight() })
             put(state(),ns(c"BPTargetWindow"),window)
         }
@@ -168,7 +190,7 @@ priv fn targetAction(k:u64) needs { Mac } {
         present(window)
         return
     }
-    if k == 866 { clear(state(),c"BPThemeColors"); clear(state(),c"BPAccentID") }
+    if k == 872 { clear(state(),c"BPThemeColors"); clear(state(),c"BPAccentID") }
     else { toggle(themeKey(k-861)) }
     updatePapers()
 }

@@ -43,6 +43,7 @@ Covers most of what Mirage does, written fresh in Blood for Bloodpane. Mirage is
    - [x] Scene selection through the picker, rules and MCP with GPU frame sharing and pause
    - [x] PKGV0011–13, 18, 21–22 archive recognition, genericimage2 and TEXB0003 first mip decoding for supported scenes
    - [x] Static multilayer Metal composition with placement, scaling, visibility and alpha
+   - [x] BC3, overlay shake, default visibility and approximate glitter, chromatic aberration, clouds, water ripple and fluid distortion
    - [ ] Additional texture codecs, animated layer effects and shader translation
    - [ ] Shake and iris first, then every effect in the installed library, each compared with Mirage
 4. **Steam Workshop**
@@ -68,5 +69,8 @@ Windows program wallpapers cannot run on macOS.
 - [x] Generate a full palette and contrast-aware light and dark variants from rendered frames, including wallpapers without previews.
 - [x] Replace the theme script’s macOS accent and highlight updates while preserving Auto appearance.
 - [x] Independent Ardia, Ghostty/cmux, Zellij and shared wal palette targets
-- [ ] Add independent theme targets for T3, Brave, Helium, Zed, tmux, Legcord, Hermes and SketchyBar. Use native configuration or supported app interfaces. Verify each target before retiring its script step.
+- [x] T3, Brave policy, existing Helium and Brave manifests, tmux, Legcord and Hermes CLI
+- [x] On-device prompt with review and app scan with MCP readback
+- [ ] Zed theme generation, SketchyBar reload and visual checks in Helium
+- [ ] Match the previous Legcord generator’s full contrast and status ramps
 - [ ] Retire legacy Paneru and wallpaper bridge steps after the corresponding native features are active. Keep existing scripts running during migration.

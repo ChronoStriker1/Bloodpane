@@ -1,0 +1,259 @@
+namespace bloodpane
+
+priv fn assistantPart(tag:u64) -> u64 needs { Mac } { send(field(state(),c"BPHelpView"),c"viewWithTag:",tag) }
+priv fn showAnswer(text:u64) needs { Mac } {
+    put(state(),ns(c"BPAnswer"),text)
+    let _ = send(field(state(),c"BPAnswerText"),c"setString:",text)
+    let _ = send(assistantPart(903),c"setEnabled:",if field(state(),c"BPProposal") != 0 { 1 } else { 0 })
+}
+priv fn openAssistant() needs { Mac } {
+    let window = field(state(),c"BPHelpWindow")
+    if window == 0 {
+        let view = section()
+        put(state(),ns(c"BPHelpView"),view)
+        noteRow(view,38.0,ns(c"Apple Intelligence runs on this Mac. Review proposed settings before applying."),0)
+        let input = Mac.auto(Mac.rect(get(Mac.cls(c"NSTextField"),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(77.0,28.0,564.0,28.0)))
+        let _ = send(input,c"setTag:",901)
+        let _ = send(input,c"setPlaceholderString:",ns(c"Set column width to 70% and pause wallpapers on battery"))
+        let _ = send(input,c"setAccessibilityLabel:",ns(c"Ask Bloodpane"))
+        let _ = send(input,c"setTarget:",app())
+        let _ = send(input,c"setAction:",Mac.sel(c"bloodpane:"))
+        let _ = send(view,c"addSubview:",input)
+        editorButton(view,902,ns(c"Scan Apps"),118.0,28.0,140.0)
+        editorButton(view,905,ns(c"Preview Changes"),118.0,415.0,177.0)
+        let area = Box { x:28.0,y:93.0,w:564.0,h:290.0 }
+        let scroll = Mac.auto(Mac.rect(get(Mac.cls(c"NSScrollView"),c"alloc"),Mac.sel(c"initWithFrame:"),area))
+        let output = Mac.auto(Mac.rect(get(Mac.cls(c"NSTextView"),c"alloc"),Mac.sel(c"initWithFrame:"),Box { x:0.0,y:0.0,w:545.0,h:290.0 }))
+        let _ = send(output,c"setEditable:",0)
+        let _ = send(output,c"setVerticallyResizable:",1)
+        let _ = send(output,c"setFont:",Mac.real(Mac.cls(c"NSFont"),Mac.sel(c"systemFontOfSize:"),14.0))
+        let _ = send(scroll,c"setDocumentView:",output)
+        let _ = send(scroll,c"setHasVerticalScroller:",1)
+        let _ = send(view,c"addSubview:",scroll)
+        put(state(),ns(c"BPAnswerText"),output)
+        editorButton(view,860,ns(c"App Themes…"),486.0,28.0,148.0)
+        editorButton(view,904,ns(c"Discard"),486.0,300.0,112.0)
+        editorButton(view,903,ns(c"Apply Changes"),486.0,425.0,167.0)
+        window = settingsWindow(ns(c"Ask Bloodpane"),view,Box { x:0.0,y:0.0,w:settingsWidth(),h:settingsHeight() })
+        put(state(),ns(c"BPHelpWindow"),window)
+        let answer = field(state(),c"BPAnswer")
+        showAnswer(if answer != 0 { answer } else { ns(c"Adjust column width, opacity, animation speed, scrolling, wallpaper volume, pause rules, frame rate and app themes.\n\nScan Apps checks installed applications for known palette integrations. It does not edit their settings.") })
+    }
+    present(window)
+}
+priv fn ask(prompt:u64) needs { Mac } {
+    if field(state(),c"BPHelpTask") != 0 { return }
+    clear(state(),c"BPProposal")
+    if get(prompt,c"length") == 0 || get(prompt,c"length")>800 { showAnswer(ns(c"Enter a request of up to 800 characters.")); return }
+    let pipe = Mac.auto(get(Mac.cls(c"NSPipe"),c"new"))
+    let out = Mac.auto(get(Mac.cls(c"NSPipe"),c"new"))
+    let folder = get(get(get(Mac.cls(c"NSBundle"),c"mainBundle"),c"executablePath"),c"stringByDeletingLastPathComponent")
+    let task = launched(joined(folder,ns(c"BloodpaneAssistant")),[],pipe,out)
+    if task == 0 { showAnswer(ns(c"Could not start Apple Intelligence.")); return }
+    put(state(),ns(c"BPHelpTask"),task)
+    let writer = get(pipe,c"fileHandleForWriting")
+    let _ = send(writer,c"writeData:",send(prompt,c"dataUsingEncoding:",4))
+    let _ = get(writer,c"closeFile")
+    showAnswer(ns(c"Preparing a preview on this Mac…"))
+}
+priv fn preferenceTag(key:u64) -> u64 needs { Mac } {
+    for i in 0..5 {
+        if equal(key,[c"opacity",c"columnWidth",c"animationMilliseconds",c"scrollSensitivity",c"wallpaperVolume"][i]) { return [105u64,120,121,122,125][i] }
+    }
+    0
+}
+priv fn settingLabel(key:u64) -> str needs { Mac } {
+    for i in 0..11 { if equal(key,themeKey(i)) { return read(ns(themeLabel(i))) } }
+    for i in 0..12 {
+        if equal(key,[c"opacity",c"columnWidth",c"animationMilliseconds",c"scrollSensitivity",c"wallpaperVolume",c"battery",c"fullscreen",c"accent",c"sceneFPS",c"guideAccent",c"pickerAccent",c"overviewAccent"][i]) {
+            return ["Opacity (%)","Column width (%)","Animation duration (ms)","Scroll sensitivity (%)","Wallpaper volume (%)","Pause on battery","Pause in full screen","Bloodpane accent","Scene frame rate (fps)","Guide accent","Picker accent","Overview accent"][i].clone()
+        }
+    }
+    read(key)
+}
+priv fn previewSettings(input:u64) needs { Mac } {
+    clear(state(),c"BPProposal")
+    if send(input,c"isKindOfClass:",Mac.cls(c"NSDictionary")) == 0 || get(input,c"count") == 0 { showAnswer(ns(c"No supported changes found. Try naming a setting and its value.")); return }
+    if field(input,c"error") != 0 { showAnswer(textIn(input,c"error")); return }
+    let keys = send(get(input,c"allKeys"),c"sortedArrayUsingSelector:",Mac.sel(c"compare:"))
+    let changes = dict()
+    let text = get(Mac.cls(c"NSMutableString"),c"string")
+    let options = automationInfo()
+    for i in 0..get(keys,c"count") {
+        let key = send(keys,c"objectAtIndex:",i)
+        let name = settingLabel(key)
+        let number = send(input,c"objectForKey:",key)
+        if send(number,c"isKindOfClass:",Mac.cls(c"NSNumber")) == 0 { showAnswer(ns(c"Invalid proposal.")); return }
+        let value = get(number,c"unsignedLongLongValue")
+        let tag = preferenceTag(key)
+        let old = send(options,c"objectForKey:",key)
+        let valid = false
+        if tag != 0 {
+            old = num(preference(tag))
+            valid = stepped(range(tag),value.to_f64()) == value
+        } else if equal(key,c"sceneFPS") { valid = value == 30 || value == 60 }
+        else {
+            for j in 0..11 { if equal(key,themeKey(j)) { valid = true } }
+            for k in [c"accent",c"battery",c"fullscreen",c"guideAccent",c"pickerAccent",c"overviewAccent"] { if equal(key,k) { valid = true } }
+            valid = valid && value<=1
+            number = boolean(value == 1)
+        }
+        if !valid { showAnswer(words("Unsupported value for $name. Try another request.")); return }
+        let toggle = tag == 0 && !equal(key,c"sceneFPS")
+        let before = if toggle { if get(old,c"boolValue")%256 == 0 { "Off" } else { "On" } } else { read(get(old,c"stringValue")) }
+        let after = if toggle { if value == 0 { "Off" } else { "On" } } else { read(get(number,c"stringValue")) }
+        let _ = send(text,c"appendString:",words("$name    $before → $after\n"))
+        put(changes,key,number)
+    }
+    put(state(),ns(c"BPProposal"),changes)
+    showAnswer(text)
+}
+priv fn assistantAction(tag:u64) needs { Mac } {
+    if tag == 900 { openAssistant(); return }
+    if tag == 904 {
+        let task = keep(field(state(),c"BPHelpTask"))
+        clear(state(),c"BPHelpTask")
+        if get(task,c"isRunning")%256 != 0 { let _ = get(task,c"terminate") }
+        clear(state(),c"BPProposal")
+        showAnswer(ns(c"Discarded. No settings changed."))
+        return
+    }
+    if field(state(),c"BPHelpTask") != 0 { return }
+    if tag == 901 || tag == 905 { ask(get(assistantPart(901),c"stringValue")); return }
+    if tag == 902 { scanApps(); return }
+    let proposal = field(state(),c"BPProposal")
+    if tag != 903 || proposal == 0 { return }
+    let keys = get(proposal,c"allKeys")
+    let options = dict()
+    put(options,ns(c"action"),ns(c"options"))
+    for i in 0..get(keys,c"count") {
+        let key = send(keys,c"objectAtIndex:",i)
+        let value = send(proposal,c"objectForKey:",key)
+        let setting = preferenceTag(key)
+        if setting != 0 { setPreference(setting,get(value,c"unsignedLongLongValue")) }
+        else { put(options,key,value) }
+    }
+    if get(options,c"count")>1 { let _ = editPaperRule(options) }
+    clear(state(),c"BPProposal")
+    syncSettings()
+    showAnswer(ns(c"Settings saved. App Themes shows the status of each destination."))
+}
+priv fn scanApps() needs { Mac } {
+    clear(state(),c"BPProposal")
+    let found = dict()
+    let offers = dict()
+    let connected = array()
+    let known = dict()
+    let other = array()
+    let possible = array()
+    let roots = array()
+    for dir in [c"/Applications",c"~/Applications",c"/System/Applications",c"/System/Library/CoreServices/Applications"] {
+        let _ = send(roots,c"addObject:",picturePath(ns(dir)))
+    }
+    let running = get(get(Mac.cls(c"NSWorkspace"),c"sharedWorkspace"),c"runningApplications")
+    for i in 0..get(running,c"count") {
+        let path = get(get(send(running,c"objectAtIndex:",i),c"bundleURL"),c"path")
+        if equal(get(path,c"pathExtension"),c"app") && get(send(running,c"objectAtIndex:",i),c"activationPolicy") == 0 { put(found,path,boolean(true)) }
+    }
+    for i in 0..get(roots,c"count") {
+        let root = send(roots,c"objectAtIndex:",i)
+        let walk = send(files(),c"enumeratorAtPath:",root)
+        while true {
+            let path = get(walk,c"nextObject")
+            if path == 0 { break }
+            let ext = get(get(path,c"pathExtension"),c"lowercaseString")
+            if equal(ext,c"app") {
+                put(found,joined(root,path),boolean(true))
+                let _ = get(walk,c"skipDescendants")
+            } else if send(get(path,c"lastPathComponent"),c"hasPrefix:",ns(c".")) != 0 || equal(ext,c"framework") || equal(ext,c"bundle") { let _ = get(walk,c"skipDescendants") }
+        }
+    }
+    let paths = send(get(found,c"allKeys"),c"sortedArrayUsingSelector:",Mac.sel(c"localizedCaseInsensitiveCompare:"))
+    let apps = array()
+    for i in 0..get(paths,c"count") {
+        let path = send(paths,c"objectAtIndex:",i)
+        let info = send(Mac.cls(c"NSDictionary"),c"dictionaryWithContentsOfFile:",joined(path,ns(c"Contents/Info.plist")))
+        let id = field(info,c"CFBundleIdentifier")
+        if id == 0 { continue }
+        let name = read(get(get(path,c"lastPathComponent"),c"stringByDeletingPathExtension"))
+        let target = 0u64
+        for j in 0..7 {
+            if equal(id,[c"com.ardia.browser",c"com.cmuxterm.app",c"com.mitchellh.ghostty",c"com.t3tools.t3code",c"app.legcord.Legcord",c"com.brave.Browser",c"io.github.chronostriker1.Bloodpane"][j]) {
+                target = ns([c"ardiaTheme",c"terminalTheme",c"terminalTheme",c"t3Theme",c"legcordTheme",c"braveTheme",c"accent"][j])
+            }
+        }
+        if equal(id,c"com.microsoft.VSCode") {
+            let extensions = Mac.pair(files(),Mac.sel(c"contentsOfDirectoryAtPath:error:"),picturePath(ns(c"~/.vscode/extensions")),0)
+            for j in 0..get(extensions,c"count") {
+                if send(send(extensions,c"objectAtIndex:",j),c"hasPrefix:",ns(c"dlasagno.wal-theme-")) != 0 { target = ns(c"sharedPalette") }
+            }
+        }
+        let row = dict()
+        put(row,ns(c"name"),words(name))
+        put(row,ns(c"bundleID"),id)
+        put(row,ns(c"path"),path)
+        if target != 0 {
+            if send(known,c"objectForKey:",id) != 0 {
+                put(row,ns(c"target"),target)
+                let _ = send(apps,c"addObject:",row)
+                continue
+            }
+            put(known,id,boolean(true))
+            let key = settingLabel(target)
+            put(row,ns(c"target"),target)
+            let on = disabled(if equal(target,c"accent") { c"WallpaperAccent" } else { Mac.utf8(target,Mac.sel(c"UTF8String")) })
+            let status = if on { "On" } else { "Enable" }
+            if !on { put(offers,target,boolean(true)) }
+            let label = if equal(id,c"com.microsoft.VSCode") { "Wal extension · shared palette" } else { key }
+            let _ = send(connected,c"addObject:",if key == name { words("$status   ·   $name") } else { words("$status   ·   $name   /   $label") })
+        } else {
+            let resources = joined(path,ns(c"Contents/Resources"))
+            let hint = exists(joined(resources,ns(c"Themes"))) || exists(joined(resources,ns(c"themes.json")))
+            put(row,ns(c"themeResources"),boolean(hint))
+            let _ = send(if hint { possible } else { other },c"addObject:",words(name))
+        }
+        let _ = send(apps,c"addObject:",row)
+    }
+    for i in [3u64,6,7] {
+        let tool = picturePath(ns(if i == 3 { c"/opt/homebrew/bin/zellij" } else if i == 6 { c"~/.local/bin/hermes" } else { c"/opt/homebrew/bin/tmux" }))
+        if !exists(tool) { continue }
+        let on = disabled(themeKey(i))
+        if !on { put(offers,ns(themeKey(i)),boolean(true)) }
+        let name = read(ns(themeLabel(i)))
+        let status = if on { "On" } else { "Enable" }
+        let _ = send(connected,c"addObject:",words("$status   ·   $name"))
+    }
+    put(state(),ns(c"BPScanned"),apps)
+    let total = get(apps,c"count")
+    let countOff = get(offers,c"count")
+    if countOff>0 { put(state(),ns(c"BPProposal"),offers) }
+    let display = get(Mac.cls(c"NSMutableString"),c"string")
+    let _ = send(display,c"appendString:",words("$total apps scanned    ·    Available changes · $countOff\n\n"))
+    let _ = send(display,c"appendString:",send(connected,c"componentsJoinedByString:",ns(c"\n")))
+    if get(possible,c"count")>0 {
+        let _ = send(display,c"appendString:",ns(c"\n\nTheme resources found · no adapter yet\n"))
+        let _ = send(display,c"appendString:",send(possible,c"componentsJoinedByString:",ns(c", ")))
+    }
+    let _ = send(display,c"appendString:",ns(c"\n\nNo direct integration detected · some follow macOS\n"))
+    let _ = send(display,c"appendString:",send(other,c"componentsJoinedByString:",ns(c", ")))
+    showAnswer(display)
+}
+priv fn assistantTool() -> u64 needs { Mac } {
+    decode(send(ns(c"{\"name\":\"bloodpane_assistant\",\"description\":\"Open Ask Bloodpane, scan installed app integrations, preview a prompt on this Mac, read pending changes with status, apply the displayed proposal or discard it.\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"action\"],\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"open\",\"scan\",\"preview\",\"status\",\"apply\",\"discard\"]},\"prompt\":{\"type\":\"string\"}}}}"),c"dataUsingEncoding:",4))
+}
+priv fn assistantControl(args:u64) -> u64 needs { Mac } {
+    if !obeys(args,assistantTool()) { return toolResult(ns(c"Invalid assistant request"),true) }
+    let action = read(field(args,c"action"))
+    if action == "open" { post(900); wake() }
+    if action == "preview" { ask(textIn(args,c"prompt")) }
+    if action == "scan" { assistantAction(902) }
+    if action == "apply" { assistantAction(903) }
+    if action == "discard" { assistantAction(904) }
+    let result = dict()
+    put(result,ns(c"busy"),boolean(field(state(),c"BPHelpTask") != 0))
+    for pair in [[c"message",c"BPAnswer"],[c"proposal",c"BPProposal"],[c"apps",c"BPScanned"]] {
+        let value = field(state(),pair[1])
+        if value != 0 { put(result,ns(pair[0]),value) }
+    }
+    toolResult(jsonText(result),false)
+}

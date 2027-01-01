@@ -105,6 +105,7 @@ priv fn toolsList() -> u64 needs { Mac } {
     let _ = send(tools,c"addObjectsFromArray:",wallpaperTools())
     let _ = send(tools,c"addObject:",automationTool())
     let _ = send(tools,c"addObject:",pictureTool())
+    let _ = send(tools,c"addObject:",assistantTool())
     let result = dict()
     put(result,ns(c"tools"),tools)
     result

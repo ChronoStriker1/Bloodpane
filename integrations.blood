@@ -1,0 +1,165 @@
+namespace bloodpane
+
+priv fn themeJob(index:u64,tool:u64,args:[u64]) -> str needs { Mac } {
+    let task = launched(picturePath(tool),args,0,0)
+    if task == 0 { return "Could not launch" }
+    put(state(),words("BPThemeJob$index"),task)
+    "Applying…"
+}
+priv fn themeEnded(task:u64) -> bool needs { Mac } {
+    for i in 5..8 {
+        let key = words("BPThemeJob$i")
+        if send(state(),c"objectForKey:",key) != task { continue }
+        let _ = send(state(),c"removeObjectForKey:",key)
+        let status = field(state(),c"BPThemeStatus")
+        if status != 0 && disabled(themeKey(i)) {
+            let ok = get(task,c"terminationStatus")%0x100000000 == 0
+            let label = if ok { c"Applied" } else if i == 7 { c"No server or update failed" } else { c"Could not apply" }
+            put(status,ns(themeKey(i)),ns(label))
+        }
+        return true
+    }
+    false
+}
+priv fn themeColor(colors:u64,index:u64) -> u64 needs { Mac } {
+    words(hexColor(send(colors,c"objectAtIndex:",index)))
+}
+priv fn legcordTheme(colors:u64) -> str needs { Mac } {
+    let path = support(c"legcord/quickCss.css")
+    let old = Mac.triple(Mac.cls(c"NSString"),Mac.sel(c"stringWithContentsOfFile:encoding:error:"),path,4,0)
+    if !std.text.starts_with(read(old),"/**\n * Legcord pywal theme.") && !std.text.starts_with(read(old),":root { --bloodpane-wallpaper:") { return "Custom CSS preserved" }
+    let bg = read(themeColor(colors,0))
+    let fg = read(themeColor(colors,7))
+    let accent = read(themeColor(colors,1))
+    let link = read(themeColor(colors,4))
+    let muted = read(themeColor(colors,2))
+    let css = get(Mac.cls(c"NSMutableString"),c"string")
+    let _ = send(css,c"appendString:",words(":root { --bloodpane-wallpaper: $bg; --pywal-background: $bg; --pywal-foreground: $fg;\n"))
+    for i in 0..16 {
+        let value = read(themeColor(colors,i))
+        let _ = send(css,c"appendString:",words("--pywal-color$i: $value;\n"))
+    }
+    let _ = send(css,c"appendString:",ns(c"}\n"))
+    for dark in [true,false] {
+        let mode = if dark { "dark" } else { "light" }
+        let _ = send(css,c"appendString:",words(".theme-$mode {\n"))
+        for i in 1..101 {
+            let weight = if dark { std.num.clamp((64.0-i.to_f64())/60.0,0.0,1.0) } else { std.num.clamp((i.to_f64()-1.0)/71.0,0.0,1.0) }
+            let amount = (weight*100.0).to_u64()
+            let _ = send(css,c"appendString:",words("--neutral-$i:color-mix(in oklab,$fg $amount%,$bg)!important;--blurple-$i:color-mix(in oklab,$accent $amount%,$bg)!important;\n"))
+        }
+        for i in [100u64,130,160,200,230,260,300,330,345,360,400,430,460,500,530,560,600,630,645,660,700,730,760,800,830,860,900] {
+            let amount = if dark { (900-i)/8 } else { (i-100)/8 }
+            let _ = send(css,c"appendString:",words("--primary-$i:color-mix(in oklab,$fg $amount%,$bg)!important;--brand-$i:color-mix(in oklab,$accent $amount%,$bg)!important;\n"))
+        }
+        let _ = send(css,c"appendString:",words("--text-default:$fg!important;--text-muted:$muted!important;--channels-default:$muted!important;--text-link:$link!important;--chat-background-default:$bg!important;--text-brand:$accent!important;--mention-foreground:$accent!important;--brand-500:$accent!important;--blurple-50:$accent!important;--button-filled-brand-background:$accent!important;--button-filled-brand-text:$bg!important;\n"))
+        for suffix in ["default","hover","active"] {
+            let _ = send(css,c"appendString:",words("--control-primary-background-$suffix:$accent!important;--control-primary-text-$suffix:$bg!important;--control-primary-icon-$suffix:$bg!important;\n"))
+        }
+        let _ = send(css,c"appendString:",ns(c"}\n"))
+    }
+    if send(css,c"isEqual:",old) == 0 && Mac.pair(send(css,c"dataUsingEncoding:",4),Mac.sel(c"writeToFile:atomically:"),path,0)%256 == 0 { return "CSS write failed" }
+    "Quick CSS updated"
+}
+priv fn extraTheme(i:u64,colors:u64) -> str needs { Mac } {
+    let bg = themeColor(colors,0)
+    let fg = themeColor(colors,7)
+    let accent = themeColor(colors,1)
+    if i == 5 || i == 6 {
+        let t3 = i == 5
+        let cli = if t3 { ns(c"~/.local/bin/t3") } else { ns(c"~/.local/bin/hermes") }
+        if !exists(picturePath(cli)) { return "CLI unavailable" }
+        let path = picturePath(if t3 { ns(c"~/.cache/bloodpane/pywal.json") } else { ns(c"~/.hermes/skins/bloodpane.yaml") })
+        let folder = get(path,c"stringByDeletingLastPathComponent")
+        if !exists(folder) && Mac.four(files(),Mac.sel(c"createDirectoryAtPath:withIntermediateDirectories:attributes:error:"),folder,1,0,0)%256 == 0 { return "Cannot create folder" }
+        let theme = dict()
+        if t3 {
+            put(theme,ns(c"version"),num(1))
+            put(theme,ns(c"name"),ns(c"Pywal"))
+            put(theme,ns(c"appearance"),ns(if environmentNight() { c"dark" } else { c"light" }))
+            put(theme,ns(c"canvas"),bg)
+            put(theme,ns(c"accent"),themeColor(colors,4))
+        } else {
+            let entries = dict()
+            for key in [c"banner_border",c"banner_title",c"banner_accent",c"ui_accent",c"input_rule",c"response_border",c"status_bar_strong",c"session_label"] { put(entries,ns(key),accent) }
+            for key in [c"prompt",c"banner_text",c"status_bar_text",c"ui_label"] { put(entries,ns(key),fg) }
+            put(entries,ns(c"status_bar_bg"),bg)
+            put(entries,ns(c"banner_dim"),themeColor(colors,2))
+            put(theme,ns(c"name"),ns(c"bloodpane"))
+            put(theme,ns(c"description"),ns(c"Bloodpane wallpaper palette"))
+            put(theme,ns(c"colors"),entries)
+        }
+        if Mac.pair(encode(theme),Mac.sel(c"writeToFile:atomically:"),path,1)%256 == 0 { return "Theme write failed" }
+        if t3 { return themeJob(i,cli,[ns(c"theme"),ns(c"set"),path,ns(c"--id"),ns(c"pywal")]) }
+        return themeJob(i,cli,[ns(c"skin"),ns(c"use"),ns(c"bloodpane")])
+    }
+    if i == 7 {
+        return themeJob(i,ns(c"/opt/homebrew/bin/tmux"),[ns(c"set-option"),ns(c"-gq"),ns(c"@wal_bg"),bg,ns(c";"),ns(c"set-option"),ns(c"-gq"),ns(c"@wal_fg"),fg,ns(c";"),ns(c"set-option"),ns(c"-gq"),ns(c"@wal_accent"),accent,ns(c";"),ns(c"set-option"),ns(c"-gq"),ns(c"@wal_dim"),themeColor(colors,2)])
+    }
+    if i == 10 { return browserManifests(colors) }
+    if i == 8 { return legcordTheme(colors) }
+    let path = picturePath(ns(c"~/.cache/themesAndColors/brave-policy-request.env"))
+    if !exists(ns(c"/Library/LaunchDaemons/local.themesandcolors.brave-policy-helper.plist")) || !exists(path) { return "Policy helper unavailable" }
+    let color = read(themeColor(colors,if environmentNight() { 9 } else { 1 }))
+    let epoch = Mac.time().to_u64()+978307200
+    let request = words("BROWSER_THEME_COLOR=$color\nREQUESTED_AT_EPOCH=$epoch\n")
+    if Mac.pair(send(request,c"dataUsingEncoding:",4),Mac.sel(c"writeToFile:atomically:"),path,0)%256 == 0 { return "Request failed" }
+    put(state(),ns(c"BPBraveEpoch"),num(epoch))
+    put(state(),ns(c"BPBraveExpected"),words("APPLIED_COLOR=$color\n"))
+    "Waiting for policy"
+}
+priv fn browserManifests(colors:u64) -> str needs { Mac } {
+    let dark = environmentNight()
+    let bg = get(colors,c"firstObject")
+    let fg = send(colors,c"objectAtIndex:",7)
+    let accent = send(colors,c"objectAtIndex:",if dark { 9 } else { 1 })
+    let blend = array()
+    let weight = if dark { 18u64 } else { 20u64 }
+    for n in 0..3 {
+        let base = get(send(bg,c"objectAtIndex:",n),c"unsignedLongLongValue")
+        let tint = get(send(accent,c"objectAtIndex:",n),c"unsignedLongLongValue")
+        let _ = send(blend,c"addObject:",num((base*(100-weight)+tint*weight)/100))
+    }
+    let entries = dict()
+    for key in [c"frame",c"frame_inactive"] { put(entries,ns(key),if dark { bg } else { blend }) }
+    for key in [c"tab_text",c"tab_background_text",c"bookmark_text",c"ntp_text"] { put(entries,ns(key),fg) }
+    put(entries,ns(c"toolbar"),if dark { blend } else { bg })
+    put(entries,ns(c"button_background"),accent)
+    put(entries,ns(c"ntp_background"),bg)
+    for folder in [c"~/.config/themesAndColors/chromium-theme",c"~/.config/themesAndColors/chromium-theme-brave"] {
+        let path = joined(picturePath(ns(folder)),ns(c"manifest.json"))
+        let manifest = decode(send(Mac.cls(c"NSData"),c"dataWithContentsOfFile:",path))
+        let theme = field(manifest,c"theme")
+        if !equal(field(manifest,c"name"),c"wal") || send(theme,c"isKindOfClass:",Mac.cls(c"NSDictionary")) == 0 { return "Missing wal manifest" }
+        if send(entries,c"isEqual:",field(theme,c"colors")) != 0 { continue }
+        let next = Mac.auto(get(manifest,c"mutableCopy"))
+        let style = Mac.auto(get(theme,c"mutableCopy"))
+        put(style,ns(c"colors"),entries)
+        put(next,ns(c"theme"),style)
+        if Mac.pair(encode(next),Mac.sel(c"writeToFile:atomically:"),path,1)%256 == 0 { return "Manifest write failed" }
+    }
+    "Manifests saved · next launch"
+}
+priv fn shellColors(entries:u64,special:u64) -> bool needs { Mac } {
+    let path = picturePath(ns(c"~/.cache/wal/colors.sh"))
+    if !exists(path) { return true }
+    let old = Mac.triple(Mac.cls(c"NSString"),Mac.sel(c"stringWithContentsOfFile:encoding:error:"),path,4,0)
+    let lines = array()
+    let found = 0u64
+    for line in std.text.split(read(old),"\n") {
+        let out = words(line)
+        let key = std.text.split(line,"=")[0]
+        let v = send(entries,c"objectForKey:",words(key))
+        if v == 0 { v = send(special,c"objectForKey:",words(key)) }
+        if v != 0 {
+            let value = read(v)
+            out = words("$key='$value'")
+            found += 1
+        }
+        let _ = send(lines,c"addObject:",out)
+    }
+    if found != 19 { return false }
+    let next = send(lines,c"componentsJoinedByString:",ns(c"\n"))
+    if send(next,c"isEqual:",old) != 0 { return true }
+    Mac.pair(send(next,c"dataUsingEncoding:",4),Mac.sel(c"writeToFile:atomically:"),path,1)%256 != 0
+}

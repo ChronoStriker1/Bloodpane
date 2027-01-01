@@ -47,9 +47,30 @@ def package(effect="shake", png=False, legacy=False, composite=False):
                                "objects": [base, overlay, dict(base, visible={"value": False})]}
         files["top.json"] = {"material": "top-material.json"}
         files["top-material.json"] = {"passes": [{"shader": "genericimage2", "textures": ["top"]}]}
+        if effect == "moving":
+            overlay["effects"] = [dict(layer, file="effects/shake/effect.json")]
+            files["materials/top.tex"] = files["materials/board.tex"]
         buffer = io.BytesIO()
         Image.new("RGBA", (320, 180), (0, 0, 255, 128)).save(buffer, "PNG")
-        files["materials/top.tex"] = tex(0, buffer.getvalue(), 13)
+        if effect != "moving":
+            files["materials/top.tex"] = tex(0, buffer.getvalue(), 13)
+    if effect == "fluidsimulation":
+        layer["passes"] = [{} for _ in range(18)]
+        layer["passes"][14] = {"textures": [None, None, None, "mask"],
+                               "constantshadervalues": {"emitterPos0": "0.34 0.44", "emitterSpeed0": 3.7}}
+        files["materials/mask.tex"] = tex(9, bytes([255]) * 320 * 180)
+    if effect == "waterripple":
+        base["effects"] = [layer]
+        layer["passes"][0]["textures"] = [None, "mask", "effects/waterripplenormal"]
+        files["materials/mask.tex"] = files["materials/board.tex"]
+    if effect == "clouds":
+        layer["passes"][0]["textures"] = [None, None, "mask"]
+        files["materials/mask.tex"] = tex(9, bytes([255]) * 320 * 180)
+    if effect == "glitter":
+        layer["passes"] = [{}, {}]
+    if effect == "variants":
+        files["scene.json"]["objects"].insert(0, {"visible": {"value": False}})
+        layer["file"] = "effects/shake/effect.json"
     if legacy:
         files["material.json"]["passes"][0]["shader"] = "genericimage2"
         for key in ["materials/board.tex", "materials/mask.tex"]:
@@ -98,6 +119,13 @@ if __name__ == "__main__":
         assert composite[:4] == bytes([98, 141, 191, 255]), composite[:4]
         assert composite[1680:1684] == bytes([45, 188, 255, 255])
         assert composite[665600:665604] == bytes([45, 188, 255, 255])
+        (sample / "scene.pkg").write_bytes(package("moving", png=True, composite=True))
+        motion = subprocess.check_output([binary, "--scene-check", sample / "scene.pkg"], timeout=15)
+        assert motion[:921600] != motion[921600:] and motion[665600:665604] == motion[1587200:1587204]
+        for effect in ("clouds", "glitter", "variants", "fluidsimulation", "waterripple"):
+            (sample / "scene.pkg").write_bytes(package(effect, png=True, composite=effect == "waterripple"))
+            rendered = subprocess.check_output([binary, "--scene-check", sample / "scene.pkg"], timeout=15)
+            assert len(rendered) == 1843200 and rendered[:921600] != rendered[921600:], effect
         data = package(legacy=True)
         rng = random.Random(61082)
         for n in range(160):

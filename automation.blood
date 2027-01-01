@@ -234,7 +234,7 @@ priv fn accentColor() -> u64 needs { Mac } {
 priv fn automationInfo() -> u64 needs { Mac } {
     let info = dict()
     put(info,ns(c"rules"),paperRules())
-    for i in 0..5 { put(info,ns(themeKey(i)),boolean(disabled(themeKey(i)))) }
+    for i in 0..11 { put(info,ns(themeKey(i)),boolean(disabled(themeKey(i)))) }
     let status = field(state(),c"BPThemeStatus")
     if status != 0 { put(info,ns(c"themeStatus"),status) }
     put(info,ns(c"enabled"),boolean(disabled(c"WallpaperAutomatic")))
@@ -270,7 +270,7 @@ priv fn editPaperRule(args:u64) -> str needs { Mac } {
         let total = importPapers()
         result = "Imported $total new assignments. Existing rules were kept."
     } else if action == "options" {
-        for i in 0..5 {
+        for i in 0..11 {
             let v = field(args,themeKey(i))
             if v != 0 { put(defaults(),ns(themeKey(i)),v) }
         }
@@ -478,5 +478,5 @@ priv fn automationAction(k:u64) needs { Mac } {
     editorStatus(message)
 }
 priv fn automationTool() -> u64 needs { Mac } {
-    decode(send(ns(c"{\"name\":\"wallpaper_rules\",\"description\":\"List rules and live match state, open editor, request Wi-Fi access, import missing Mirage assignments, set options, save a complete rule by unique name or delete by name. Day and night use wallpaper IDs separated by |. Blank night follows day. Display defaults to *, wifi to any. Options control automatic rules, pause on battery or full screen, phase, static picture mode, sceneFPS and Bloodpane accent targets. Enable accent for native palette readback (source, accent, light and dark RGB arrays).\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"action\"],\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"open\",\"request_wifi\",\"open_themes\",\"reapply\",\"import\",\"save\",\"delete\",\"options\"]},\"phase\":{\"type\":\"string\",\"enum\":[\"auto\",\"day\",\"night\"]},\"minutes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1440},\"name\":{\"type\":\"string\"},\"wifi\":{\"type\":\"string\"},\"display\":{\"type\":\"string\"},\"day\":{\"type\":\"string\"},\"night\":{\"type\":\"string\"},\"enabled\":{\"type\":\"boolean\"},\"battery\":{\"type\":\"boolean\"},\"fullscreen\":{\"type\":\"boolean\"},\"accent\":{\"type\":\"boolean\"},\"static\":{\"type\":\"boolean\"},\"sceneFPS\":{\"type\":\"integer\",\"enum\":[30,60]},\"sharedPalette\":{\"type\":\"boolean\"},\"macOSAccent\":{\"type\":\"boolean\"},\"ardiaTheme\":{\"type\":\"boolean\"},\"terminalTheme\":{\"type\":\"boolean\"},\"zellijTheme\":{\"type\":\"boolean\"},\"guideAccent\":{\"type\":\"boolean\"},\"pickerAccent\":{\"type\":\"boolean\"},\"overviewAccent\":{\"type\":\"boolean\"}}}}"),c"dataUsingEncoding:",4))
+    decode(send(ns(c"{\"name\":\"wallpaper_rules\",\"description\":\"List rules and live match state, open editor, request Wi-Fi access, import missing Mirage assignments, set options, save a complete rule by unique name or delete by name. Day and night use wallpaper IDs separated by |. Blank night follows day. Display defaults to *, wifi to any. Options control automatic rules, pause on battery or full screen, phase, static picture mode, sceneFPS and Bloodpane accent targets. Enable accent for native palette readback (source, accent, light and dark RGB arrays).\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"action\"],\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"open\",\"request_wifi\",\"open_themes\",\"reapply\",\"import\",\"save\",\"delete\",\"options\"]},\"phase\":{\"type\":\"string\",\"enum\":[\"auto\",\"day\",\"night\"]},\"minutes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1440},\"name\":{\"type\":\"string\"},\"wifi\":{\"type\":\"string\"},\"display\":{\"type\":\"string\"},\"day\":{\"type\":\"string\"},\"night\":{\"type\":\"string\"},\"enabled\":{\"type\":\"boolean\"},\"battery\":{\"type\":\"boolean\"},\"fullscreen\":{\"type\":\"boolean\"},\"accent\":{\"type\":\"boolean\"},\"static\":{\"type\":\"boolean\"},\"sceneFPS\":{\"type\":\"integer\",\"enum\":[30,60]},\"t3Theme\":{\"type\":\"boolean\"},\"hermesTheme\":{\"type\":\"boolean\"},\"tmuxTheme\":{\"type\":\"boolean\"},\"legcordTheme\":{\"type\":\"boolean\"},\"braveTheme\":{\"type\":\"boolean\"},\"chromiumTheme\":{\"type\":\"boolean\"},\"sharedPalette\":{\"type\":\"boolean\"},\"macOSAccent\":{\"type\":\"boolean\"},\"ardiaTheme\":{\"type\":\"boolean\"},\"terminalTheme\":{\"type\":\"boolean\"},\"zellijTheme\":{\"type\":\"boolean\"},\"guideAccent\":{\"type\":\"boolean\"},\"pickerAccent\":{\"type\":\"boolean\"},\"overviewAccent\":{\"type\":\"boolean\"}}}}"),c"dataUsingEncoding:",4))
 }

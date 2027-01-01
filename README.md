@@ -6,7 +6,7 @@ The split drop in the menu bar controls the app. Choose **Pause Bloodpane** to r
 
 ## Build
 
-This development build targets Apple silicon Macs. It uses Blood 0.0.25 and the Apple command line tools with the Metal toolchain (`metal` and `metallib`). The app contains a single executable and uses system frameworks directly.
+This development build targets Apple silicon Macs. It uses Blood 0.0.25 and the Apple command line tools with the Metal toolchain (`metal` and `metallib`). The Blood executable uses system frameworks directly. A bundled Swift helper calls Apple Foundation Models for on-device settings proposals. Building it requires an SDK that includes Foundation Models.
 
 ```sh
 blood check
@@ -148,11 +148,19 @@ The picker reads local Mirage and Steam Workshop folders in place. Favorites bel
 
 The separate player uses AVFoundation and Core Animation to share playback between displays and dimmed tiles. Supported codecs use hardware decoding. For other video formats Bloodpane looks for FFmpeg in Homebrew or MacPorts and converts on first selection using the VideoToolbox HEVC encoder. Copies are cached in `~/Library/Application Support/Bloodpane/Converted`. Selecting another wallpaper on the same display cancels a pending conversion.
 
-**Scenes** lists Wallpaper Engine projects. A **Metal scene** badge marks supported packages. Bloodpane reads PKGV0011, 12, 13, 18 and 21–24 archives with a single full-frame genericimage2 or genericimage4 layer, JPEG or PNG embedded in TEXB0003 or TEXB0004, and up to eight supported effects. Shake and iris use the project’s compressed masks. Fire uses procedural noise with an approximate color blend and is marked in the picker. Custom shaders and scripts are never executed. Packages without effects render as still images. For static multilayer scenes, Metal composites up to eight overlays on a full-canvas base. Bloodpane reads the scene’s bottom-left origins, sizes, positive scales, visibility defaults and opacity. Rotated, parented, scripted and effect-driven stacks are outside this renderer’s scope. Packages are only read, never repacked.
+**Scenes** lists Wallpaper Engine projects. A **Metal scene** badge marks supported packages. Bloodpane reads PKGV0011, 12, 13, 18 and 21–24 archives with a single full-frame genericimage2 or genericimage4 layer, JPEG, PNG or BC3 textures in TEXB0003 or TEXB0004, and up to sixteen supported effects. Shake and iris use the project’s compressed masks. Fire uses procedural noise with an approximate color blend and is marked in the picker. Custom shaders and scripts are never executed. Packages without effects render as still images. For static multilayer scenes, Metal composites up to eight overlays on a full-canvas base. Bloodpane reads the scene’s bottom-left origins, sizes, positive scales, visibility defaults and opacity. Overlays can also use masked shake. An overlay and its masks each consume one of sixteen texture slots. Glitter, chromatic aberration, clouds, masked fluid distortion and water ripple use approximate Metal effects. The fluid effect uses the saved mask and emitter without simulating cursor input. Some shake passes have extra mask channels or no mask, so only the primary motion mask is used. Rotated, parented and scripted layers remain limited. Packages are only read, never repacked.
 
-The player uses a precompiled Metal kernel, then copies each frame on the GPU for the dimmed window layer. No video conversion or Mirage process is required for scenes. The same wallpaper IDs work in rules and MCP. For scenes, `list_wallpapers` reports `playable`, `renderer` (metal when supported) and `approximateFire` when applicable. Check `layout.wallpaper` for playback errors.
+The player uses a precompiled Metal kernel, then copies each frame on the GPU for the dimmed window layer. No video conversion or Mirage process is required for scenes. The same wallpaper IDs work in rules and MCP. For scenes, `list_wallpapers` reports `playable`, `renderer` (metal when supported) and `approximateFire` or `approximateEffects` when applicable. Check `layout.wallpaper` for playback errors.
 
 Size, volume and manual pause apply across displays. The defaults are fill, muted and automatic pause when covered. A wallpaper stays active while visible through dimmed tiles or on another display. **Use macOS Wallpaper** stops Bloodpane playback without changing the system wallpaper. Other wallpaper apps can continue running underneath.
+
+### Ask Bloodpane
+
+Choose **Ask Bloodpane…** from the menu bar. Type a request such as “Set column width to 70% and pause wallpapers on battery”. Select **Preview Changes**, check the proposed values, then choose **Apply Changes** or **Discard**. Apple Intelligence must be available on this Mac. The helper receives the prompt only. It can propose supported settings for layout, animation, scrolling, opacity, wallpaper playback and app themes. It cannot edit source code or run commands.
+
+**Scan Apps** works independently of the model. It searches the system and user Applications folders, CoreServices applications and running foreground apps. It checks bundle identifiers, common theme resources and supported command-line tools. Apply the proposed changes to enable detected integrations, or open **App Themes…** to choose individual targets. A theme resource alone does not identify a safe way to update an app. Unrecognized apps are listed and left alone.
+
+The MCP tool **bloodpane_assistant** accepts `open`, `scan`, `preview` with a `prompt`, `status`, `apply` and `discard`. Preview is asynchronous. Check `busy` and review `proposal` before applying. The window and MCP share one pending proposal.
 
 ### Applying wallpaper themes
 
@@ -162,9 +170,12 @@ Size, volume and manual pause apply across displays. The defaults are fill, mute
 - Ardia uses its installed CLI to set the default profile color. The existing Ardia sync opt-out is respected.
 - Ghostty and cmux use the existing wal theme files. Bloodpane requests a cmux configuration reload.
 - Zellij uses the active pywal-a or pywal-b theme file for new sessions.
-- Shared wal palette updates the colors and special entries of an existing wal colors.json so shell restores pick up native colors. Other wal consumers may need their own reload.
+- Shared wal palette updates the colors and special entries of an existing wal colors.json so shell restores pick up native colors. It also updates color assignments in an existing colors.sh. VS Code can follow through its Wal extension when that theme is selected. Other wal consumers may need their own reload.
+- T3 Code uses its installed CLI to publish the Pywal theme. Hermes CLI selects the generated bloodpane skin. tmux updates the running server’s wal options.
+- Legcord updates generated Quick CSS in place. Its palette uses simplified ramps. Custom CSS files with an unrecognized header are left alone.
+- Brave uses the existing privileged policy helper. The separate manifests switch updates existing wal extension manifests for Helium and Brave on their next launch.
 
-The **wallpaper_rules** MCP tool accepts **open_themes**, **reapply**, and **options** with boolean fields `macOSAccent`, `ardiaTheme`, `terminalTheme`, `zellijTheme` and `sharedPalette`. Use **list** to read these settings and `themeStatus`.
+The **wallpaper_rules** MCP tool accepts **open_themes**, **reapply**, and **options** with boolean fields `macOSAccent`, `ardiaTheme`, `terminalTheme`, `zellijTheme`, `sharedPalette`, `t3Theme`, `hermesTheme`, `tmuxTheme`, `legcordTheme`, `braveTheme` and `chromiumTheme`. Use **list** to read these settings and `themeStatus`.
 
 ### Wallpaper Rules & Colors
 

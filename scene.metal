@@ -1,6 +1,8 @@
 #include <metal_stdlib>
 using namespace metal;
 
+float speed(ulong value) { return value > 100000 ? -float(value-100001) : float(value); }
+
 float2 gaze(float t) {
     return sin(t * 1.9f) + sin(float2(1, 2) + t * 2.5f);
 }
@@ -20,8 +22,8 @@ float smoke(float2 uv) {
 }
 
 kernel void wallpaper(texture2d<float> image [[texture(0)]],
-                      array<texture2d<float>,8> masks [[texture(1)]],
-                      texture2d<float, access::write> output [[texture(9)]],
+                      array<texture2d<float>,16> masks [[texture(1)]],
+                      texture2d<float, access::write> output [[texture(17)]],
                       constant ulong *args [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
     constexpr sampler linearFilter(coord::normalized, address::clamp_to_edge, filter::linear);
     float2 size(output.get_width(), output.get_height());
@@ -34,14 +36,30 @@ kernel void wallpaper(texture2d<float> image [[texture(0)]],
         output.write(float4(0,0,0,1),p);
         return;
     }
-    if (args[2] >= 100) {
-        float3 rgb = image.sample(linearFilter,uv).rgb;
-        for (int i = 0; i < 8; ++i) {
+    if (args[2] >= 100 || args[2] == 8) {
+        float2 baseUV = uv;
+        if (args[2] == 8) {
+            float t = float(args[0])*0.001f;
+            float amount = masks[0].sample(linearFilter,uv).r;
+            float wave = sin(uv.y*180.f+t*2.4f+smoke(uv*24.f+t*0.5f)*5.f);
+            baseUV += amount*float2(0.001f*cos(t+uv.x*48.f),0.003f*wave);
+        }
+        float3 rgb = image.sample(linearFilter,baseUV).rgb;
+        for (int i = 0; i < 16; ++i) {
             constant ulong *plane = args + 2 + i*5;
             if (!plane[0]) break;
+            if (plane[0] < 100) continue;
             float2 center = float2(plane[1],plane[2])*1e-6f - 100.f;
             float2 local = (uv-center)/(float2(plane[3],plane[4])*1e-6f) + 0.5f;
             if (any(local < 0) || any(local > 1)) continue;
+            int end = i + 1;
+            while (end < 16 && args[2+end*5] == 1) ++end;
+            for (int j=end-1; j>i; --j) {
+                constant ulong *motion = args + 2 + 5*j;
+                float2 flow = (masks[j].sample(linearFilter,local).rg - 127.f/255.f)*2;
+                float strength = float(motion[2])*0.001f;
+                local += flow * (0.996f * strength * strength * sin(float(args[0])*speed(motion[1])*1e-6f));
+            }
             float4 over = masks[i].sample(linearFilter,local);
             rgb = mix(rgb,over.rgb,over.a*float(plane[0]-100)*0.001f);
         }
@@ -50,14 +68,33 @@ kernel void wallpaper(texture2d<float> image [[texture(0)]],
     }
     float3 flame = 0;
     float opacity = 0;
-    for (int i = 7; i >= 0; --i) {
+    float glitter = 0;
+    float split = 0;
+    float clouds = 0;
+    for (int i = 15; i >= 0; --i) {
         constant ulong *settings = args + 2 + 5*i;
         if (!settings[0]) continue;
-        float t = float(args[0]) * 0.001f * float(settings[1]) * 0.001f;
+        float t = float(args[0]) * 0.001f * speed(settings[1]) * 0.001f;
         float strength = float(settings[2]) * 0.001f;
+        if (settings[0] == 4) {
+            float2 cell = uv * float2(image.get_width(),image.get_height()) / max(2.f,float(settings[3])*0.003f);
+            float seed = grain(floor(cell));
+            float2 d = abs(fract(cell)-0.5f);
+            float star = exp(-32.f*min(d.x,d.y)-8.f*max(d.x,d.y));
+            float pulse = pow(saturate(sin(t*9.f+seed*71.f)),6.f);
+            glitter += strength*star*pulse*step(seed,float(settings[4])*0.001f)*5.f;
+            continue;
+        }
+        if (settings[0] == 5) { split += strength; continue; }
         float2 mask = masks[i].sample(linearFilter,uv).rg;
         float2 flow = (mask - 127.f/255.f) * 2;
-        if (settings[0] == 1) {
+        if (settings[0] == 7) {
+            float2 source = float2(settings[3],settings[4])*0.001f;
+            float2 dir = float2(cos(strength),-sin(strength));
+            float2 q = (uv-source)*28.f-dir*t;
+            float n = smoke(q)+0.4f*smoke(q*2.2f+t*0.4f);
+            uv += mask.r*0.008f*(dir*(n-0.6f)+float2(-dir.y,dir.x)*sin(n*6.f));
+        } else if (settings[0] == 1) {
             uv += flow * (0.996f * strength * strength * sin(t));
         } else if (settings[0] == 2) {
             t += (float(settings[4])-1000.f)*0.001f;
@@ -65,6 +102,9 @@ kernel void wallpaper(texture2d<float> image [[texture(0)]],
             float jump = smoothstep(1.f-float(settings[3])*0.001f,1.f,0.5f-0.5f*cos(M_PI_F*fract(t)));
             float2 eye = mix(gaze(k),gaze(k+1),jump) + strength * float2(sin(t),cos(t));
             uv += mask.r * eye * 0.001f;
+        } else if (settings[0] == 6) {
+            float2 pos = uv * max(1.f,float(settings[3])*0.003f) + float2(t*0.12f,t*0.025f);
+            clouds += mask.r*strength*smoothstep(0.32f,0.88f,smoke(pos)*0.7f+smoke(pos*3.f)*0.3f);
         } else {
             float energy = min(dot(flow,flow),1.f);
             if (energy > 0.0001f) {
@@ -77,5 +117,11 @@ kernel void wallpaper(texture2d<float> image [[texture(0)]],
         }
     }
     float3 rgb = image.sample(linearFilter,uv).rgb;
-    output.write(float4(mix(rgb,flame,opacity),1),p);
+    if (split > 0) {
+        float2 shift = (uv-0.5f)*length(uv-0.5f)*split*0.03f;
+        rgb.r = image.sample(linearFilter,uv+shift).r;
+        rgb.b = image.sample(linearFilter,uv-shift).b;
+    }
+    rgb = mix(rgb,flame,opacity);
+    output.write(float4(mix(rgb,float3(1),saturate(clouds))+glitter,1),p);
 }

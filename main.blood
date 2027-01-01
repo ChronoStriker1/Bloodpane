@@ -11,6 +11,8 @@ priv extern service Mac {
     fn mix(obj:u64,sel:u64,amount:f64,other:u64) -> u64 = "objc_msgSend";
     fn exponent(x:f64,y:f64) -> f64 = "pow";
     fn setGlobal(key:u64,value:u64,domain:u64) = "CFPreferencesSetAppValue";
+    fn notifyPolicy(domains:u64) = "_CFPreferencesManagementStatusChangedForDomains";
+    fn policyValue(key:u64,domain:u64) -> u64 = "CFPreferencesCopyAppValue";
     fn saveGlobal(domain:u64) -> bool = "CFPreferencesAppSynchronize";
     fn power() -> u64 = "IOPSCopyPowerSourcesInfo";
     fn supply(info:u64) -> u64 = "IOPSGetProvidingPowerSourceType";
@@ -200,6 +202,7 @@ priv fn setup() -> u64 needs { Mac } {
     let _ = send(amount,c"setSubmenu:",levels)
     Mac.release(levels)
     let _ = menuItem(menu,c"Show Hyper Guide",102)
+    let _ = menuItem(menu,c"Ask Bloodpane…",900)
     let _ = send(menuItem(menu,c"Settings…",108),c"setKeyEquivalent:",ns(c","))
     let _ = menuItem(menu,c"Accessibility Access",103)
     let _ = menuItem(menu,c"Quit Bloodpane",104)
@@ -552,7 +555,8 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 132 { toggleLogin(); updateMenu(menu,mut d); continue }
             if k == 136 { openSettings(); showSection(2); continue }
             if k == 140 { showSection(get(send(settingsView(),c"viewWithTag:",140),c"selectedSegment")); continue }
-            if k>=860 && k<=866 { targetAction(k); continue }
+            if k>=900 && k<=905 { assistantAction(k); continue }
+            if k>=860 && k<=872 { targetAction(k); continue }
             if k>=830 && k<=839 { themeAction(k); continue }
             if (k>=840 && k<=849) || k == 855 { pictureAction(k); continue }
             if k>=799 && k<=809 { automationAction(k); continue }

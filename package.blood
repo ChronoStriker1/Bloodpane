@@ -3,6 +3,6 @@ Package {
     version: "0.1.0"
     entry: "bloodpane.main"
     ffi: Ffi {
-        symbols: ["pow","MTLCreateSystemDefaultDevice","compression_decode_buffer","IOPS*","objc_*","sel_registerName","NS*","AX*","CF*","CG*","_AXUIElementGetWindow","class_addMethod","bp_*","CM*","CV*","dlsym","memcpy","getchar","sysctlbyname"]
+        symbols: ["pow","MTLCreateSystemDefaultDevice","compression_decode_buffer","IOPS*","objc_*","sel_registerName","NS*","AX*","CF*","_CFPreferencesManagementStatusChangedForDomains","CG*","_AXUIElementGetWindow","class_addMethod","bp_*","CM*","CV*","dlsym","memcpy","getchar","sysctlbyname"]
     }
 }

@@ -107,7 +107,11 @@ pub fn taskEnded(_sender:u64,_action:u64,note:u64) {
         let task = get(note,c"object")
         let _ = Mac.triple(get(Mac.cls(c"NSNotificationCenter"),c"defaultCenter"),Mac.sel(c"removeObserver:name:object:"),app(),ns(c"NSTaskDidTerminateNotification"),task)
         let job = keep(field(state(),c"BPConverting"))
-        if task == field(state(),c"BPArdiaTask") {
+        if task == field(state(),c"BPHelpTask") {
+            let data = get(get(get(task,c"standardOutput"),c"fileHandleForReading"),c"readDataToEndOfFile")
+            clear(state(),c"BPHelpTask")
+            previewSettings(decode(data))
+        } else if themeEnded(task) { syncTargets() } else if task == field(state(),c"BPArdiaTask") {
             clear(state(),c"BPArdiaTask")
             if disabled(c"ardiaTheme") && field(state(),c"BPThemeStatus") != 0 {
                 put(field(state(),c"BPThemeStatus"),ns(c"ardiaTheme"),ns(if get(task,c"terminationStatus")%0x100000000 == 0 { c"Applied to default profile" } else { c"Could not apply · open Ardia and retry" }))
@@ -296,6 +300,7 @@ priv fn brief(item:u64) -> u64 needs { Mac } {
     let entry = dict()
     for k in [c"id",c"title",c"type",c"rating",c"tags"] { put(entry,ns(k),field(item,k)) }
     if equal(field(item,c"state"),c"scene") { put(entry,ns(c"renderer"),ns(c"metal")) }
+    if field(item,c"approximateEffects") != 0 { put(entry,ns(c"approximateEffects"),boolean(true)) }
     if field(item,c"approximateFire") != 0 { put(entry,ns(c"approximateFire"),boolean(true)) }
     put(entry,ns(c"playable"),boolean(!equal(field(item,c"state"),c"unsupported")))
     put(entry,ns(c"favorite"),boolean(send(favorites(),c"containsObject:",field(item,c"id")) != 0))
