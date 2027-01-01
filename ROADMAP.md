@@ -19,7 +19,7 @@ Work runs from top to bottom. The wallpaper engine starts after everything plann
    - [x] Pair with a window several columns away
    - [x] Uneven splits such as 60/40
 5. **Per-app rules**
-   - [ ] Width, transparency and display for each app, beside the existing always-float rule
+   - [x] Width, transparency and display for each app, beside the existing always-float rule
 6. **Activities**
    - [ ] Saved groups of windows, each with its own order, widths, stacks and displays
 

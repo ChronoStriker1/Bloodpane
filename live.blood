@@ -13,6 +13,7 @@ priv fn startLive() needs { Mac } {
     assert Mac.method(target,Mac.sel(c"bpShot:"),Mac.symbol(-2,c"bp_pictured"),c"v@:@")
     assert Mac.method(target,Mac.sel(c"bpAgain:"),Mac.symbol(-2,c"bp_again"),c"v@:@")
     put(state(),ns(c"BPBlocks"),dict())
+    put(state(),ns(c"BPRuleQueue"),array())
     setFlag(c"BPLive",disabled(c"LiveComposite") && Mac.canCapture())
 }
 

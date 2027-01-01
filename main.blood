@@ -340,6 +340,8 @@ priv fn dispatch(mut d:Desktop,key:u64) needs { Mac } {
     } else if key == 9 && i<d.windows.len() {
         let on = !d.windows[i].floating
         floatWindow(mut d,i,on)
+    } else if key == 156 {
+        applyRules(mut d)
     } else if key == 35 && i<d.windows.len() {
         let name = appKey(d.windows[i].app)
         toggleRule(mut d,name)
@@ -472,6 +474,11 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 132 { toggleLogin(); updateMenu(menu,mut d); continue }
             if k == 136 { openSettings(); showSection(2); continue }
             if k == 140 { showSection(get(send(settingsView(),c"viewWithTag:",140),c"selectedSegment")); continue }
+            if k>=150 && k<=155 {
+                editRule(k)
+                if k != 150 { syncRules() }
+                continue
+            }
             if k>=141 && k<=143 {
                 toggleGesture(k)
                 syncSettings()
@@ -520,6 +527,7 @@ priv fn run(menu:u64) needs { Mac } {
                 updateMenu(menu,mut d)
                 continue
             }
+            if k == 156 && (d.paused || idle || tap == 0) { applyRules(mut d); updateMenu(menu,mut d); continue }
             if k == 111 { hint = 0.0; let _ = send(hud,c"orderOut:",0); continue }
             if d.paused || tap == 0 { continue }
             if k == 110 { if !map.open && !disabled(c"HideGuide") { hint = now+0.27 }; continue }
@@ -621,7 +629,7 @@ priv fn run(menu:u64) needs { Mac } {
                 }
             } else if k != 51 { dispatch(mut d,k) } else if !resumed { undo(mut d) }
             remember(mut d)
-            if k != 51 && k != 131 && k != 35 && (!alike(before.homes,d.homes) || before.floating != floatingIds(d)) { record(mut d.past,before) }
+            if k != 51 && k != 131 && k != 35 && k != 156 && (!alike(before.homes,d.homes) || before.floating != floatingIds(d)) { record(mut d.past,before) }
             if get(hud,c"isVisible") != 0 { showGuide(hud,d.active) }
             fraction = 0.0
             trail = 0.0

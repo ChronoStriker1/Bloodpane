@@ -20,7 +20,7 @@ run = subprocess.run([binary, "--mcp"], input=wire, text=True, stdout=subprocess
 bad, init, catalog, unknown, missing, *pings = map(json.loads, run.stdout.splitlines())
 assert bad["error"]["code"] == -32700
 assert init["result"]["protocolVersion"] == "2025-11-25"
-assert [tool["name"] for tool in catalog["result"]["tools"]] == ["layout", "focus", "command", "set_opacity", "remove_floating_app", "set_column_width", "set_animation_duration", "set_scroll_sensitivity", "set_shortcut", "set_swipe_gesture", "set_mouse_hyper", "pair_with", "set_pair_split"]
+assert [tool["name"] for tool in catalog["result"]["tools"]] == ["layout", "focus", "command", "set_opacity", "remove_floating_app", "set_column_width", "set_animation_duration", "set_scroll_sensitivity", "set_shortcut", "set_swipe_gesture", "set_mouse_hyper", "pair_with", "set_pair_split", "set_app_rule"]
 schemas = {t["name"]: t["inputSchema"] for t in catalog["result"]["tools"]}
 assert schemas["set_opacity"]["properties"]["percent"] == {"type": "integer", "minimum": 0, "maximum": 100, "multipleOf": 5}
 assert schemas["set_column_width"]["properties"]["percent"] == {"type": "integer", "minimum": 35, "maximum": 95, "multipleOf": 5}
@@ -33,6 +33,8 @@ assert schemas["set_swipe_gesture"]["properties"]["fingers"] == {"type": "string
 assert schemas["set_mouse_hyper"]["properties"]["button"] == {"type": "string", "enum": ["off", "back", "forward"]}
 assert schemas["pair_with"]["properties"]["window_id"] == {"type": "integer"}
 assert schemas["set_pair_split"]["properties"]["percent"] == {"type": "integer", "minimum": 20, "maximum": 80, "multipleOf": 5}
+assert schemas["set_app_rule"]["required"] == ["app"]
+assert schemas["set_app_rule"]["properties"] == {"app": {"type": "string"}, "width": {"type": ["integer", "null"], "minimum": 35, "maximum": 95, "multipleOf": 5}, "opacity": {"type": ["integer", "null"], "minimum": 0, "maximum": 100, "multipleOf": 5}, "display": {"type": ["string", "null"]}, "floating": {"type": "boolean"}}
 assert unknown["error"]["code"] == -32601
 assert missing["error"]["code"] == -32602
 assert [p["id"] for p in pings] == ids

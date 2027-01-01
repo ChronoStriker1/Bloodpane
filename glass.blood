@@ -59,9 +59,26 @@ priv fn veil(slot:u64) -> u64 needs { Mac } {
 priv fn veilLayer(panel:u64,i:u64) -> u64 needs { Mac } {
     send(get(get(get(panel,c"contentView"),c"layer"),c"sublayers"),c"objectAtIndex:",i)
 }
-priv fn setMask(panel:u64,holes:[Box],area:Box) needs { Mac } {
+@derive(Copy)
+priv struct Pane { id:u64, rect:Box }
+@derive(Copy)
+priv struct Tint { rect:Box, level:f64 }
+priv fn tints(panes:[Pane],levels:[f64]) -> Vec<Tint> {
+    let top = strongest(levels)
+    let result = Vec.new<Tint>()
+    for i in 0..panes.len() {
+        if top>0.0 && levels[i] != top { result.push(Tint { rect:panes[i].rect,level:levels[i]/top }) }
+    }
+    result
+}
+priv fn strongest(levels:[f64]) -> f64 {
+    let top = 0.0
+    for v in levels { top = std.num.max(top,v) }
+    top
+}
+priv fn setMask(panel:u64,holes:[Box],tints:[Tint],area:Box) needs { Mac } {
     let layer = get(get(panel,c"contentView"),c"layer")
-    if holes.is_empty() {
+    if holes.is_empty() && tints.is_empty() {
         if get(layer,c"mask") != 0 { let _ = send(layer,c"setMask:",0) }
         return
     }
@@ -73,6 +90,16 @@ priv fn setMask(panel:u64,holes:[Box],area:Box) needs { Mac } {
         pieces = next
     }
     let mask = plainLayer()
+    for tint in tints {
+        let next = Vec.new<Box>()
+        for piece in pieces { subtract(mut next,piece,tint.rect) }
+        pieces = next
+        if tint.level<=0.0 { continue }
+        let part = plainLayer()
+        let _ = Mac.rect(part,Mac.sel(c"setFrame:"),inside(tint.rect,area))
+        let _ = send(part,c"setBackgroundColor:",gray(0.0,tint.level))
+        let _ = send(mask,c"addSublayer:",part)
+    }
     for piece in pieces {
         let part = plainLayer()
         let _ = Mac.rect(part,Mac.sel(c"setFrame:"),inside(piece,area))
@@ -91,7 +118,7 @@ priv enum Kind { Front, Tile, Other, Veil }
 priv struct Seen { id:u64, kind:Kind, rect:Box }
 @derive(Copy)
 priv struct Back { id:u64, rect:Box }
-priv struct Sheet { exposed:Vec<Box>, holes:Vec<Box>, placed:bool }
+priv struct Sheet { exposed:Vec<Pane>, holes:Vec<Box>, placed:bool }
 
 priv fn sheet(scene:[Seen],area:Box,veil:u64) -> Sheet {
     let result = Sheet { exposed:[],holes:[],placed:false }
@@ -119,7 +146,7 @@ priv fn sheet(scene:[Seen],area:Box,veil:u64) -> Sheet {
             if tile { blocked = true }
             for piece in pieces {
                 if piece.w<=2.0 || piece.h<=2.0 { continue }
-                if tile { result.exposed.push(piece) } else { result.holes.push(piece) }
+                if tile { result.exposed.push(Pane { id:e.id,rect:piece }) } else { result.holes.push(piece) }
             }
         }
         above.push(clip)
@@ -156,7 +183,10 @@ priv fn glass(d:Desktop,z:u64,settled:bool) needs { Mac } {
     let height = Mac.frame(get(displays,c"firstObject"),Mac.sel(c"frame")).h
     let backdrop = Vec.new<Back>()
     let scene = look(d,z,mut backdrop)
-    let live = flag(c"BPLive") && preference(105)<100
+    let standard = preference(105)
+    let clear = standard == 100
+    for w in d.windows { if w.opacity<100 { clear = false } }
+    let live = flag(c"BPLive") && !clear
     let shown = dict()
     let transaction = Mac.cls(c"CATransaction")
     let _ = get(transaction,c"begin")
@@ -165,7 +195,10 @@ priv fn glass(d:Desktop,z:u64,settled:bool) needs { Mac } {
         let area = d.screens[s]
         let panel = veil(s)
         let plan = sheet(scene,area,get(panel,c"windowNumber"))
-        if plan.exposed.is_empty() { hideVeil(panel); continue }
+        let levels = Vec.new<f64>()
+        for pane in plan.exposed { levels.push(dimness(d.windows[index(d,pane.id)].opacity,standard)) }
+        let depth = strongest(levels)
+        if plan.exposed.is_empty() || (depth == 0.0 && standard<100) { hideVeil(panel); continue }
         let frame = Box { x:area.x,y:height-area.y-area.h,w:area.w,h:area.h }
         let now = Mac.frame(panel,Mac.sel(c"frame"))
         let base = veilLayer(panel,0)
@@ -180,9 +213,9 @@ priv fn glass(d:Desktop,z:u64,settled:bool) needs { Mac } {
             let _ = Mac.rect(base,Mac.sel(c"setFrame:"),Box { x:full.x-frame.x,y:full.y-frame.y,w:full.w,h:full.h })
             let _ = send(base,c"setContents:",wallpaper(screen))
         }
-        setMask(panel,plan.holes,area)
+        setMask(panel,plan.holes,tints(plan.exposed,levels),area)
         if live { placeLive(s,area,backdrop,holder,shown) } else if get(get(holder,c"sublayers"),c"count") != 0 { let _ = send(holder,c"setSublayers:",0) }
-        let _ = Mac.real(panel,Mac.sel(c"setAlphaValue:"),1.0-preference(105).to_f64()/100.0)
+        let _ = Mac.real(panel,Mac.sel(c"setAlphaValue:"),depth)
         if !plan.placed || get(panel,c"isVisible") == 0 {
             let _ = Mac.pair(panel,Mac.sel(c"orderWindow:relativeTo:"),0xffffffffffffffff,d.front)
         }
@@ -199,13 +232,22 @@ test "the sheet dims tiles below the focused window and leaves others clear" {
     let cover = Seen { id:9,kind:.Veil,rect:area }
     let a = sheet([front,cover,left,right],area,9)
     assert a.placed && a.holes.is_empty() && a.exposed.len() == 2
-    assert a.exposed[0].x == 0.0 && a.exposed[0].w == 200.0 && a.exposed[1].x == 800.0
+    assert a.exposed[0].rect.x == 0.0 && a.exposed[0].rect.w == 200.0 && a.exposed[1].rect.x == 800.0 && a.exposed[1].id == 3
     assert !sheet([front,left,cover,right],area,9).placed
     assert !sheet([cover,front,left],area,9).placed
     let b = sheet([front,float,cover,left],area,9)
     assert b.placed && b.holes.len() == 1 && b.holes[0].x == 50.0
     assert sheet([front,cover,left,float],area,9).holes.is_empty()
     assert sheet([front,cover],area,9).exposed.is_empty()
+}
+test "an app with its own opacity gets its own share of the sheet" {
+    let panes = [Pane { id:1,rect:Box { x:0.0,y:0.0,w:10.0,h:10.0 } },Pane { id:2,rect:Box { x:50.0,y:0.0,w:10.0,h:10.0 } }]
+    assert strongest([0.4,0.8]) == 0.8 && strongest([]) == 0.0
+    assert tints(panes,[0.4,0.4]).is_empty()
+    let some = tints(panes,[0.4,0.8])
+    assert some.len() == 1 && some[0].rect.x == 0.0 && some[0].level == 0.5
+    let off = tints(panes,[0.0,0.25])
+    assert off.len() == 1 && off[0].level == 0.0
 }
 test "glass excludes the focused area" {
     let pieces = Vec.new<Box>()

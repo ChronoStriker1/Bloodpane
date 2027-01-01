@@ -1,7 +1,7 @@
 namespace bloodpane
 
 priv struct Window {
-    id:u64, ax:u64, owner:u64, app:u64, screen:u64, original:Box, start:Box, target:Box, size:Point, checks:u64, seen:f64, floating:bool, animated:bool
+    id:u64, ax:u64, owner:u64, app:u64, screen:u64, original:Box, start:Box, target:Box, size:Point, checks:u64, seen:f64, floating:bool, animated:bool, opacity:u64
 }
 priv struct Desktop {
     windows:Vec<Window>, areas:Vec<Obstacle>, strips:Vec<Strip>, screens:Vec<Box>, active:u64, front:u64, paused:bool,
@@ -143,6 +143,7 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
     }
     d.windows = kept
     expire(mut d)
+    let fresh = Vec.new<u64>()
     let popups = get(Mac.cls(c"NSMutableDictionary"),c"dictionary")
     put(state(),ns(c"BPPopups"),popups)
     let apps = get(workspace(),c"runningApplications")
@@ -169,17 +170,26 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
             let screen = screenFor(d.screens,b)
             let floating = alwaysFloats(a)
             let original = b
+            let r = ruleFor(appKey(a))
             if recall(mut d,id,read(appKey(a)),pidOf(a)) is .Some(past) {
                 floating = past.floating
                 if past.original.w>0.0 { original = past.original }
+            } else if !floating {
+                let to = displayAt(homeNames(d),r.display)
+                if to<d.strips.len() { screen = to }
+                if r.width != unset() { fresh.push(id) }
             }
-            d.windows.push(Window { id:id,ax:Mac.retain(el),owner:Mac.retain(owner),app:Mac.retain(a),screen:screen,original:original,start:b,target:b,size:Point { x:b.w,y:b.h },checks:0,seen:0.0,floating:floating,animated:false })
+            d.windows.push(Window { id:id,ax:Mac.retain(el),owner:Mac.retain(owner),app:Mac.retain(a),screen:screen,original:original,start:b,target:b,size:Point { x:b.w,y:b.h },checks:0,seen:0.0,floating:floating,animated:false,opacity:r.opacity })
             dirty = true
         }
     }
     if dirty {
         rebuild(mut d)
         adopt(mut d)
+        for id in fresh {
+            let w = d.windows[index(d,id)]
+            widen(mut d.strips[w.screen],id,ruleFor(appKey(w.app)).width)
+        }
         forget(mut d)
     }
     if obstacles(mut d,visible) { dirty = true }

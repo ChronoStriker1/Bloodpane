@@ -37,6 +37,7 @@ priv fn setPreference(tag:u64,value:u64) needs { Mac } {
         for i in 0..get(list,c"count") {
             let _ = Mac.real(send(list,c"objectAtIndex:",i),Mac.sel(c"setAlphaValue:"),1.0-value.to_f64()/100.0)
         }
+        post(112)
     }
     if tag == 120 { post(120); wake() }
     if tag>=123 { syncSettings(); return }
@@ -281,14 +282,14 @@ priv fn gestureSection() -> u64 needs { Mac } {
 }
 priv fn appSection() -> u64 needs { Mac } {
     let view = section()
-    nameRow(view,92.0,ns(c"Floating apps"))
-    let list = Mac.auto(Mac.rect(get(Mac.cls(c"NSPopUpButton"),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(92.0,settingsWidth()-198.0,170.0,26.0)))
-    let _ = send(list,c"setPullsDown:",1)
-    let _ = send(list,c"setTag:",101)
-    let _ = send(list,c"setAutoenablesItems:",0)
-    let _ = send(list,c"setAccessibilityLabel:",ns(c"Floating apps"))
-    let _ = send(view,c"addSubview:",list)
-    noteRow(view,122.0,ns(c"The Float app shortcut adds or removes the app you are using."),0)
+    choiceRow(view,92.0,ns(c"App"),150,[])
+    divider(view,134.0)
+    switchRow(view,142.0,ns(c"Always float"),154)
+    choiceRow(view,176.0,ns(c"Column width"),151,[])
+    choiceRow(view,210.0,ns(c"Opacity when inactive"),152,[])
+    choiceRow(view,244.0,ns(c"Opens on"),153,[])
+    noteRow(view,278.0,ns(c"Changes apply to the app's open windows too. Standard follows the Layout tab."),0)
+    trailing(view,320.0,pushButton(ns(c"Clear Rules for This App"),155))
     view
 }
 priv fn generalSection() -> u64 needs { Mac } {
@@ -354,15 +355,7 @@ priv fn syncSettings() needs { Mac } {
     let _ = send(send(view,c"viewWithTag:",1123),c"setStringValue:",taken)
     syncShortcuts()
     for pair in on { let _ = send(send(view,c"viewWithTag:",pair[0]),c"setState:",pair[1]) }
-    let list = send(view,c"viewWithTag:",101)
-    let menu = Mac.auto(get(Mac.cls(c"NSMenu"),c"new"))
-    let count = get(rules(),c"count")
-    let title = if count == 1 { ns(c" app") } else { ns(c" apps") }
-    let _ = menuItem(menu,c"Apps",0)
-    let _ = send(send(menu,c"itemAtIndex:",0),c"setTitle:",send(get(num(count),c"stringValue"),c"stringByAppendingString:",title))
-    floatingItems(menu)
-    let _ = send(list,c"setMenu:",menu)
-    let _ = send(list,c"setEnabled:",if count>0 { 1 } else { 0 })
+    syncRules()
     drawPreview(false)
 }
 priv fn loginItem() -> u64 needs { Mac } { get(Mac.cls(c"SMAppService"),c"mainAppService") }

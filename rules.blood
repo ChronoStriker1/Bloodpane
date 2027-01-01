@@ -1,0 +1,226 @@
+namespace bloodpane
+
+priv struct Rule { width:u64, opacity:u64, display:str }
+priv fn unset() -> u64 { 1000 }
+priv fn allowed(tag:u64,value:u64) -> bool { value == unset() || (value>=range(tag).low && value<=range(tag).high && value%5 == 0) }
+priv fn tidy(width:u64,opacity:u64,display:str) -> Rule {
+    Rule { width:if allowed(120,width) { width } else { unset() },opacity:if allowed(105,opacity) { opacity } else { unset() },display:if display.len()<=100 { display.clone() } else { "" } }
+}
+priv fn blank(r:Rule) -> bool { r.width == unset() && r.opacity == unset() && r.display == "" }
+priv fn appRules() -> u64 needs { Mac } { send(defaults(),c"dictionaryForKey:",ns(c"AppRules")) }
+priv fn amount(saved:u64,k:std.ffi.CStr) -> u64 needs { Mac } {
+    let value = field(saved,k)
+    if send(value,c"isKindOfClass:",Mac.cls(c"NSNumber")) == 0 { return unset() }
+    let exact = Mac.scalar(value,Mac.sel(c"doubleValue"))
+    if exact>=0.0 && exact<=100.0 { exact.to_u64() } else { unset() }
+}
+priv fn ruleFor(name:u64) -> Rule needs { Mac } {
+    let saved = if name == 0 { 0 } else { send(appRules(),c"objectForKey:",name) }
+    tidy(amount(saved,c"width"),amount(saved,c"opacity"),read(field(saved,c"display")))
+}
+priv fn ruleInfo(r:Rule) -> u64 needs { Mac } {
+    let entry = dict()
+    if r.width != unset() { put(entry,ns(c"width"),num(r.width)) }
+    if r.opacity != unset() { put(entry,ns(c"opacity"),num(r.opacity)) }
+    if r.display != "" { put(entry,ns(c"display"),words(r.display)) }
+    entry
+}
+priv fn saveRule(name:u64,r:Rule) needs { Mac } {
+    let all = get(Mac.cls(c"NSMutableDictionary"),c"dictionary")
+    let saved = appRules()
+    if saved != 0 { let _ = send(all,c"setDictionary:",saved) }
+    if blank(r) { let _ = send(all,c"removeObjectForKey:",name) } else { put(all,name,ruleInfo(r)) }
+    put(defaults(),ns(c"AppRules"),all)
+}
+priv fn queueRule(name:u64,floating:bool) needs { Mac } {
+    let change = dict()
+    put(change,ns(c"app"),name)
+    put(change,ns(c"floating"),boolean(floating))
+    let _ = send(field(state(),c"BPRuleQueue"),c"addObject:",change)
+    post(156)
+}
+priv fn displayAt(keys:[str],name:str) -> u64 {
+    if name == "" { return keys.len() }
+    for i in 0..keys.len() { if keys[i] == name { return i } }
+    keys.len()
+}
+priv fn homeNames(d:Desktop) -> Vec<str> {
+    let keys = Vec.new<str>()
+    for i in 0..d.strips.len() { if i<d.homes.len() { keys.push(d.homes[i].key.clone()) } }
+    keys
+}
+priv fn widen(mut s:Strip,id:u64,width:u64) {
+    let i = locate(s,id)
+    if i<s.columns.len() && width != unset() { s.columns[i].width = width.to_i64() }
+}
+priv fn applyRule(mut d:Desktop,name:u64) needs { Mac } {
+    let r = ruleFor(name)
+    let to = displayAt(homeNames(d),r.display)
+    for i in 0..d.windows.len() {
+        let w = d.windows[i]
+        if send(appKey(w.app),c"isEqual:",name) == 0 { continue }
+        d.windows[i].opacity = r.opacity
+        if w.floating { continue }
+        if to<d.strips.len() && to != w.screen {
+            let old = d.strips[w.screen].columns[locate(d.strips[w.screen],w.id)].width
+            remove(mut d.strips[w.screen],w.id)
+            d.windows[i].screen = to
+            attach(mut d,w.id,to)
+            widen(mut d.strips[to],w.id,old.to_u64())
+            if w.id == d.front { d.active = to }
+        }
+        widen(mut d.strips[d.windows[i].screen],w.id,r.width)
+    }
+    let n = index(d,d.front)
+    if n<d.windows.len() && !d.windows[n].floating { focus(mut d.strips[d.windows[n].screen],d.front) }
+}
+priv fn applyRules(mut d:Desktop) needs { Mac } {
+    let list = field(state(),c"BPRuleQueue")
+    while get(list,c"count")>0 {
+        let change = Mac.auto(Mac.retain(get(list,c"firstObject")))
+        let _ = send(list,c"removeObjectAtIndex:",0)
+        let name = field(change,c"app")
+        let on = get(field(change,c"floating"),c"boolValue") != 0
+        if on != (send(rules(),c"containsObject:",name) != 0) { toggleRule(mut d,name) }
+        applyRule(mut d,name)
+    }
+    d.past.clear()
+}
+priv fn dimness(own:u64,standard:u64) -> f64 { 1.0-(if own == unset() { standard } else { own }).to_f64()/100.0 }
+
+priv fn ruledApps() -> u64 needs { Mac } {
+    let names = get(Mac.cls(c"NSMutableOrderedSet"),c"orderedSet")
+    let _ = send(names,c"addObjectsFromArray:",rules())
+    let saved = appRules()
+    if saved != 0 { let _ = send(names,c"addObjectsFromArray:",get(saved,c"allKeys")) }
+    get(names,c"array")
+}
+priv fn ruleSummary() -> u64 needs { Mac } {
+    let all = dict()
+    let names = ruledApps()
+    for i in 0..get(names,c"count") {
+        let name = send(names,c"objectAtIndex:",i)
+        let entry = ruleInfo(ruleFor(name))
+        put(entry,ns(c"floating"),boolean(send(rules(),c"containsObject:",name) != 0))
+        put(all,name,entry)
+    }
+    all
+}
+priv fn appTitle(name:u64) -> u64 needs { Mac } {
+    let path = if send(name,c"hasPrefix:",ns(c"/")) != 0 { name } else { get(send(workspace(),c"URLForApplicationWithBundleIdentifier:",name),c"path") }
+    if path == 0 { return name }
+    let title = send(get(Mac.cls(c"NSFileManager"),c"defaultManager"),c"displayNameAtPath:",path)
+    if get(title,c"length") == 0 { name } else if send(title,c"hasSuffix:",ns(c".app")) != 0 { get(title,c"stringByDeletingPathExtension") } else { title }
+}
+priv fn option(menu:u64,title:u64,value:u64) needs { Mac } {
+    let item = Mac.triple(menu,Mac.sel(c"addItemWithTitle:action:keyEquivalent:"),title,0,ns(c""))
+    if value != 0 { let _ = send(item,c"setRepresentedObject:",value) }
+}
+priv fn useMenu(tag:u64,menu:u64,chosen:u64) needs { Mac } {
+    let list = send(settingsView(),c"viewWithTag:",tag)
+    let _ = send(list,c"setMenu:",menu)
+    for i in 0..get(menu,c"numberOfItems") {
+        let value = get(send(menu,c"itemAtIndex:",i),c"representedObject")
+        if value == chosen || (chosen != 0 && send(value,c"isEqual:",chosen) != 0) { let _ = send(list,c"selectItemAtIndex:",i); return }
+    }
+}
+priv fn percentMenu(tag:u64) -> u64 needs { Mac } {
+    let menu = Mac.auto(get(Mac.cls(c"NSMenu"),c"new"))
+    option(menu,ns(c"Standard"),0)
+    let r = range(tag)
+    let value = r.low
+    while value<=r.high {
+        option(menu,send(get(num(value),c"stringValue"),c"stringByAppendingString:",ns(c"%")),num(value))
+        value += 5
+    }
+    menu
+}
+priv fn syncRules() needs { Mac } {
+    let view = settingsView()
+    if view == 0 || send(view,c"viewWithTag:",150) == 0 { return }
+    let menu = Mac.auto(get(Mac.cls(c"NSMenu"),c"new"))
+    let known = ruledApps()
+    for i in 0..get(known,c"count") {
+        let name = send(known,c"objectAtIndex:",i)
+        option(menu,appTitle(name),name)
+    }
+    if get(known,c"count")>0 { let _ = send(menu,c"addItem:",get(Mac.cls(c"NSMenuItem"),c"separatorItem")) }
+    let apps = get(workspace(),c"runningApplications")
+    let added = get(Mac.cls(c"NSMutableArray"),c"array")
+    for i in 0..get(apps,c"count") {
+        let a = send(apps,c"objectAtIndex:",i)
+        let name = appKey(a)
+        if name == 0 || get(a,c"activationPolicy") != 0 || send(known,c"containsObject:",name) != 0 || send(added,c"containsObject:",name) != 0 { continue }
+        let _ = send(added,c"addObject:",name)
+        option(menu,get(a,c"localizedName"),name)
+    }
+    let chosen = field(state(),c"BPRuleApp")
+    if chosen == 0 || (send(known,c"containsObject:",chosen) == 0 && send(added,c"containsObject:",chosen) == 0) {
+        chosen = if get(known,c"count")>0 { send(known,c"objectAtIndex:",0) } else { get(added,c"firstObject") }
+    }
+    if chosen == 0 { return }
+    put(state(),ns(c"BPRuleApp"),chosen)
+    useMenu(150,menu,chosen)
+    let r = ruleFor(chosen)
+    let floats = send(rules(),c"containsObject:",chosen) != 0
+    useMenu(151,percentMenu(120),if r.width == unset() { 0 } else { num(r.width) })
+    useMenu(152,percentMenu(105),if r.opacity == unset() { 0 } else { num(r.opacity) })
+    let places = Mac.auto(get(Mac.cls(c"NSMenu"),c"new"))
+    option(places,ns(c"Any display"),0)
+    let screens = get(Mac.cls(c"NSScreen"),c"screens")
+    let keys = displayKeys()
+    for i in 0..keys.len() { option(places,get(send(screens,c"objectAtIndex:",i),c"localizedName"),words(keys[i])) }
+    if r.display != "" && displayAt(keys,r.display) == keys.len() { option(places,ns(c"Disconnected display"),words(r.display)) }
+    useMenu(153,places,if r.display == "" { 0 } else { words(r.display) })
+    let _ = send(send(view,c"viewWithTag:",154),c"setState:",if floats { 1 } else { 0 })
+    for tag in [151u64,153] { let _ = send(send(view,c"viewWithTag:",tag),c"setEnabled:",if floats { 0 } else { 1 }) }
+    let _ = send(send(view,c"viewWithTag:",155),c"setEnabled:",if floats || !blank(r) { 1 } else { 0 })
+}
+priv fn chosenValue(tag:u64) -> u64 needs { Mac } { get(get(send(settingsView(),c"viewWithTag:",tag),c"selectedItem"),c"representedObject") }
+priv fn editRule(tag:u64) needs { Mac } {
+    if tag == 150 {
+        let name = chosenValue(150)
+        if name != 0 { put(state(),ns(c"BPRuleApp"),name) }
+        syncRules()
+        return
+    }
+    let name = field(state(),c"BPRuleApp")
+    if name == 0 { return }
+    let r = ruleFor(name)
+    let floats = send(rules(),c"containsObject:",name) != 0
+    if tag == 151 || tag == 152 {
+        let value = chosenValue(tag)
+        let next = if value == 0 { unset() } else { get(value,c"unsignedLongLongValue") }
+        if tag == 151 { r.width = next } else { r.opacity = next }
+    }
+    if tag == 153 { r.display = read(chosenValue(153)) }
+    if tag == 154 { floats = !floats }
+    if tag == 155 { r = tidy(unset(),unset(),""); floats = false }
+    saveRule(name,r)
+    queueRule(name,floats)
+}
+
+test "damaged rule values fall back to the standard ones" {
+    let good = tidy(50,100,"ABC")
+    assert good.width == 50 && good.opacity == 100 && good.display == "ABC" && !blank(good)
+    assert blank(tidy(33,7,"")) && blank(tidy(100,105,"")) && blank(tidy(unset(),unset(),""))
+    let seed = 3301u64
+    for _n in 0..3000 {
+        seed = (seed*48271)%2147483647
+        let r = tidy(seed%140,(seed/140)%140,"x")
+        assert allowed(120,r.width) && allowed(105,r.opacity)
+        assert r.width == unset() || (r.width>=35 && r.width<=95)
+        let again = tidy(r.width,r.opacity,r.display)
+        assert again.width == r.width && again.opacity == r.opacity && again.display == "x"
+    }
+}
+test "a rule only names a display that is connected" {
+    assert displayAt(["a","b"],"b") == 1
+    assert displayAt(["a","b"],"c") == 2
+    assert displayAt(["a","b"],"") == 2
+}
+test "an app keeps its own dimness beside the standard one" {
+    assert dimness(unset(),60) == 1.0-60.0/100.0
+    assert dimness(100,60) == 0.0
+    assert dimness(0,60) == 1.0
+}

@@ -23,8 +23,15 @@ priv fn publishLayout(d:Desktop) needs { Mac } {
     put(info,ns(c"glass"),boolean(!disabled(c"NoGlass")))
     put(info,ns(c"guide"),boolean(!disabled(c"HideGuide")))
     let displays = array()
-    for s in d.strips {
+    let keys = homeNames(d)
+    let screens = get(Mac.cls(c"NSScreen"),c"screens")
+    for n in 0..d.strips.len() {
+        let s = d.strips[n]
         let screen = dict()
+        if n<keys.len() && n<get(screens,c"count") {
+            put(screen,ns(c"id"),words(keys[n]))
+            put(screen,ns(c"name"),get(send(screens,c"objectAtIndex:",n),c"localizedName"))
+        }
         put(screen,ns(c"carousel"),boolean(s.carousel))
         let pairs = array()
         for i in 0..s.columns.len() {
@@ -58,6 +65,7 @@ priv fn publishLayout(d:Desktop) needs { Mac } {
         put(entry,ns(c"floating"),boolean(w.floating))
         let name = get(w.app,c"localizedName")
         if name != 0 { put(entry,ns(c"app"),name) }
+        if appKey(w.app) != 0 { put(entry,ns(c"appID"),appKey(w.app)) }
         let _ = send(windows,c"addObject:",entry)
     }
     put(info,ns(c"windows"),windows)
@@ -138,6 +146,7 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         put(info,ns(c"overview"),boolean(flag(c"BPMapOpen")))
         put(info,ns(c"liveBackground"),boolean(flag(c"BPLive")))
         put(info,ns(c"floatingApps"),rules())
+        put(info,ns(c"appRules"),ruleSummary())
         put(info,ns(c"shortcuts"),shortcutInfo())
         put(info,ns(c"accessibility"),boolean(Mac.trust()))
         return toolResult(jsonText(info),false)
@@ -169,6 +178,31 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         let _ = send(queue(),c"addObject:",rule)
         wake()
         return toolResult(ns(c"Queued rule removal. Verify with layout."),false)
+    }
+    if equal(name,c"set_app_rule") {
+        let id = field(args,c"app")
+        if send(id,c"isKindOfClass:",Mac.cls(c"NSString")) == 0 || get(id,c"length") == 0 || get(id,c"length")>1000 { return toolResult(ns(c"Expected app, an appID from layout"),true) }
+        let r = ruleFor(id)
+        let floats = send(rules(),c"containsObject:",id) != 0
+        let fields = get(args,c"allKeys")
+        let nothing = get(Mac.cls(c"NSNull"),c"null")
+        for i in 0..get(fields,c"count") {
+            let key = send(fields,c"objectAtIndex:",i)
+            let value = send(args,c"objectForKey:",key)
+            let number = send(value,c"isKindOfClass:",Mac.cls(c"NSNumber")) != 0
+            if equal(key,c"app") { continue }
+            if equal(key,c"floating") && number { floats = get(value,c"boolValue") != 0; continue }
+            if equal(key,c"display") && (value == nothing || send(value,c"isKindOfClass:",Mac.cls(c"NSString")) != 0) { r.display = read(value); continue }
+            if equal(key,c"width") && (value == nothing || (number && amount(args,c"width") != unset())) { r.width = amount(args,c"width"); continue }
+            if equal(key,c"opacity") && (value == nothing || (number && amount(args,c"opacity") != unset())) { r.opacity = amount(args,c"opacity"); continue }
+            return toolResult(ns(c"Value is not allowed by this tool's schema"),true)
+        }
+        let checked = tidy(r.width,r.opacity,r.display)
+        if checked.width != r.width || checked.opacity != r.opacity || checked.display != r.display { return toolResult(ns(c"Value is outside the range or step in this tool's schema"),true) }
+        saveRule(id,r)
+        queueRule(id,floats)
+        wake()
+        return toolResult(jsonText(ruleInfo(r)),false)
     }
     if equal(name,c"set_shortcut") && get(args,c"count") == 2 {
         let action = field(args,c"action")

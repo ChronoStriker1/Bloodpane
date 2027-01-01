@@ -112,9 +112,18 @@ Choose **Settings…** from the menu. Changes apply and save immediately. Tabs g
 | Hyper guide | On or off | On |
 | Keyboard shortcuts | Any key for each of the 24 actions | See [the table](#keyboard) |
 | Open at login | On or off | Off |
-| Floating apps | Remove saved rules | iPhone Mirroring |
+| App rules | Float, width, opacity and display for each app | iPhone Mirroring floats |
 
 Each column has its own width. **New column width** sets where new columns start and leaves existing ones alone. Hyper + N, M, F and pinch resize only the current column, and the columns beside it stay edge to edge. The window changes size throughout the animation, as fast as its app can redraw. Its width follows it when you move it, stack it or send it to another display. If an app refuses to shrink that far, its column grows to fit. A single column fills the display.
+
+The **Apps** tab holds rules for one app at a time. Pick an app, including one that isn't running but has rules.
+
+- **Always float** keeps its windows out of the row.
+- **Column width** is where its new columns start, from 35% to 95%.
+- **Opacity when inactive** replaces the standard level for that app. At 100% it is never dimmed, which suits video.
+- **Opens on** sends its new windows to one display. The rule waits while that display is disconnected.
+
+Changes also apply to the app's open windows and clear the undo history. A window that returns to a remembered place keeps that place.
 
 Carousel applies to every display. Hyper + C changes only the current display. The preview follows a slider while you drag it.
 
@@ -146,6 +155,7 @@ printf '%s\n' "$HOME/Applications/Bloodpane.app/Contents/MacOS/Bloodpane"
 - **set_opacity** takes an integer `percent` from 0 to 100 in steps of five, including the 60, 75 and 90 presets. It updates the slider and saves the value immediately.
 - **set_column_width** and **set_scroll_sensitivity** take an integer `percent`. **set_animation_duration** takes integer `milliseconds`. Each uses the range and step in the Settings table. To resize the focused column, use the `narrow`, `widen` and `toggle_full` commands.
 - **pair_with** takes a `window_id` and pairs that window with the focused one. **set_pair_split** takes the focused half's `percent`, from 20 to 80 in steps of five.
+- **set_app_rule** takes an `app` (an `appID` from the layout) and any of `width`, `opacity`, `display` and `floating`. Leave a field out to keep it, or pass `null` for the standard. `appRules` in the layout lists every rule, and each display has an `id` to use here.
 - **remove_floating_app** takes an exact `rule` from `floatingApps`, even if that app is closed.
 - **set_shortcut** takes an `action` and a `key`, such as `H`, `F5` or `Space`. `shortcuts` in the layout lists every action and its key. A key already in use swaps with the action's old one. The `reset_shortcuts` command restores the defaults and `open_shortcuts` shows them in Settings.
 - **set_swipe_gesture** takes `fingers`: `off`, `three` or `four`. **set_mouse_hyper** takes `button`: `off`, `back` or `forward`. The `toggle_pinch`, `toggle_reverse_scroll` and `toggle_reverse_swipe` commands change the other gesture settings.
