@@ -39,7 +39,8 @@ priv fn identify(el:u64) -> u64 needs { Mac } {
     out[0].to_u64()
 }
 priv fn workspace() -> u64 needs { Mac } { get(Mac.cls(c"NSWorkspace"),c"sharedWorkspace") }
-priv fn front() -> u64 needs { Mac } {
+priv fn front(d:Desktop) -> u64 needs { Mac } {
+    if get(app(),c"isActive") != 0 { return d.front }
     let a = Mac.ax(Mac.pid(get(workspace(),c"frontmostApplication"),Mac.sel(c"processIdentifier")))
     if a == 0 { return 0 }
     defer Mac.release(a)
@@ -97,7 +98,7 @@ priv fn attach(mut d:Desktop,id:u64,screen:u64) {
     insert(mut d.strips[screen],id,slot)
 }
 priv fn scan(mut d:Desktop) -> bool needs { Mac } {
-    let focused = front()
+    let focused = front(d)
     let dirty = false
     let visible = Mac.auto(Mac.list(1,0))
     let owners = get(Mac.cls(c"NSMutableSet"),c"set")
@@ -222,8 +223,9 @@ priv fn measured(start:f64,end:f64,current:f64) -> f64 {
     std.num.clamp((current-start)/(end-start),0.0,1.0)
 }
 priv fn progress(d:Desktop,elapsed:f64,scene:u64) -> f64 needs { Mac } {
-    if elapsed>=0.38 { return 1.0 }
-    let t = std.num.clamp(elapsed/0.21,0.0,1.0)
+    let duration = preference(121).to_f64()/1000.0
+    if elapsed>=duration+0.17 { return 1.0 }
+    let t = if elapsed>=duration { 1.0 } else { elapsed/duration }
     let value = t*t*(3.0-2.0*t)
     let distance = 0.0
     for w in d.windows {
@@ -264,8 +266,7 @@ test "observed progress works in both directions without overshoot" {
     assert measured(-945.0,189.0,-960.0) == 0.0
 }
 
-priv fn raiseWindow(d:Desktop) needs { Mac } {
-    let id = selected(d.strips[d.active])
+priv fn raiseWindow(d:Desktop,id:u64) needs { Mac } {
     let i = index(d,id)
     if i == d.windows.len() { return }
     let w = d.windows[i]
@@ -285,7 +286,7 @@ priv fn releaseAll(mut d:Desktop) needs { Mac } {
     d.areas.clear()
     d.strips.clear()
     d.screens = screens()
-    for _f in d.screens { d.strips.push(strip()) }
+    for _f in d.screens { d.strips.push(freshStrip()) }
     d.active = 0
     d.front = 0
 }

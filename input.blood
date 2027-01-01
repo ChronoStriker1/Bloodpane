@@ -72,6 +72,7 @@ priv fn listen() -> u64 needs { Mac } {
     if tap != 0 {
         let src = Mac.source(0,tap,0)
         Mac.add(Mac.mainLoop(),src,ns(c"kCFRunLoopDefaultMode"))
+        Mac.add(Mac.mainLoop(),src,ns(c"NSEventTrackingRunLoopMode"))
         Mac.release(src)
         put(state(),ns(c"BPTap"),num(tap))
     }

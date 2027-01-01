@@ -33,25 +33,6 @@ priv fn wallpaper(screen:u64) -> u64 needs { Mac } {
     if image != 0 { put(state(),url,image); Mac.release(image) }
     image
 }
-priv fn opacity() -> u64 needs { Mac } {
-    let saved = send(defaults(),c"objectForKey:",ns(c"Opacity"))
-    if send(saved,c"isKindOfClass:",Mac.cls(c"NSNumber")) == 0 { return 75 }
-    opacityStep(Mac.scalar(saved,Mac.sel(c"doubleValue")))
-}
-priv fn opacityStep(value:f64) -> u64 {
-    if value<0.0 || value>100.0 { return 75 }
-    ((value+2.5)/5.0).to_u64()*5
-}
-test "opacity uses five point increments across the full range" {
-    assert opacityStep(0.0) == 0
-    assert opacityStep(22.4) == 20
-    assert opacityStep(22.5) == 25
-    assert opacityStep(60.0) == 60
-    assert opacityStep(75.0) == 75
-    assert opacityStep(90.0) == 90
-    assert opacityStep(99.0) == 100
-    assert opacityStep(101.0) == 75
-}
 priv fn shade(id:u64,slot:u64,b:Box,screen:u64,height:f64) needs { Mac } {
     let f = Mac.frame(screen,Mac.sel(c"frame"))
     let cacheKey = num(get(screen,c"hash"))
@@ -92,7 +73,7 @@ priv fn shade(id:u64,slot:u64,b:Box,screen:u64,height:f64) needs { Mac } {
     }
     let _ = send(sub,c"setContents:",image)
     let _ = Mac.rect(sub,Mac.sel(c"setFrame:"),Box { x:f.x-rect.x,y:f.y-rect.y,w:f.w,h:f.h })
-    let _ = Mac.real(panel,Mac.sel(c"setAlphaValue:"),1.0-opacity().to_f64()/100.0)
+    let _ = Mac.real(panel,Mac.sel(c"setAlphaValue:"),1.0-preference(105).to_f64()/100.0)
     let _ = get(panel,c"orderFrontRegardless")
 }
 priv fn glass(d:Desktop,z:u64) needs { Mac } {

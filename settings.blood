@@ -1,0 +1,337 @@
+namespace bloodpane
+
+@derive(Copy)
+priv struct Range { low:u64, high:u64, step:u64, fallback:u64 }
+
+priv fn range(tag:u64) -> Range {
+    if tag == 105 { return Range { low:0,high:100,step:5,fallback:75 } }
+    if tag == 120 { return Range { low:35,high:95,step:5,fallback:75 } }
+    if tag == 121 { return Range { low:0,high:450,step:30,fallback:210 } }
+    Range { low:25,high:300,step:25,fallback:100 }
+}
+priv fn preferenceKey(tag:u64) -> u64 needs { Mac } {
+    if tag == 105 { return ns(c"Opacity") }
+    if tag == 120 { return ns(c"ColumnWidth") }
+    if tag == 121 { return ns(c"AnimationMilliseconds") }
+    ns(c"ScrollSensitivity")
+}
+priv fn stepped(r:Range,value:f64) -> u64 {
+    if !(value>=r.low.to_f64() && value<=r.high.to_f64()) { return r.fallback }
+    let steps = ((value-r.low.to_f64())/r.step.to_f64()+0.5).to_u64()
+    r.low+steps*r.step
+}
+priv fn preference(tag:u64) -> u64 needs { Mac } {
+    let saved = send(defaults(),c"objectForKey:",preferenceKey(tag))
+    if send(saved,c"isKindOfClass:",Mac.cls(c"NSNumber")) == 0 { return range(tag).fallback }
+    stepped(range(tag),Mac.scalar(saved,Mac.sel(c"doubleValue")))
+}
+priv fn setPreference(tag:u64,value:u64) needs { Mac } {
+    if value == preference(tag) { return }
+    put(defaults(),preferenceKey(tag),num(value))
+    if tag == 105 {
+        let list = panels()
+        for i in 0..get(list,c"count") {
+            let _ = Mac.real(send(list,c"objectAtIndex:",i),Mac.sel(c"setAlphaValue:"),1.0-value.to_f64()/100.0)
+        }
+    }
+    if tag == 120 { post(120); wake() }
+    syncValue(field(state(),c"BPOpacityRow"),105)
+    checkPresets()
+    syncValue(settingsView(),tag)
+    drawPreview(tag == 121)
+}
+priv fn freshStrip() -> Strip needs { Mac } {
+    let s = strip()
+    s.width = preference(120).to_i64()
+    s.carousel = disabled(c"StartCarousel")
+    s
+}
+
+test "slider steps cover each range and reject values outside it" {
+    assert stepped(range(105),0.0) == 0
+    assert stepped(range(105),22.4) == 20
+    assert stepped(range(105),22.5) == 25
+    assert stepped(range(105),60.0) == 60
+    assert stepped(range(105),100.0) == 100
+    assert stepped(range(105),101.0) == 75
+    assert stepped(range(120),35.0) == 35
+    assert stepped(range(120),34.0) == 75
+    assert stepped(range(120),68.0) == 70
+    assert stepped(range(121),0.0) == 0
+    assert stepped(range(121),224.0) == 210
+    assert stepped(range(121),-30.0) == 210
+    assert stepped(range(122),300.0) == 300
+    assert stepped(range(122),0.0) == 100
+}
+test "random saved numbers always load as a slider position" {
+    let seed = 9157u64
+    for _n in 0..4000 {
+        seed = (seed*48271)%2147483647
+        let tag = [105u64,120,121,122][seed%4]
+        let r = range(tag)
+        let raw = (seed%70000).to_f64()/100.0-100.0
+        let value = stepped(r,raw)
+        assert value>=r.low && value<=r.high && (value-r.low)%r.step == 0
+        assert stepped(r,value.to_f64()) == value
+        if raw>=r.low.to_f64() && raw<=r.high.to_f64() {
+            let gap = value.to_f64()-raw
+            assert gap*2.0<=r.step.to_f64() && gap*2.0>= -r.step.to_f64()
+        }
+    }
+}
+
+priv fn stepSlider(frame:Box,tag:u64,name:u64) -> u64 needs { Mac } {
+    let r = range(tag)
+    let slider = Mac.auto(Mac.rect(get(Mac.cls(c"NSSlider"),c"alloc"),Mac.sel(c"initWithFrame:"),frame))
+    let _ = Mac.real(slider,Mac.sel(c"setMaxValue:"),((r.high-r.low)/r.step).to_f64())
+    let _ = send(slider,c"setNumberOfTickMarks:",(r.high-r.low)/r.step+1)
+    let _ = send(slider,c"setAllowsTickMarkValuesOnly:",1)
+    let _ = send(slider,c"setContinuous:",1)
+    let _ = send(slider,c"setAccessibilityLabel:",name)
+    let _ = send(slider,c"setTag:",tag)
+    let _ = send(slider,c"setTarget:",app())
+    let _ = send(slider,c"setAction:",Mac.sel(c"bloodpane:"))
+    slider
+}
+priv fn textLabel(text:u64,frame:Box) -> u64 needs { Mac } {
+    let label = send(Mac.cls(c"NSTextField"),c"labelWithString:",text)
+    let _ = Mac.rect(label,Mac.sel(c"setFrame:"),frame)
+    label
+}
+priv fn valueLabel(frame:Box,tag:u64) -> u64 needs { Mac } {
+    let label = textLabel(ns(c""),frame)
+    let _ = send(label,c"setAlignment:",2)
+    let _ = send(label,c"setTag:",1000+tag)
+    let _ = send(label,c"setFont:",Mac.tint(Mac.cls(c"NSFont"),Mac.sel(c"monospacedDigitSystemFontOfSize:weight:"),13.0,0.0))
+    label
+}
+priv fn syncValue(root:u64,tag:u64) needs { Mac } {
+    let r = range(tag)
+    let value = preference(tag)
+    let slider = send(root,c"viewWithTag:",tag)
+    let text = send(get(num(value),c"stringValue"),c"stringByAppendingString:",if tag == 121 { ns(c" ms") } else { ns(c"%") })
+    let _ = send(slider,c"setIntegerValue:",(value-r.low)/r.step)
+    let _ = send(slider,c"setAccessibilityValueDescription:",text)
+    let _ = send(send(root,c"viewWithTag:",1000+tag),c"setStringValue:",text)
+}
+priv fn checkPresets() needs { Mac } {
+    let levels = field(state(),c"BPLevels")
+    for v in [160u64,175,190] { checked(levels,v,v == 100+preference(105)) }
+}
+
+priv fn settingsHeight() -> f64 { 604.0 }
+priv fn settingsView() -> u64 needs { Mac } { field(state(),c"BPSettingsView") }
+priv fn rowBox(top:f64,x:f64,w:f64,h:f64) -> Box { Box { x:x,y:settingsHeight()-top-17.0-h/2.0,w:w,h:h } }
+
+priv fn nameRow(view:u64,top:f64,name:u64) needs { Mac } {
+    let _ = send(view,c"addSubview:",textLabel(name,rowBox(top,28.0,210.0,18.0)))
+}
+priv fn sliderRow(view:u64,top:f64,name:u64,tag:u64) needs { Mac } {
+    nameRow(view,top,name)
+    let _ = send(view,c"addSubview:",stepSlider(rowBox(top,238.0,216.0,24.0),tag,name))
+    let _ = send(view,c"addSubview:",valueLabel(rowBox(top,460.0,64.0,18.0),tag))
+}
+priv fn trailing(view:u64,top:f64,control:u64) needs { Mac } {
+    let size = Mac.position(control,Mac.sel(c"fittingSize"))
+    let _ = Mac.rect(control,Mac.sel(c"setFrame:"),rowBox(top,524.0-size.x,size.x,size.y))
+    let _ = send(view,c"addSubview:",control)
+}
+priv fn switchRow(view:u64,top:f64,name:u64,tag:u64) needs { Mac } {
+    nameRow(view,top,name)
+    let toggle = Mac.auto(get(Mac.cls(c"NSSwitch"),c"new"))
+    let _ = send(toggle,c"setTag:",tag)
+    let _ = send(toggle,c"setTarget:",app())
+    let _ = send(toggle,c"setAction:",Mac.sel(c"bloodpane:"))
+    let _ = send(toggle,c"setAccessibilityLabel:",name)
+    trailing(view,top,toggle)
+}
+priv fn divider(view:u64,top:f64) needs { Mac } {
+    let line = Mac.auto(Mac.rect(get(Mac.cls(c"NSBox"),c"alloc"),Mac.sel(c"initWithFrame:"),Box { x:28.0,y:settingsHeight()-top,w:496.0,h:1.0 }))
+    let _ = send(line,c"setBoxType:",2)
+    let _ = send(view,c"addSubview:",line)
+}
+
+priv fn cgColor(name:std.ffi.CStr) -> u64 needs { Mac } { get(get(Mac.cls(c"NSColor"),name),c"CGColor") }
+priv fn gray(white:f64,alpha:f64) -> u64 needs { Mac } {
+    get(Mac.tint(Mac.cls(c"NSColor"),Mac.sel(c"colorWithWhite:alpha:"),white,alpha),c"CGColor")
+}
+priv fn previewTile() -> u64 needs { Mac } {
+    let tile = get(Mac.cls(c"CALayer"),c"layer")
+    let _ = Mac.rect(tile,Mac.sel(c"setFrame:"),Box { x:0.0,y:0.0,w:200.0,h:100.0 })
+    let _ = Mac.real(tile,Mac.sel(c"setCornerRadius:"),7.0)
+    let _ = send(tile,c"setMasksToBounds:",1)
+    let _ = send(tile,c"setBackgroundColor:",gray(0.97,1.0))
+    let bar = get(Mac.cls(c"CALayer"),c"layer")
+    let _ = Mac.rect(bar,Mac.sel(c"setFrame:"),Box { x:0.0,y:84.0,w:200.0,h:16.0 })
+    let _ = send(bar,c"setAutoresizingMask:",10)
+    let _ = send(bar,c"setBackgroundColor:",gray(0.86,1.0))
+    let _ = send(tile,c"addSublayer:",bar)
+    let colors = [cgColor(c"systemRedColor"),cgColor(c"systemYellowColor"),cgColor(c"systemGreenColor")]
+    for i in 0..colors.len() {
+        let dot = get(Mac.cls(c"CALayer"),c"layer")
+        let _ = Mac.rect(dot,Mac.sel(c"setFrame:"),Box { x:7.0+i.to_f64()*9.0,y:5.0,w:6.0,h:6.0 })
+        let _ = Mac.real(dot,Mac.sel(c"setCornerRadius:"),3.0)
+        let _ = send(dot,c"setBackgroundColor:",colors[i])
+        let _ = send(bar,c"addSublayer:",dot)
+    }
+    for i in 0u64..3 {
+        let line = get(Mac.cls(c"CALayer"),c"layer")
+        let _ = Mac.rect(line,Mac.sel(c"setFrame:"),Box { x:14.0,y:62.0-i.to_f64()*14.0,w:150.0-i.to_f64()*34.0,h:5.0 })
+        let _ = send(line,c"setAutoresizingMask:",10)
+        let _ = Mac.real(line,Mac.sel(c"setCornerRadius:"),2.5)
+        let _ = send(line,c"setBackgroundColor:",gray(0.8,1.0))
+        let _ = send(tile,c"addSublayer:",line)
+    }
+    tile
+}
+priv fn previewStrip(width:i64,carousel:bool,slot:u64) -> Strip {
+    let s = strip()
+    for id in 1u64..5 { insert(mut s,id,id-1) }
+    s.width = width
+    s.carousel = carousel
+    s.current = slot
+    s
+}
+priv fn drawPreview(play:bool) needs { Mac } {
+    let stage = field(state(),c"BPPreview")
+    if stage == 0 { return }
+    let slot = get(field(state(),c"BPPreviewSlot"),c"unsignedLongLongValue")
+    if play { slot = 3-slot; put(state(),ns(c"BPPreviewSlot"),num(slot)) }
+    let bounds = Mac.frame(stage,Mac.sel(c"bounds"))
+    let s = previewStrip(preference(120).to_i64(),disabled(c"StartCarousel"),slot)
+    let dim = if disabled(c"NoGlass") { 1.0 } else { preference(105).to_f64()/100.0 }
+    let transaction = Mac.cls(c"CATransaction")
+    let _ = get(transaction,c"begin")
+    let _ = send(transaction,c"setDisableActions:",if play && preference(121)>0 { 0 } else { 1 })
+    let _ = Mac.real(transaction,Mac.sel(c"setAnimationDuration:"),preference(121).to_f64()/1000.0)
+    let tiles = get(stage,c"sublayers")
+    for i in 0..get(tiles,c"count") {
+        let tile = send(tiles,c"objectAtIndex:",i)
+        let b = target(s,i+1,bounds)
+        let active = i == slot
+        let _ = Mac.rect(tile,Mac.sel(c"setFrame:"),Box { x:b.x+3.0,y:b.y+6.0,w:b.w-6.0,h:b.h-12.0 })
+        let _ = Mac.real(tile,Mac.sel(c"setZPosition:"),if active { 1.0 } else { 0.0 })
+        let level = Mac.real(Mac.cls(c"NSNumber"),Mac.sel(c"numberWithDouble:"),if active { 1.0 } else { dim })
+        let _ = Mac.pair(tile,Mac.sel(c"setValue:forKey:"),level,ns(c"opacity"))
+    }
+    let _ = get(transaction,c"commit")
+}
+
+priv fn settingsContent() -> u64 needs { Mac } {
+    let frame = Box { x:0.0,y:0.0,w:552.0,h:settingsHeight() }
+    let view = Mac.auto(Mac.rect(get(Mac.cls(c"NSView"),c"alloc"),Mac.sel(c"initWithFrame:"),frame))
+    let preview = Mac.auto(Mac.rect(get(Mac.cls(c"NSView"),c"alloc"),Mac.sel(c"initWithFrame:"),Box { x:28.0,y:settingsHeight()-220.0,w:496.0,h:176.0 }))
+    let _ = send(preview,c"setWantsLayer:",1)
+    let _ = send(preview,c"setAccessibilityElement:",1)
+    let _ = send(preview,c"setAccessibilityRole:",ns(c"AXImage"))
+    let _ = send(preview,c"setAccessibilityLabel:",ns(c"Layout preview"))
+    let stage = get(preview,c"layer")
+    let _ = Mac.real(stage,Mac.sel(c"setCornerRadius:"),12.0)
+    let _ = send(stage,c"setMasksToBounds:",1)
+    let _ = send(stage,c"setContentsGravity:",ns(c"resizeAspectFill"))
+    let _ = send(stage,c"setBackgroundColor:",gray(0.25,1.0))
+    for _i in 0..4 { let _ = send(stage,c"addSublayer:",previewTile()) }
+    put(state(),ns(c"BPPreview"),stage)
+    put(state(),ns(c"BPPreviewSlot"),num(1))
+    let _ = send(view,c"addSubview:",preview)
+
+    sliderRow(view,232.0,ns(c"Column width"),120)
+    switchRow(view,266.0,ns(c"Carousel"),131)
+    divider(view,308.0)
+    sliderRow(view,316.0,ns(c"Animation duration"),121)
+    sliderRow(view,350.0,ns(c"Trackpad scroll sensitivity"),122)
+    divider(view,392.0)
+    switchRow(view,400.0,ns(c"Inactive window transparency"),5)
+    sliderRow(view,434.0,ns(c"Inactive window opacity"),105)
+    switchRow(view,468.0,ns(c"Live background"),106)
+    divider(view,510.0)
+    switchRow(view,518.0,ns(c"Hyper guide"),102)
+    nameRow(view,552.0,ns(c"Floating apps"))
+    let list = Mac.auto(Mac.rect(get(Mac.cls(c"NSPopUpButton"),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(552.0,354.0,170.0,26.0)))
+    let _ = send(list,c"setPullsDown:",1)
+    let _ = send(list,c"setTag:",101)
+    let _ = send(list,c"setAutoenablesItems:",0)
+    let _ = send(list,c"setAccessibilityLabel:",ns(c"Floating apps"))
+    let _ = send(list,c"setToolTip:",ns(c"Hyper + P adds or removes the current app"))
+    let _ = send(view,c"addSubview:",list)
+    view
+}
+priv fn floatingItems(menu:u64) needs { Mac } {
+    let list = rules()
+    for n in 0..get(list,c"count") {
+        let entry = menuItem(menu,c"Remove",200)
+        let name = send(list,c"objectAtIndex:",n)
+        let _ = send(entry,c"setRepresentedObject:",name)
+        let _ = send(entry,c"setTitle:",send(ns(c"Remove  "),c"stringByAppendingString:",name))
+    }
+}
+priv fn syncSettings() needs { Mac } {
+    let view = settingsView()
+    if view == 0 { return }
+    for tag in [105u64,120,121,122] { syncValue(view,tag) }
+    let on = [[5u64,if disabled(c"NoGlass") { 0 } else { 1 }],[102,if disabled(c"HideGuide") { 0 } else { 1 }],[106,if flag(c"BPLive") { 1 } else { 0 }],[131,if disabled(c"StartCarousel") { 1 } else { 0 }]]
+    for pair in on { let _ = send(send(view,c"viewWithTag:",pair[0]),c"setState:",pair[1]) }
+    let list = send(view,c"viewWithTag:",101)
+    let menu = Mac.auto(get(Mac.cls(c"NSMenu"),c"new"))
+    let count = get(rules(),c"count")
+    let title = if count == 1 { ns(c" app") } else { ns(c" apps") }
+    let _ = menuItem(menu,c"Apps",0)
+    let _ = send(send(menu,c"itemAtIndex:",0),c"setTitle:",send(get(num(count),c"stringValue"),c"stringByAppendingString:",title))
+    floatingItems(menu)
+    let _ = send(list,c"setMenu:",menu)
+    let _ = send(list,c"setEnabled:",if count>0 { 1 } else { 0 })
+    drawPreview(false)
+}
+priv fn openSettings() needs { Mac } {
+    let window = field(state(),c"BPSettingsWindow")
+    if window == 0 {
+        let frame = Box { x:0.0,y:0.0,w:552.0,h:settingsHeight() }
+        window = Mac.panel(get(Mac.cls(c"NSWindow"),c"alloc"),Mac.sel(c"initWithContentRect:styleMask:backing:defer:"),frame,32771,2,false)
+        let _ = send(window,c"setReleasedWhenClosed:",0)
+        let _ = send(window,c"setTitle:",ns(c"Bloodpane Settings"))
+        let _ = send(window,c"setTitlebarAppearsTransparent:",1)
+        let _ = send(window,c"setLevel:",3)
+        let _ = send(window,c"setCollectionBehavior:",2)
+        let view = settingsContent()
+        let glassClass = Mac.cls(c"NSGlassEffectView")
+        if glassClass != 0 {
+            let back = Mac.auto(Mac.rect(get(glassClass,c"alloc"),Mac.sel(c"initWithFrame:"),frame))
+            let _ = send(window,c"setOpaque:",0)
+            let _ = send(window,c"setBackgroundColor:",get(Mac.cls(c"NSColor"),c"clearColor"))
+            let _ = send(back,c"setContentView:",view)
+            let _ = send(window,c"setContentView:",back)
+        } else { let _ = send(window,c"setContentView:",view) }
+        put(state(),ns(c"BPSettingsView"),view)
+        put(state(),ns(c"BPSettingsWindow"),window)
+        Mac.release(window)
+        let action = Mac.sel(c"bloodpaneClosed:")
+        assert Mac.method(Mac.cls(c"NSApplication"),action,Mac.symbol(-2,c"bp_closed"),c"v@:@")
+        Mac.observe(get(Mac.cls(c"NSNotificationCenter"),c"defaultCenter"),Mac.sel(c"addObserver:selector:name:object:"),app(),action,ns(c"NSWindowWillCloseNotification"),window)
+        let _ = get(window,c"center")
+    }
+    let image = wallpaper(get(Mac.cls(c"NSScreen"),c"mainScreen"))
+    let _ = send(field(state(),c"BPPreview"),c"setContents:",image)
+    syncSettings()
+    let _ = send(app(),c"activateIgnoringOtherApps:",1)
+    let _ = send(window,c"makeKeyAndOrderFront:",0)
+    let _ = get(window,c"orderFrontRegardless")
+}
+priv fn closeShortcut() needs { Mac } {
+    let bar = Mac.auto(get(Mac.cls(c"NSMenu"),c"new"))
+    let file = Mac.auto(get(Mac.cls(c"NSMenu"),c"new"))
+    let holder = menuItem(bar,c"File",0)
+    let _ = Mac.triple(file,Mac.sel(c"addItemWithTitle:action:keyEquivalent:"),ns(c"Close"),Mac.sel(c"performClose:"),ns(c"w"))
+    let _ = send(holder,c"setSubmenu:",file)
+    let _ = send(app(),c"setMainMenu:",bar)
+}
+
+test "the preview uses the real layout and keeps four columns" {
+    let f = Box { x:0.0,y:0.0,w:496.0,h:176.0 }
+    let s = previewStrip(75,false,1)
+    assert s.columns.len() == 4 && selected(s) == 2
+    assert target(s,2,f).x == 62.0 && target(s,2,f).w == 372.0
+    assert target(s,1,f).x == -310.0
+    assert target(s,3,f).x == 434.0
+    let c = previewStrip(75,true,1)
+    assert target(c,1,f).x == 0.0 && target(c,3,f).x == 124.0
+}

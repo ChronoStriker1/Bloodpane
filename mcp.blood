@@ -2,13 +2,16 @@ namespace bloodpane
 
 priv fn toolsList() -> u64 needs { Mac } {
     let tools = array()
-    let names = [ns(c"layout"),ns(c"focus"),ns(c"command"),ns(c"set_opacity"),ns(c"remove_floating_app")]
+    let names = [ns(c"layout"),ns(c"focus"),ns(c"command"),ns(c"set_opacity"),ns(c"remove_floating_app"),preferenceTool(120),preferenceTool(121),preferenceTool(122)]
     let descriptions = [
-        ns(c"Read Bloodpane state including opacity, liveBackground, floatingApps and accessibility. Displays are zero-based. Columns list tiled IDs top to bottom. No window titles or contents."),
+        ns(c"Read Bloodpane state including opacity, default column width, default Carousel, animation duration, scroll sensitivity, liveBackground, floatingApps and accessibility. Displays are zero-based. Columns list tiled IDs top to bottom. No window titles or contents."),
         ns(c"Focus a tiled window by ID from layout, switching displays if needed."),
-        ns(c"Queue a Bloodpane action on the active strip or focused window. Stack actions repeat to detach. toggle_app_float changes a persistent rule. restore releases frames until the next layout command. quit restores windows and exits Bloodpane. request_accessibility opens the system prompt if needed. Verify with layout."),
+        ns(c"Queue a Bloodpane action on the active strip or focused window. Stack actions repeat to detach. toggle_app_float changes a persistent rule. toggle_carousel changes the active display. toggle_default_carousel saves the default and applies it to every display. open_settings shows the Settings window. restore releases frames until the next layout command. quit restores windows and exits Bloodpane. request_accessibility opens the system prompt if needed. Verify with layout."),
         ns(c"Set inactive window opacity from 0 to 100 percent in steps of 5. Persists even with transparency disabled."),
-        ns(c"Remove an exact floatingApps rule from layout, including for a closed app.")
+        ns(c"Remove an exact floatingApps rule from layout, including for a closed app."),
+        ns(c"Save the default column width and apply it to every display, from 35 to 95 percent in steps of 5. The narrow and widen commands adjust one display without changing this default."),
+        ns(c"Set how long strip animations take, from 0 to 450 milliseconds in steps of 30. 0 turns animation off."),
+        ns(c"Set Hyper trackpad scroll sensitivity from 25 to 300 percent in steps of 25. 100 is the standard speed.")
     ]
     for i in 0..names.len() {
         let tool = dict()
@@ -19,14 +22,16 @@ priv fn toolsList() -> u64 needs { Mac } {
         put(schema,ns(c"additionalProperties"),boolean(false))
         let props = dict()
         if i != 0 {
-            let key = [ns(c"window_id"),ns(c"action"),ns(c"percent"),ns(c"rule")][i-1]
+            let tag = [0u64,0,0,105,0,120,121,122][i]
+            let key = if tag != 0 { preferenceArgument(tag) } else { [0u64,ns(c"window_id"),ns(c"action"),0,ns(c"rule")][i] }
             let spec = dict()
-            put(spec,ns(c"type"),if i == 1 || i == 3 { ns(c"integer") } else { ns(c"string") })
+            put(spec,ns(c"type"),if i == 1 || tag != 0 { ns(c"integer") } else { ns(c"string") })
             if i == 2 { put(spec,ns(c"enum"),send(get(actions(),c"allKeys"),c"sortedArrayUsingSelector:",Mac.sel(c"compare:"))) }
-            if i == 3 {
-                put(spec,ns(c"minimum"),num(0))
-                put(spec,ns(c"maximum"),num(100))
-                put(spec,ns(c"multipleOf"),num(5))
+            if tag != 0 {
+                let r = range(tag)
+                put(spec,ns(c"minimum"),num(r.low))
+                put(spec,ns(c"maximum"),num(r.high))
+                put(spec,ns(c"multipleOf"),num(r.step))
             }
             put(props,key,spec)
             put(schema,ns(c"required"),send(Mac.cls(c"NSArray"),c"arrayWithObject:",key))

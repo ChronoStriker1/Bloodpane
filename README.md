@@ -54,6 +54,24 @@ Hold Hyper and drag to float and move a window, or right-drag to resize it. Hype
 
 Bloodpane leaves windows above the normal desktop layer alone. It uses window roles and controls to identify compact floating panels without inspecting titles. When a tile covers a compact pop-up on the same layer, Bloodpane shifts the tile to the nearest clear side, leaving an 8-point gap. Closing the pop-up restores the usual layout. The pop-up keeps its own position and Bloodpane leaves keyboard focus alone. On a crowded display, the covering tile may extend past the screen edge temporarily.
 
+## Settings
+
+Choose **Settings…** from the menu. Changes apply and save immediately. The preview at the top uses the same layout code as your real windows. Settings floats above the tiles, and Command + W closes it.
+
+| Setting | Range | Standard |
+| --- | --- | --- |
+| Column width | 35% to 95% in steps of 5 | 75% |
+| Carousel | On or off for every display | Off |
+| Animation duration | 0 to 450 ms in steps of 30 | 210 ms |
+| Trackpad scroll sensitivity | 25% to 300% in steps of 25 | 100% |
+| Inactive window transparency | On or off | On |
+| Inactive window opacity | 0% to 100% in steps of 5 | 75% |
+| Live background | On or off | Off |
+| Hyper guide | On or off | On |
+| Floating apps | Remove saved rules | iPhone Mirroring |
+
+Column width and Carousel apply to every display and become the starting point after a restart, pause or restore. Hyper + N, M and C still adjust one display until then. The preview follows a slider while you drag it. Your windows resize when you release the column width slider.
+
 ## Menu and appearance
 
 **Floating Apps** can remove a rule even when the app is closed. iPhone Mirroring floats by default. Under **Inactive Window Opacity**, drag the slider from 0% to 100% in five-point steps or choose 60%, 75%, or 90%. The effect updates as you drag and Bloodpane remembers the value. At 0% an inactive tile can still receive clicks even when it looks invisible.
@@ -74,11 +92,12 @@ Open Bloodpane, then configure your MCP client to launch the installed executabl
 printf '%s\n' "$HOME/Applications/Bloodpane.app/Contents/MacOS/Bloodpane"
 ```
 
-- **layout** returns app names, window IDs, focus, floating state, display columns and layout settings. It includes `opacity`, `glass`, `liveBackground`, `guide`, `paused`, `accessibility` and `floatingApps`. Rules for apps without bundle identifiers contain executable paths. It omits window titles and contents.
+- **layout** returns app names, window IDs, focus, floating state, display columns and layout settings. It includes `opacity`, `glass`, `liveBackground`, `guide`, `paused`, `accessibility`, `floatingApps`, `defaultWidthPercent`, `defaultCarousel`, `animationMilliseconds` and `scrollSensitivityPercent`. Rules for apps without bundle identifiers contain executable paths. It omits window titles and contents.
 - **set_opacity** takes an integer `percent` from 0 to 100 in steps of five, including the 60, 75 and 90 presets. It updates the slider and saves the value immediately.
+- **set_column_width** and **set_scroll_sensitivity** take an integer `percent`. **set_animation_duration** takes integer `milliseconds`. Each uses the range and step in the Settings table.
 - **remove_floating_app** takes an exact `rule` from `floatingApps`, even if that app is closed.
 - **focus** takes a numeric `window_id` from a tiled column in the layout.
-- **command** takes an `action` from the tool schema. For example, use `move_left`, `stack_below`, `widen` or `toggle_pause`. Menu actions include `toggle_pause`, `restore`, `toggle_float`, `toggle_app_float` (persistent), `toggle_carousel`, `toggle_glass`, `toggle_live_background` and `toggle_guide`. The `request_accessibility` action asks macOS for access. Only the user can approve permissions. The `quit` action restores windows and exits the manager. Reopen Bloodpane to continue.
+- **command** takes an `action` from the tool schema. For example, use `move_left`, `stack_below`, `widen` or `toggle_pause`. Menu actions include `toggle_pause`, `restore`, `toggle_float`, `toggle_app_float` (persistent), `toggle_carousel`, `toggle_glass`, `toggle_live_background`, `toggle_guide`, `toggle_default_carousel` and `open_settings`. The `request_accessibility` action asks macOS for access. Only the user can approve permissions. The `quit` action restores windows and exits the manager. Reopen Bloodpane to continue.
 
 Actions enter the same queue as keyboard commands. Read the layout after the animation to confirm the result. The local message port is available to processes in your login session while Bloodpane runs. Only connect trusted clients. No network listener or separate Accessibility approval is needed.
 

@@ -89,37 +89,25 @@ pub fn changed(_sender:u64,_action:u64,_note:u64) {
     }
 }
 
+@export("bp_closed")
+pub fn closed(_sender:u64,_action:u64,_note:u64) {
+    provide { Mac } {
+        post(109)
+        wake()
+    }
+}
+
 @export("bp_handle")
 pub fn handle(_sender:u64,_action:u64,item:u64) {
     provide { Mac } {
         if send(item,c"isKindOfClass:",Mac.cls(c"NSSlider")) != 0 {
-            let value = opacityStep(Mac.scalar(item,Mac.sel(c"doubleValue"))*5.0)
-            setOpacity(value)
+            let tag = get(item,c"tag")
+            let r = range(tag)
+            setPreference(tag,stepped(r,r.low.to_f64()+Mac.scalar(item,Mac.sel(c"doubleValue"))*r.step.to_f64()))
         } else if get(item,c"tag") == 200 {
             let _ = send(queue(),c"addObject:",get(item,c"representedObject"))
         } else { post(get(item,c"tag")) }
     }
-}
-
-priv fn setOpacity(value:u64) needs { Mac } {
-    if value != opacity() {
-        put(defaults(),ns(c"Opacity"),num(value))
-        syncOpacity(field(state(),c"BPLevels"),value)
-        let list = panels()
-        for i in 0..get(list,c"count") {
-            let _ = Mac.real(send(list,c"objectAtIndex:",i),Mac.sel(c"setAlphaValue:"),1.0-value.to_f64()/100.0)
-        }
-    }
-}
-
-priv fn syncOpacity(levels:u64,value:u64) needs { Mac } {
-    let slider = field(state(),c"BPSlider")
-    let label = field(state(),c"BPPercent")
-    let _ = send(slider,c"setIntegerValue:",value/5)
-    let percent = send(get(num(value),c"stringValue"),c"stringByAppendingString:",ns(c"%"))
-    let _ = send(label,c"setStringValue:",percent)
-    let _ = send(slider,c"setAccessibilityValueDescription:",percent)
-    for v in [160u64,175,190] { checked(levels,v,v == 100+value) }
 }
 
 priv fn menuItem(menu:u64,title:std.ffi.CStr,tag:u64) -> u64 needs { Mac } {
@@ -153,22 +141,10 @@ priv fn setup() -> u64 needs { Mac } {
     let levels = get(Mac.cls(c"NSMenu"),c"new")
     let row = menuItem(levels,c"Custom Opacity",107)
     let view = Mac.auto(Mac.rect(get(Mac.cls(c"NSView"),c"alloc"),Mac.sel(c"initWithFrame:"),Box { x:0.0,y:0.0,w:244.0,h:38.0 }))
-    let slider = Mac.auto(Mac.rect(get(Mac.cls(c"NSSlider"),c"alloc"),Mac.sel(c"initWithFrame:"),Box { x:13.0,y:7.0,w:170.0,h:24.0 }))
-    let _ = Mac.real(slider,Mac.sel(c"setMaxValue:"),20.0)
-    let _ = send(slider,c"setNumberOfTickMarks:",21)
-    let _ = send(slider,c"setAllowsTickMarkValuesOnly:",1)
-    let _ = send(slider,c"setContinuous:",1)
-    let _ = send(slider,c"setAccessibilityLabel:",ns(c"Inactive window opacity"))
-    let _ = send(slider,c"setTarget:",app())
-    let _ = send(slider,c"setAction:",Mac.sel(c"bloodpane:"))
-    let label = send(Mac.cls(c"NSTextField"),c"labelWithString:",ns(c""))
-    let _ = send(label,c"setAlignment:",1)
-    let _ = Mac.rect(label,Mac.sel(c"setFrame:"),Box { x:185.0,y:10.0,w:46.0,h:18.0 })
-    let _ = send(view,c"addSubview:",slider)
-    let _ = send(view,c"addSubview:",label)
+    let _ = send(view,c"addSubview:",stepSlider(Box { x:13.0,y:7.0,w:170.0,h:24.0 },105,ns(c"Inactive window opacity")))
+    let _ = send(view,c"addSubview:",valueLabel(Box { x:185.0,y:10.0,w:46.0,h:18.0 },105))
     let _ = send(row,c"setView:",view)
-    put(state(),ns(c"BPSlider"),slider)
-    put(state(),ns(c"BPPercent"),label)
+    put(state(),ns(c"BPOpacityRow"),view)
     put(state(),ns(c"BPLevels"),levels)
     let _ = send(levels,c"addItem:",get(Mac.cls(c"NSMenuItem"),c"separatorItem"))
     let _ = menuItem(levels,c"60%",160)
@@ -177,6 +153,7 @@ priv fn setup() -> u64 needs { Mac } {
     let _ = send(amount,c"setSubmenu:",levels)
     Mac.release(levels)
     let _ = menuItem(menu,c"Show Hyper Guide",102)
+    let _ = send(menuItem(menu,c"Settings…",108),c"setKeyEquivalent:",ns(c","))
     let _ = menuItem(menu,c"Accessibility Access",103)
     let _ = menuItem(menu,c"Quit Bloodpane",104)
     menu
@@ -213,6 +190,7 @@ pub fn main() -> i32 {
         put(state(),ns(c"BPQueue"),get(Mac.cls(c"NSMutableArray"),c"array"))
         assert Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bloodpane:"),Mac.symbol(-2,c"bp_handle"),c"v@:@")
         let menu = setup()
+        closeShortcut()
         let _ = get(application,c"finishLaunching")
         let wake = Mac.wake(Mac.cls(c"NSEvent"),Mac.sel(c"otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),15,Point { x:0.0,y:0.0 },0,0.0,0,0,0,0,0)
         put(state(),ns(c"BPWake"),wake)
@@ -285,20 +263,16 @@ priv fn updateMenu(menu:u64,d:Desktop) needs { Mac } {
     let _ = send(item(menu,103),c"setHidden:",if Mac.trust() { 1 } else { 0 })
     checked(menu,106,flag(c"BPLive"))
     checked(menu,5,!disabled(c"NoGlass"))
-    syncOpacity(get(item(menu,105),c"submenu"),opacity())
+    syncValue(field(state(),c"BPOpacityRow"),105)
+    checkPresets()
+    syncSettings()
     checked(menu,8,d.strips[d.active].carousel)
     checked(menu,102,!disabled(c"HideGuide"))
     let i = index(d,d.front)
     checked(menu,9,i<d.windows.len() && d.windows[i].floating)
     checked(menu,35,i<d.windows.len() && alwaysFloats(d.windows[i].app))
     let sub = get(Mac.cls(c"NSMenu"),c"new")
-    let list = rules()
-    for n in 0..get(list,c"count") {
-        let entry = menuItem(sub,c"Remove",200)
-        let name = send(list,c"objectAtIndex:",n)
-        let _ = send(entry,c"setRepresentedObject:",name)
-        let _ = send(entry,c"setTitle:",send(ns(c"Remove  "),c"stringByAppendingString:",name))
-    }
+    floatingItems(sub)
     let _ = send(item(menu,101),c"setSubmenu:",sub)
     Mac.release(sub)
 }
@@ -420,7 +394,20 @@ priv fn run(menu:u64) needs { Mac } {
                 glass(d,Mac.auto(Mac.list(1,0)))
                 continue
             }
-            if k == 160 || k == 175 || k == 190 { setOpacity(k-100); continue }
+            if k == 160 || k == 175 || k == 190 { setPreference(105,k-100); continue }
+            if k == 108 { openSettings(); continue }
+            if k == 109 {
+                if get(app(),c"isActive") != 0 { raiseWindow(d,d.front) }
+                continue
+            }
+            if k == 120 || k == 131 {
+                if k == 131 { toggle(c"StartCarousel") }
+                let fresh = freshStrip()
+                for n in 0..d.strips.len() {
+                    if k == 120 { d.strips[n].width = fresh.width } else { d.strips[n].carousel = fresh.carousel }
+                }
+                if d.paused || idle || tap == 0 { updateMenu(menu,d); continue }
+            }
             if k == 5 {
                 toggle(c"NoGlass")
                 updateMenu(menu,d)
@@ -445,7 +432,7 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 110 { if !disabled(c"HideGuide") { hint = now+0.27 }; continue }
             if k == 112 { refresh = std.num.min(refresh,now+0.08); continue }
             if k>=5904 && k<=14096 {
-                let delta = k.to_f64()-10000.0
+                let delta = (k.to_f64()-10000.0)*preference(122).to_f64()/100.0
                 let s = d.active
                 if !idle && !d.strips[s].carousel && !d.strips[s].pair && d.strips[s].columns.len()>1 && g.drag == 0 {
                     let id = selected(d.strips[s])
@@ -480,7 +467,7 @@ priv fn run(menu:u64) needs { Mac } {
             }
             if idle { idle = false; let _ = scan(mut d) }
             if (k == 9 || k == 35 || k == 43 || k == 47) && motion == 0.0 {
-                let current = front()
+                let current = front(d)
                 if current == 0 || index(d,current) == d.windows.len() { continue }
                 d.front = current
                 d.active = d.windows[index(d,current)].screen
@@ -522,7 +509,7 @@ priv fn run(menu:u64) needs { Mac } {
             paint(d,fraction)
             if fraction == 1.0 {
                 motion = 0.0
-                if activate { raiseWindow(d); activate = false }
+                if activate { raiseWindow(d,selected(d.strips[d.active])); activate = false }
                 settle = Mac.time()+0.10
                 refresh = Mac.time()+0.15
             }
