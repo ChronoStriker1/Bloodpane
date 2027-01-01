@@ -1,0 +1,147 @@
+namespace bloodpane
+
+priv fn binding(k:u64) -> bool {
+    for key in [4u64,38,40,37,16,32,34,31,45,46,3,8,9,35,36,53,33,30,43,47,5] {
+        if k == key { return true }
+    }
+    false
+}
+priv fn flag(k:std.ffi.CStr) -> bool needs { Mac } { get(send(state(),c"objectForKey:",ns(k)),c"boolValue") != 0 }
+priv fn setFlag(k:std.ffi.CStr,v:bool) needs { Mac } { put(state(),ns(k),num(if v { 1 } else { 0 })) }
+priv fn handleInput(kind:u32,e:u64) -> u64 needs { Mac } {
+    if kind > 100 {
+        let tap = get(send(state(),c"objectForKey:",ns(c"BPTap")),c"unsignedLongLongValue")
+        if tap != 0 { Mac.enable(tap,true) }
+        return e
+    }
+    if flag(c"BPPaused") { return e }
+    let hyper = (Mac.flags(e) & 0x1e0000) == 0x1e0000
+    if kind == 12 {
+        if hyper != flag(c"BPHeld") {
+            setFlag(c"BPHeld",hyper)
+            post(if hyper { 110 } else { 111 })
+        }
+    }
+    if kind == 10 || kind == 11 {
+        let k = Mac.field(e,9).to_u64()
+        if hyper && binding(k) {
+            if kind == 10 { post(k) }
+            return 0
+        }
+        if kind == 11 && (Mac.flags(e) & 0x100000) != 0 { post(112) }
+    }
+    if kind == 22 && hyper {
+        let h = Mac.field(e,97)
+        let v = Mac.field(e,96)
+        if Mac.field(e,123) == 0 {
+            if h>2 { post(116) } else if h< -2 { post(117) } else if v != 0 { post(if v>0 { 114 } else { 115 }) }
+        }
+        return 0
+    }
+    if (kind == 1 || kind == 3) && hyper {
+        setFlag(c"BPDrag",true)
+        let _ = send(queue(),c"addObject:",send(Mac.cls(c"NSEvent"),c"eventWithCGEvent:",e))
+        return 0
+    }
+    if flag(c"BPDrag") && (kind == 6 || kind == 7 || kind == 2 || kind == 4) {
+        let _ = send(queue(),c"addObject:",send(Mac.cls(c"NSEvent"),c"eventWithCGEvent:",e))
+        if kind == 2 || kind == 4 { setFlag(c"BPDrag",false) }
+        return 0
+    }
+    if kind == 2 { post(112) }
+    if kind == 29 {
+        let event = send(Mac.cls(c"NSEvent"),c"eventWithCGEvent:",e)
+        if event != 0 { let _ = send(queue(),c"addObject:",event) }
+    }
+    e
+}
+@export("bp_input")
+pub fn input(_proxy:u64,kind:u32,e:u64,_context:u64) -> u64 {
+    provide { Mac } {
+        let result = handleInput(kind,e)
+        if get(queue(),c"count") == 1 {
+            let _ = Mac.pair(app(),Mac.sel(c"postEvent:atStart:"),send(state(),c"objectForKey:",ns(c"BPWake")),0)
+        }
+        result
+    }
+}
+priv fn listen() -> u64 needs { Mac } {
+    let tap = Mac.tap(1,0,0,0x20401cde,Mac.symbol(-2,c"bp_input"),0)
+    if tap != 0 {
+        let src = Mac.source(0,tap,0)
+        Mac.add(Mac.mainLoop(),src,ns(c"kCFRunLoopDefaultMode"))
+        Mac.release(src)
+        put(state(),ns(c"BPTap"),num(tap))
+    }
+    tap
+}
+priv struct Gesture {
+    drag:u64, origin:Point, frame:Box, touches:bool, pinch:f64, last:f64
+}
+priv fn gesture(mut d:Desktop,mut g:Gesture,event:u64) -> u64 needs { Mac } {
+    let kind = get(event,c"type")
+    if kind == 30 && flag(c"BPHeld") {
+        g.pinch += Mac.scalar(event,Mac.sel(c"magnification"))
+        if g.pinch>0.08 || g.pinch< -0.08 {
+            let grow = g.pinch>0.0
+            g.pinch = 0.0
+            return if grow { 46 } else { 45 }
+        }
+    }
+    if kind >= 18 {
+        let touches = get(Mac.pair(event,Mac.sel(c"touchesMatchingPhase:inView:"),7,0),c"allObjects")
+        if get(touches,c"count") != 3 { g.touches = false; return 0 }
+        let p = Point { x:0.0,y:0.0 }
+        for i in 0u64..3 {
+            let t = Mac.position(send(touches,c"objectAtIndex:",i),Mac.sel(c"normalizedPosition"))
+            p.x += t.x/3.0
+            p.y += t.y/3.0
+        }
+        if !g.touches { g.origin = p; g.touches = true }
+        let dx = p.x-g.origin.x
+        let dy = p.y-g.origin.y
+        if (dx*dx+dy*dy)>0.007225 && Mac.time()-g.last>0.28 {
+            g.origin = p
+            g.last = Mac.time()
+            if dx*dx > dy*dy { return if dx<0.0 { 37 } else { 4 } }
+            return if dy>0.0 { 38 } else { 40 }
+        }
+        return 0
+    }
+    let p = Mac.point(get(event,c"CGEvent"))
+    if kind == 1 || kind == 3 {
+        g.drag = 0
+        let list = Mac.auto(Mac.list(1,0))
+        for n in 0..get(list,c"count") {
+            let id = get(send(send(list,c"objectAtIndex:",n),c"objectForKey:",ns(c"kCGWindowNumber")),c"unsignedLongLongValue")
+            let i = index(d,id)
+            if i == d.windows.len() { continue }
+            let b = bounds(d.windows[i].ax)
+            if p.x>=b.x && p.x<b.x+b.w && p.y>=b.y && p.y<b.y+b.h {
+                g.drag = id
+                g.frame = b
+                g.origin = p
+                if !d.windows[i].floating {
+                    remove(mut d.strips[d.windows[i].screen],id)
+                    d.windows[i].floating = true
+                }
+                break
+            }
+        }
+    } else if kind == 2 || kind == 4 { g.drag = 0; return 119 }
+    else if g.drag != 0 {
+        let i = index(d,g.drag)
+        if i == d.windows.len() { return 0 }
+        let b = g.frame
+        let dx = p.x-g.origin.x
+        let dy = p.y-g.origin.y
+        if kind == 6 { b.x += dx; b.y += dy } else {
+            if g.origin.x<b.x+b.w/2.0 { b.x += dx; b.w -= dx } else { b.w += dx }
+            if g.origin.y<b.y+b.h/2.0 { b.y += dy; b.h -= dy } else { b.h += dy }
+            b.w = std.num.max(160.0,b.w)
+            b.h = std.num.max(100.0,b.h)
+        }
+        place(d.windows[i].ax,b,kind == 7)
+    }
+    0
+}

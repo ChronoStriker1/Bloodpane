@@ -1,7 +1,55 @@
 ![Bloodpane — Scrolling windows for macOS](docs/bloodpane.svg)
 
-**Bloodpane** is a standalone scrolling window manager for macOS written in Blood.
+**Bloodpane** is a standalone macOS window manager written in Blood. Each display gets its own scrolling strip. Open a window next to your editor and the windows to its right make room. Stack a pair, visit another column, then return to the row you left.
 
-The first milestone is the column model. A display owns its strip of columns. Each column holds one or two windows and remembers the last row you focused. Scroll to an edge and the strip stops there. Switch on Carousel to wrap around.
+The split drop in the menu bar controls the app. Choose **Pause Bloodpane** to release its shortcuts and restore your windows. Use **Resume Bloodpane** to start arranging them again.
 
-Run `blood test` with Blood 0.0.25 to check the model. The native app is under development on the `native-app` branch.
+## Build
+
+This development build targets Apple silicon Macs. It uses Blood 0.0.25 and the Apple command line tools. The app contains a single executable and uses system frameworks directly.
+
+```sh
+blood check
+blood test
+./build.sh
+mkdir -p "$HOME/Applications"
+ditto Bloodpane.app "$HOME/Applications/Bloodpane.app"
+open "$HOME/Applications/Bloodpane.app"
+```
+
+Quit any running copy before replacing the app. Allow Bloodpane to control windows when macOS asks. On macOS 27.3, look for **Bloodpane.app** under **Add** in **System & App Protection Override**. Local builds are ad hoc signed, so a rebuild can require fresh approval.
+
+## Keyboard
+
+Hold **Hyper** (Control + Option + Shift + Command) to see the guide. Bloodpane leaves your Caps Lock mapping alone. Turn the guide off with **Show Hyper Guide** in the menu.
+
+| Hyper + | Action |
+| --- | --- |
+| H / L | Focus the previous or next column |
+| J / K | Focus the lower or upper row, or move to the next or previous column |
+| Y / O | Move left or right, including out of a stack |
+| U / I | Join below or above a neighbor. Repeat to detach |
+| Return | Toggle a side-by-side pair or separate a stack |
+| N / M | Narrow or widen in 5% steps between 35% and 95% |
+| F | Toggle full width |
+| C | Toggle Carousel on the current display |
+| V | Float or tile the current window |
+| P | Add or remove an always-floating rule for the current app |
+| [ / ] | Focus the previous or next display |
+| , / . | Send the window to the previous or next display |
+| G | Toggle the inactive-window effect |
+| Escape | Restore frames until the next layout command |
+
+## Pointer and trackpad
+
+Hold Hyper and drag to float and move a window, or right-drag to resize it. Hyper with vertical scrolling changes columns. Horizontal scrolling reorders them. Hyper with a pinch adjusts the width. Three-finger swipes are experimental and can conflict with system gestures.
+
+## Menu and appearance
+
+**Floating Apps** can remove a rule even when the app is closed. iPhone Mirroring floats by default. The menu also controls inactive window opacity at 60%, 75%, or 90%.
+
+Bloodpane clips a wallpaper layer to visible areas of inactive tiles. Core Animation composites the layer without recording the screen. This simulates transparency to the desktop. It cannot reveal live content behind the tile, and dynamic wallpaper may look different.
+
+## Development status
+
+The app is a development build. The test suite covers scrolling, stacking, display boundaries, and clipping. Input, animation, and display changes need live testing with macOS access. Window identification uses the private macOS function `_AXUIElementGetWindow`, which could change in future releases.

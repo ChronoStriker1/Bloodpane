@@ -1,0 +1,259 @@
+namespace bloodpane
+
+@derive(Copy)
+priv struct Window {
+    id:u64, ax:u64, owner:u64, app:u64, screen:u64, original:Box, start:Box, target:Box, floating:bool
+}
+priv struct Desktop {
+    windows:Vec<Window>, strips:Vec<Strip>, screens:Vec<Box>, active:u64, front:u64, paused:bool
+}
+
+priv fn attr(el:u64,k:std.ffi.CStr) -> u64 needs { Mac } {
+    let out = [0u64]
+    if el == 0 || Mac.attr(el,ns(k),mut out) != 0 { return 0 }
+    Mac.auto(out[0])
+}
+priv fn bounds(el:u64) -> Box needs { Mac } {
+    let p = Point { x:0.0,y:0.0 }
+    let z = p
+    let pos = attr(el,c"AXPosition")
+    let size = attr(el,c"AXSize")
+    if pos != 0 && size != 0 {
+        let _ = Mac.read(pos,1,mut p)
+        let _ = Mac.read(size,2,mut z)
+    }
+    Box { x:p.x,y:p.y,w:z.x,h:z.y }
+}
+priv fn place(el:u64,b:Box,resize:bool) needs { Mac } {
+    let p = Mac.value(1,Point { x:b.x,y:b.y })
+    if resize {
+        let z = Mac.value(2,Point { x:b.w,y:b.h })
+        let _ = Mac.set(el,ns(c"AXSize"),z)
+        Mac.release(z)
+    }
+    let _ = Mac.set(el,ns(c"AXPosition"),p)
+    Mac.release(p)
+}
+priv fn identify(el:u64) -> u64 needs { Mac } {
+    let out = [0u32]
+    if el == 0 || Mac.id(el,mut out) != 0 { return 0 }
+    out[0].to_u64()
+}
+priv fn workspace() -> u64 needs { Mac } { get(Mac.cls(c"NSWorkspace"),c"sharedWorkspace") }
+priv fn front() -> u64 needs { Mac } {
+    let a = Mac.ax(Mac.pid(get(workspace(),c"frontmostApplication"),Mac.sel(c"processIdentifier")))
+    if a == 0 { return 0 }
+    defer Mac.release(a)
+    identify(attr(a,c"AXFocusedWindow"))
+}
+priv fn index(d:Desktop,id:u64) -> u64 {
+    for i in 0..d.windows.len() { if d.windows[i].id == id { return i } }
+    d.windows.len()
+}
+priv fn screenFor(screens:[Box],b:Box) -> u64 {
+    let best = 0u64
+    let area = 0.0
+    for i in 0..screens.len() {
+        let f = screens[i]
+        let w = std.num.min(f.x+f.w,b.x+b.w)-std.num.max(f.x,b.x)
+        let h = std.num.min(f.y+f.h,b.y+b.h)-std.num.max(f.y,b.y)
+        if w>0.0 && h>0.0 && w*h>area { best = i; area = w*h }
+    }
+    best
+}
+priv fn screens() -> Vec<Box> needs { Mac } {
+    let list = get(Mac.cls(c"NSScreen"),c"screens")
+    let height = Mac.frame(get(list,c"firstObject"),Mac.sel(c"frame")).h
+    let result = Vec.new<Box>()
+    for i in 0..get(list,c"count") {
+        let f = Mac.frame(send(list,c"objectAtIndex:",i),Mac.sel(c"visibleFrame"))
+        f.y = height-f.y-f.h
+        result.push(f)
+    }
+    result
+}
+priv fn rules() -> u64 needs { Mac } {
+    let saved = send(defaults(),c"arrayForKey:",ns(c"Floating"))
+    if saved != 0 { return saved }
+    send(Mac.cls(c"NSArray"),c"arrayWithObject:",ns(c"com.apple.ScreenContinuity"))
+}
+priv fn bundle(a:u64) -> u64 needs { Mac } { get(a,c"bundleIdentifier") }
+priv fn attach(mut d:Desktop,id:u64,screen:u64) {
+    let slot = d.strips[screen].current+1
+    insert(mut d.strips[screen],id,slot)
+}
+priv fn scan(mut d:Desktop) -> bool needs { Mac } {
+    let focused = front()
+    let dirty = false
+    let visible = Mac.auto(Mac.list(1,0))
+    let owners = get(Mac.cls(c"NSMutableSet"),c"set")
+    let ids = get(Mac.cls(c"NSMutableSet"),c"set")
+    for i in 0..get(visible,c"count") {
+        let item = send(visible,c"objectAtIndex:",i)
+        if get(send(item,c"objectForKey:",ns(c"kCGWindowLayer")),c"intValue") == 0 {
+            let _ = send(owners,c"addObject:",send(item,c"objectForKey:",ns(c"kCGWindowOwnerPID")))
+            let _ = send(ids,c"addObject:",send(item,c"objectForKey:",ns(c"kCGWindowNumber")))
+        }
+    }
+    let kept = Vec.new<Window>()
+    for w in d.windows {
+        if send(ids,c"containsObject:",num(w.id)) != 0 {
+            kept.push(w)
+        } else {
+            remove(mut d.strips[w.screen],w.id)
+            Mac.release(w.ax)
+            Mac.release(w.owner)
+            Mac.release(w.app)
+            dirty = true
+        }
+    }
+    d.windows = kept
+    let apps = get(workspace(),c"runningApplications")
+    for i in 0..get(apps,c"count") {
+        let a = send(apps,c"objectAtIndex:",i)
+        if get(a,c"activationPolicy") != 0 || bundle(a) == 0 || send(owners,c"containsObject:",num(get(a,c"processIdentifier"))) == 0 { continue }
+        let owner = Mac.ax(Mac.pid(a,Mac.sel(c"processIdentifier")))
+        if owner == 0 { continue }
+        defer Mac.release(owner)
+        let list = attr(owner,c"AXWindows")
+        for j in 0..get(list,c"count") {
+            let el = send(list,c"objectAtIndex:",j)
+            let id = identify(el)
+            if id == 0 || index(d,id)<d.windows.len() || send(ids,c"containsObject:",num(id)) == 0 { continue }
+            if send(attr(el,c"AXSubrole"),c"isEqual:",ns(c"AXStandardWindow")) == 0 || get(attr(el,c"AXFullScreen"),c"boolValue") != 0 { continue }
+            let b = bounds(el)
+            if b.w<140.0 || b.h<100.0 { continue }
+            let screen = screenFor(d.screens,b)
+            let floating = send(rules(),c"containsObject:",bundle(a)) != 0
+            d.windows.push(Window { id:id,ax:Mac.retain(el),owner:Mac.retain(owner),app:Mac.retain(a),screen:screen,original:b,start:b,target:b,floating:floating })
+            if !floating { attach(mut d,id,screen) }
+            dirty = true
+        }
+    }
+    let slot = index(d,focused)
+    if slot < d.windows.len() && (focused != d.front || dirty) {
+        d.front = focused
+        d.active = d.windows[slot].screen
+        focus(mut d.strips[d.active],focused)
+        dirty = true
+    }
+    dirty
+}
+
+priv fn target(s:Strip,id:u64,f:Box) -> Box {
+    let i = locate(s,id)
+    if i == s.columns.len() { return f }
+    let count = s.columns.len()
+    let w = if s.full || count == 1 { f.w } else if s.pair { f.w/2.0 } else { (f.w*s.width.to_f64()/100.0).to_i64().to_f64() }
+    let delta = i.to_i64()-s.current.to_i64()
+    let x = (f.w-w)/2.0+delta.to_f64()*w
+    if s.pair && count>1 && !s.full {
+        let start = std.num.min(s.current-s.current%2,count-2)
+        x = (i.to_i64()-start.to_i64()).to_f64()*w
+    } else if s.carousel && delta != 0 && !s.full {
+        x = if (i+1)%count == s.current { 0.0 } else if (s.current+1)%count == i { f.w-w } else { (f.w-w)/2.0 }
+    }
+    let half = s.columns[i].bottom != 0 && !s.full
+    let mid = (f.h/2.0).to_i64().to_f64()
+    let bottom = half && s.columns[i].bottom == id
+    Box { x:f.x+x,y:if bottom { f.y+mid } else { f.y },w:w,h:if bottom { f.h-mid } else if half { mid } else { f.h } }
+}
+priv fn project(b:Box,screen:u64,frames:[Box]) -> Box {
+    let f = frames[screen]
+    let r = b
+    r.x = std.num.clamp(r.x,f.x+1.0-r.w,f.x+f.w-1.0)
+    for i in 0..frames.len() {
+        let g = frames[i]
+        if i != screen && r.x < g.x+g.w && r.x+r.w>g.x && r.y < g.y+g.h && r.y+r.h>g.y {
+            r.x = std.num.clamp(r.x,f.x,f.x+std.num.max(0.0,f.w-r.w))
+        }
+    }
+    r
+}
+priv fn arrange(mut d:Desktop) {
+    for i in 0..d.windows.len() {
+        let w = d.windows[i]
+        if !w.floating {
+            let b = target(d.strips[w.screen],w.id,d.screens[w.screen])
+            d.windows[i].start = w.target
+            d.windows[i].target = b
+        }
+    }
+}
+priv fn paint(d:Desktop,t:f64) needs { Mac } {
+    let a = t*t*(3.0-2.0*t)
+    for w in d.windows {
+        if w.floating { continue }
+        let b = w.target
+        b.x = w.start.x+(b.x-w.start.x)*a
+        b.y = w.start.y+(b.y-w.start.y)*a
+        let p = project(b,w.screen,d.screens)
+        let q = project(w.start,w.screen,d.screens)
+        if t == 1.0 || p.x != q.x || p.y != q.y {
+            place(w.ax,p,t == 1.0)
+        }
+    }
+}
+priv fn raiseWindow(d:Desktop) needs { Mac } {
+    let id = selected(d.strips[d.active])
+    let i = index(d,id)
+    if i == d.windows.len() { return }
+    let w = d.windows[i]
+    let _ = send(w.app,c"activateWithOptions:",2)
+    let _ = Mac.set(w.owner,ns(c"AXFocusedWindow"),w.ax)
+    let _ = Mac.perform(w.ax,ns(c"AXRaise"))
+}
+priv fn releaseAll(mut d:Desktop) needs { Mac } {
+    hideFrom(0)
+    for w in d.windows {
+        if !w.floating { place(w.ax,w.original,true) }
+        Mac.release(w.ax)
+        Mac.release(w.owner)
+        Mac.release(w.app)
+    }
+    d.windows.clear()
+    d.strips.clear()
+    d.screens = screens()
+    for _f in d.screens { d.strips.push(strip()) }
+    d.active = 0
+    d.front = 0
+}
+priv fn floatWindow(mut d:Desktop,i:u64,on:bool) needs { Mac } {
+    let w = d.windows[i]
+    if w.floating == on { return }
+    if on {
+        remove(mut d.strips[w.screen],w.id)
+        place(w.ax,w.original,true)
+    } else { attach(mut d,w.id,w.screen) }
+    d.windows[i].floating = on
+    d.windows[i].target = bounds(w.ax)
+}
+priv fn toggleRule(mut d:Desktop,name:u64) needs { Mac } {
+    if name == 0 { return }
+    let list = get(rules(),c"mutableCopy")
+    defer Mac.release(list)
+    let on = send(list,c"containsObject:",name) == 0
+    if on { let _ = send(list,c"addObject:",name) } else { let _ = send(list,c"removeObject:",name) }
+    put(defaults(),ns(c"Floating"),list)
+    for i in 0..d.windows.len() {
+        if send(bundle(d.windows[i].app),c"isEqual:",name) != 0 { floatWindow(mut d,i,on) }
+    }
+}
+test "full width columns scroll in unison and new columns open on the right" {
+    let s = strip()
+    insert(mut s,1,0)
+    insert(mut s,2,1)
+    focus(mut s,1)
+    insert(mut s,3,1)
+    let f = Box { x:0.0,y:33.0,w:1200.0,h:800.0 }
+    assert target(s,1,f).x == -750.0
+    assert target(s,3,f).x == 150.0
+    assert target(s,2,f).x == 1050.0
+}
+test "no spill across an extended display" {
+    let left = Box { x:-1200.0,y:0.0,w:1200.0,h:800.0 }
+    let right = Box { x:0.0,y:0.0,w:1200.0,h:800.0 }
+    let b = Box { x:-750.0,y:0.0,w:900.0,h:800.0 }
+    assert project(b,1,[left,right]).x == 0.0
+    assert project(b,0,[left,right]).x == -900.0
+}

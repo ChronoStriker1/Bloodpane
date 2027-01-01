@@ -1,0 +1,117 @@
+namespace bloodpane
+
+priv fn intersect(b:Box,f:Box) -> Box {
+    let x = std.num.max(b.x,f.x)
+    let y = std.num.max(b.y,f.y)
+    Box { x:x,y:y,w:std.num.min(b.x+b.w,f.x+f.w)-x,h:std.num.min(b.y+b.h,f.y+f.h)-y }
+}
+priv fn subtract(mut result:Vec<Box>,b:Box,cover:Box) {
+    let a = intersect(b,cover)
+    if a.w<=0.0 || a.h<=0.0 { result.push(b); return }
+    if b.x<a.x { result.push(Box { x:b.x,y:b.y,w:a.x-b.x,h:b.h }) }
+    if a.x+a.w<b.x+b.w { result.push(Box { x:a.x+a.w,y:b.y,w:b.x+b.w-a.x-a.w,h:b.h }) }
+    if b.y<a.y { result.push(Box { x:a.x,y:b.y,w:a.w,h:a.y-b.y }) }
+    if a.y+a.h<b.y+b.h { result.push(Box { x:a.x,y:a.y+a.h,w:a.w,h:b.y+b.h-a.y-a.h }) }
+}
+priv fn panels() -> u64 needs { Mac } { send(state(),c"objectForKey:",ns(c"BPPanels")) }
+priv fn hideFrom(start:u64) needs { Mac } {
+    let list = panels()
+    let i = start
+    while i<get(list,c"count") {
+        let _ = send(send(list,c"objectAtIndex:",i),c"orderOut:",0)
+        i += 1
+    }
+}
+priv fn wallpaper(screen:u64) -> u64 needs { Mac } {
+    let url = send(workspace(),c"desktopImageURLForScreen:",screen)
+    if url == 0 { return 0 }
+    let cached = send(state(),c"objectForKey:",url)
+    if cached != 0 { return cached }
+    let image = send(get(Mac.cls(c"NSImage"),c"alloc"),c"initWithContentsOfURL:",url)
+    if image != 0 { put(state(),url,image); Mac.release(image) }
+    image
+}
+priv fn opacity() -> u64 needs { Mac } {
+    let saved = send(defaults(),c"integerForKey:",ns(c"Opacity"))
+    if saved>=50 && saved<=95 { saved } else { 75 }
+}
+priv fn shade(slot:u64,b:Box,screen:u64,height:f64) needs { Mac } {
+    let f = Mac.frame(screen,Mac.sel(c"frame"))
+    let image = wallpaper(screen)
+    if image == 0 { return }
+    let rect = Box { x:b.x,y:height-b.y-b.h,w:b.w,h:b.h }
+    let list = panels()
+    if slot == get(list,c"count") {
+        let panel = Mac.panel(get(Mac.cls(c"NSPanel"),c"alloc"),Mac.sel(c"initWithContentRect:styleMask:backing:defer:"),rect,128,2,false)
+        let _ = send(panel,c"setHidesOnDeactivate:",0)
+        let _ = send(panel,c"setIgnoresMouseEvents:",1)
+        let _ = send(panel,c"setHasShadow:",0)
+        let _ = send(panel,c"setOpaque:",0)
+        let _ = send(panel,c"setBackgroundColor:",get(Mac.cls(c"NSColor"),c"clearColor"))
+        let view = get(panel,c"contentView")
+        let _ = send(view,c"setWantsLayer:",1)
+        let layer = get(view,c"layer")
+        let _ = send(layer,c"setMasksToBounds:",1)
+        let sub = get(Mac.cls(c"CALayer"),c"layer")
+        let _ = send(sub,c"setContentsGravity:",ns(c"resizeAspectFill"))
+        let _ = send(layer,c"addSublayer:",sub)
+        let _ = send(list,c"addObject:",panel)
+        Mac.release(panel)
+    }
+    let panel = send(list,c"objectAtIndex:",slot)
+    Mac.windowFrame(panel,Mac.sel(c"setFrame:display:"),rect,true)
+    let sub = get(get(get(get(panel,c"contentView"),c"layer"),c"sublayers"),c"firstObject")
+    let _ = send(sub,c"setContents:",image)
+    let _ = Mac.rect(sub,Mac.sel(c"setFrame:"),Box { x:f.x-rect.x,y:f.y-rect.y,w:f.w,h:f.h })
+    let _ = Mac.real(panel,Mac.sel(c"setAlphaValue:"),1.0-opacity().to_f64()/100.0)
+    let _ = get(panel,c"orderFrontRegardless")
+}
+priv fn glass(d:Desktop) needs { Mac } {
+    if d.paused || disabled(c"NoGlass") || d.front == 0 { hideFrom(0); return }
+    let displays = get(Mac.cls(c"NSScreen"),c"screens")
+    if get(displays,c"count") != d.screens.len() { hideFrom(0); return }
+    let height = Mac.frame(get(displays,c"firstObject"),Mac.sel(c"frame")).h
+    let z = Mac.auto(Mac.list(1,0))
+    let above = Vec.new<Box>()
+    let slot = 0u64
+    let transaction = Mac.cls(c"CATransaction")
+    let _ = get(transaction,c"begin")
+    let _ = send(transaction,c"setDisableActions:",1)
+    for n in 0..get(z,c"count") {
+        let entry = send(z,c"objectAtIndex:",n)
+        if get(send(entry,c"objectForKey:",ns(c"kCGWindowLayer")),c"intValue") != 0 { continue }
+        let id = get(send(entry,c"objectForKey:",ns(c"kCGWindowNumber")),c"unsignedLongLongValue")
+        let i = index(d,id)
+        let b = Box { x:0.0,y:0.0,w:0.0,h:0.0 }
+        if !Mac.dictionaryRect(send(entry,c"objectForKey:",ns(c"kCGWindowBounds")),mut b) { continue }
+        if get(send(entry,c"objectForKey:",ns(c"kCGWindowOwnerPID")),c"intValue") == get(get(Mac.cls(c"NSProcessInfo"),c"processInfo"),c"processIdentifier") { continue }
+        if i<d.windows.len() && id != d.front && !d.windows[i].floating {
+            let screen = d.windows[i].screen
+            let clip = intersect(b,d.screens[screen])
+            if clip.w>2.0 && clip.h>2.0 {
+                let pieces = Vec.new<Box>()
+                pieces.push(clip)
+                for cover in above {
+                    let next = Vec.new<Box>()
+                    for piece in pieces { subtract(mut next,piece,cover) }
+                    pieces = next
+                    if pieces.is_empty() { break }
+                }
+                for piece in pieces {
+                    if piece.w>2.0 && piece.h>2.0 && slot<32 {
+                        shade(slot,piece,send(displays,c"objectAtIndex:",screen),height)
+                        slot += 1
+                    }
+                }
+            }
+        }
+        above.push(b)
+    }
+    hideFrom(slot)
+    let _ = get(transaction,c"commit")
+}
+test "glass excludes the focused area" {
+    let pieces = Vec.new<Box>()
+    subtract(mut pieces,Box { x:0.0,y:0.0,w:900.0,h:800.0 },Box { x:150.0,y:0.0,w:900.0,h:800.0 })
+    assert pieces.len() == 1 && pieces[0].w == 150.0 && pieces[0].h == 800.0
+}
