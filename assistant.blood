@@ -63,7 +63,7 @@ priv fn preferenceTag(key:u64) -> u64 needs { Mac } {
     0
 }
 priv fn settingLabel(key:u64) -> str needs { Mac } {
-    for i in 0..14 { if equal(key,themeKey(i)) { return read(ns(themeLabel(i))) } }
+    for i in 0..15 { if equal(key,themeKey(i)) { return read(ns(themeLabel(i))) } }
     for i in 0..12 {
         if equal(key,[c"opacity",c"columnWidth",c"animationMilliseconds",c"scrollSensitivity",c"wallpaperVolume",c"battery",c"fullscreen",c"accent",c"sceneFPS",c"guideAccent",c"pickerAccent",c"overviewAccent"][i]) {
             return ["Opacity (%)","Column width (%)","Animation duration (ms)","Scroll sensitivity (%)","Wallpaper volume (%)","Pause on battery","Pause in full screen","Bloodpane accent","Scene frame rate (fps)","Guide accent","Picker accent","Overview accent"][i].clone()
@@ -93,7 +93,7 @@ priv fn previewSettings(input:u64) needs { Mac } {
             valid = stepped(range(tag),value.to_f64()) == value
         } else if equal(key,c"sceneFPS") { valid = value == 30 || value == 60 }
         else {
-            for j in 0..14 { if equal(key,themeKey(j)) { valid = true } }
+            for j in 0..15 { if equal(key,themeKey(j)) { valid = true } }
             for k in [c"accent",c"battery",c"fullscreen",c"guideAccent",c"pickerAccent",c"overviewAccent"] { if equal(key,k) { valid = true } }
             valid = valid && value<=1
             number = boolean(value == 1)

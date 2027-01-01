@@ -75,4 +75,4 @@ Windows program wallpapers cannot run on macOS.
 - [x] Zed theme generation, SketchyBar reload, Paneru border and shell palette exports
 - [ ] Check in the receiving apps with active configurations, including Helium
 - [ ] Verify Legcord contrast, status ramps and opacity overlays in both appearance modes
-- [ ] Retire legacy Paneru and wallpaper bridge steps after the corresponding native features are active. Keep existing scripts running during migration.
+- [x] Replace the recurring theme script with native palette exports, live Chromium requests, optional Claude Code appearance sync and Bloodpane’s all-Spaces wallpaper player.

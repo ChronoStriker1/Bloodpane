@@ -173,12 +173,14 @@ The MCP tool **bloodpane_assistant** accepts `open`, `scan`, `preview` with a `p
 - Ghostty and cmux use the existing wal theme files. Bloodpane requests a cmux configuration reload.
 - Zed writes a Bloodpane theme into an existing Zed configuration. Select that theme in Zed once. SketchyBar can reload after the shared palette updates. Paneru can update a single quoted active border hex value in an existing configuration.
 - Zellij uses the active pywal-a or pywal-b theme file for new sessions.
-- Shared wal palette updates the colors and special entries of an existing wal colors.json so shell restores pick up native colors. It also updates color assignments in existing colors.sh, colors-oomox and colors files. VS Code can follow through its Wal extension when that theme is selected. Other wal consumers may need their own reload.
+- Shared wal palette updates the colors and special entries of an existing wal colors.json so shell restores pick up native colors. It also updates color assignments in existing colors.sh, colors-oomox and colors files. VS Code can follow through its Wal extension when that theme is selected. Bloodpane also renders existing terminal sequences and application cache files directly from bundled pywal16 templates under the included MIT license. No wal process is needed for wallpaper changes. The original wallpaper path is recorded in colors.json. Templates that embed paths in code omit paths with unsafe delimiters. Other wal consumers may need their own reload.
+- Claude Code follows the selected light or dark phase when its configuration already has a light or dark theme. Custom or missing settings are preserved.
+- Running Chrome, Chromium, Edge and Vivaldi receive best-effort live theme requests alongside the Chromium manifests.
 - T3 Code uses its installed CLI to publish the Pywal theme. Hermes CLI selects the generated bloodpane skin. tmux updates the running server’s wal options.
 - Legcord updates generated Quick CSS in place. Neutral, brand and status ramps follow the palette, with darker fills for white button labels. Custom CSS files with an unrecognized header are left alone.
 - Brave uses the existing privileged policy helper. The separate manifests switch updates existing wal extension manifests for Helium and Brave on their next launch.
 
-The **wallpaper_rules** MCP tool accepts **open_themes**, **reapply**, and **options** with boolean fields `macOSAccent`, `ardiaTheme`, `terminalTheme`, `zellijTheme`, `sharedPalette`, `t3Theme`, `hermesTheme`, `tmuxTheme`, `legcordTheme`, `braveTheme`, `chromiumTheme`, `zedTheme`, `sketchyTheme` and `paneruTheme`. Use **list** to read these settings and `themeStatus`.
+The **wallpaper_rules** MCP tool accepts **open_themes**, **reapply**, and **options** with boolean fields `macOSAccent`, `ardiaTheme`, `terminalTheme`, `zellijTheme`, `sharedPalette`, `t3Theme`, `hermesTheme`, `tmuxTheme`, `legcordTheme`, `braveTheme`, `chromiumTheme`, `zedTheme`, `sketchyTheme`, `paneruTheme` and `claudeTheme`. Use **list** to read these settings and `themeStatus`.
 
 ### Wallpaper Rules & Colors
 

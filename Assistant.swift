@@ -6,7 +6,7 @@ import FoundationModels
 enum Setting {
     case opacity, columnWidth, animationMilliseconds, scrollSensitivity, wallpaperVolume
     case macOSAccent, ardiaTheme, terminalTheme, zellijTheme, sharedPalette, t3CodeTheme
-    case hermesTheme, tmuxTheme, legcordTheme, braveTheme, chromiumTheme, zedTheme, sketchyTheme, paneruTheme
+    case hermesTheme, tmuxTheme, legcordTheme, braveTheme, chromiumTheme, zedTheme, sketchyTheme, paneruTheme, claudeTheme
     case battery, fullscreen, accent, sceneFPS, guideAccent, pickerAccent, overviewAccent
 }
 
@@ -28,6 +28,30 @@ struct Proposal {
 @main
 struct Assistant {
     static func main() async {
+        let args = CommandLine.arguments
+        if args.count == 4 && args[1] == "--claude-theme" {
+            let file = URL(fileURLWithPath: args[2])
+            do {
+                guard ["light", "dark"].contains(args[3]),
+                      try file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else { exit(2) }
+                let original = try Data(contentsOf: file)
+                guard var object = try JSONSerialization.jsonObject(with: original) as? [String: Any],
+                      let mode = object["theme"] as? String, ["light", "dark"].contains(mode) else { exit(2) }
+                if mode == args[3] { return }
+                object["theme"] = args[3]
+                let text = String(decoding: original, as: UTF8.self)
+                let matches = text.matches(of: #/"theme"\s*:\s*"(light|dark)"/#)
+                guard matches.count == 1 else { exit(2) }
+                var edited = text
+                edited.replaceSubrange(matches[0].output.1.startIndex..<matches[0].output.1.endIndex, with: args[3])
+                let data = Data(edited.utf8)
+                guard let parsed = try JSONSerialization.jsonObject(with: data) as? NSDictionary,
+                      parsed.isEqual(to: object), try Data(contentsOf: file) == original else { exit(2) }
+                umask(0o077)
+                try data.write(to: file, options: .atomic)
+            } catch { exit(2) }
+            return
+        }
         guard #available(macOS 26, *), SystemLanguageModel.default.isAvailable else {
             print("{\"error\":\"Apple Intelligence is unavailable on this Mac.\"}")
             return
@@ -40,7 +64,7 @@ struct Assistant {
         """)
         do {
             let request = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
-            let apps = ["zed":"zedTheme", "sketchybar":"sketchyTheme", "paneru":"paneruTheme", "t3 code":"t3Theme", "ghostty":"terminalTheme", "cmux":"terminalTheme", "tmux":"tmuxTheme", "legcord":"legcordTheme", "brave":"braveTheme", "ardia":"ardiaTheme", "zellij":"zellijTheme", "hermes":"hermesTheme", "helium":"chromiumTheme", "vs code":"sharedPalette", "visual studio code":"sharedPalette", "macos":"macOSAccent"]
+            let apps = ["claude code":"claudeTheme", "zed":"zedTheme", "sketchybar":"sketchyTheme", "paneru":"paneruTheme", "t3 code":"t3Theme", "ghostty":"terminalTheme", "cmux":"terminalTheme", "tmux":"tmuxTheme", "legcord":"legcordTheme", "brave":"braveTheme", "ardia":"ardiaTheme", "zellij":"zellijTheme", "hermes":"hermesTheme", "helium":"chromiumTheme", "vs code":"sharedPalette", "visual studio code":"sharedPalette", "macos":"macOSAccent"]
             let named = Set(apps.compactMap { request.localizedCaseInsensitiveContains($0.key) ? $0.value : nil })
             let reply = try await session.respond(to: request, generating: Proposal.self, options: .init(samplingMode: .greedy))
             var result: [String: Int] = [:]

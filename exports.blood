@@ -1,0 +1,63 @@
+namespace bloodpane
+
+priv fn rgbCSV(rgb:u64) -> str needs { Mac } {
+    read(send(rgb,c"componentsJoinedByString:",ns(c",")))
+}
+priv fn exportWal(colors:u64,folder:u64,paper:u64,opacity:u64) -> bool needs { Mac } {
+    let resource = Mac.pair(get(Mac.cls(c"NSBundle"),c"mainBundle"),Mac.sel(c"pathForResource:ofType:"),ns(c"wal-templates"),ns(c"json"))
+    let templates = decode(send(Mac.cls(c"NSData"),c"dataWithContentsOfFile:",resource))
+    if get(templates,c"count") == 0 { return false }
+    let tokens = dict()
+    let alpha = if opacity>100 { 88u64 } else { opacity }
+    let fraction = read(get(decimal(alpha.to_f64()/100.0),c"stringValue"))
+    put(tokens,ns(c"alpha"),num(alpha))
+    put(tokens,ns(c"alpha.alpha_dec"),words(fraction))
+    let pathText = read(paper)
+    let safe = true
+    for mark in ["\n","\r","\"","\\",";","#{","$$"] {
+        if std.text.contains(pathText,mark) { safe = false }
+    }
+    put(tokens,ns(c"wallpaper"),if safe { paper } else { ns(c"") })
+    for i in 0..19 {
+        let key = if i<16 { "color$i" } else { ["background","foreground","cursor"][i-16].clone() }
+        let color = send(colors,c"objectAtIndex:",if i<16 { i } else if i == 16 { 0 } else { 7 })
+        let hex = hexColor(color)
+        let csv = rgbCSV(color)
+        let red = hex[1..3].clone()
+        let green = hex[3..5].clone()
+        let blue = hex[5..7].clone()
+        put(tokens,words(key),words(hex))
+        put(tokens,words("$key.strip"),words(hex[1..7].clone()))
+        put(tokens,words("$key.rgb"),words(csv))
+        put(tokens,words("$key.rgba"),words("rgba($csv,$fraction)"))
+        put(tokens,words("$key.xrgba"),words("$red/$green/$blue/ff"))
+        put(tokens,words("$key.alpha"),words("[$alpha]$hex"))
+        put(tokens,words("$key.alpha_dec"),words(fraction))
+        if i == 16 {
+            for j in 0..3 {
+                put(tokens,ns([c"background.red",c"background.green",c"background.blue"][j]),send(color,c"objectAtIndex:",j))
+            }
+        }
+    }
+    let names = get(templates,c"allKeys")
+    let ok = true
+    for i in 0..get(names,c"count") {
+        let name = send(names,c"objectAtIndex:",i)
+        let path = joined(folder,name)
+        if !exists(path) { continue }
+        let parts = send(templates,c"objectForKey:",name)
+        let result = get(Mac.cls(c"NSMutableString"),c"string")
+        for j in 0..get(parts,c"count") {
+            let part = send(parts,c"objectAtIndex:",j)
+            if j%2 == 1 {
+                part = get(send(tokens,c"objectForKey:",part),c"description")
+                if part == 0 { return false }
+            }
+            let _ = send(result,c"appendString:",part)
+        }
+        let data = send(result,c"dataUsingEncoding:",4)
+        if send(data,c"isEqual:",send(Mac.cls(c"NSData"),c"dataWithContentsOfFile:",path)) != 0 { continue }
+        if Mac.pair(data,Mac.sel(c"writeToFile:atomically:"),path,1)%256 == 0 { ok = false }
+    }
+    ok
+}

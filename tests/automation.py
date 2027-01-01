@@ -55,3 +55,20 @@ with tempfile.TemporaryDirectory() as tmp:
     source.write_text("{invalid")
     assert json.loads(subprocess.check_output([binary, "--static-pictures", source], timeout=10)) == []
     print("static picture import ok")
+
+with tempfile.TemporaryDirectory() as temp:
+    source = Path(temp) / "settings.json"
+    helper = binary.with_name("BloodpaneAssistant")
+    rng = random.Random(927)
+    for _ in range(12):
+        row = {"theme": "light", "items": [rng.randint(0, 300), rng.choice(['"quote"', '東京', 'a\nb'])]}
+        original = json.dumps(row, indent=2, ensure_ascii=False)
+        source.write_text(original)
+        for mode in ["dark", "light"]:
+            subprocess.run([helper, "--claude-theme", source, mode], check=True, timeout=5)
+            assert source.read_text() == original.replace('"light"', f'"{mode}"')
+    for sample in ['{"theme":"custom"}', '{"nested":{"theme":"dark"}}', '{bad', '{"theme":"dark","theme":"dark"}']:
+        source.write_text(sample)
+        assert subprocess.run([helper, "--claude-theme", source, "light"], timeout=5).returncode == 2
+        assert source.read_text() == sample
+    print("appearance round trips ok")

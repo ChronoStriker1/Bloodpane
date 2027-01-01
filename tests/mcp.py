@@ -42,7 +42,7 @@ assert schemas["set_wallpaper"]["required"] == ["id"]
 assert schemas["set_wallpaper"]["properties"]["id"]["type"] == ["string", "null"]
 assert schemas["set_wallpaper_options"]["properties"]["volume"] == {"type": "integer", "minimum": 0, "maximum": 100, "multipleOf": 5}
 assert schemas["list_wallpapers"]["properties"]["type"]["enum"] == ["ready", "all", "video", "scene", "web"]
-for key in ("t3Theme", "hermesTheme", "tmuxTheme", "legcordTheme", "braveTheme", "chromiumTheme", "zedTheme", "sketchyTheme", "paneruTheme"):
+for key in ("t3Theme", "hermesTheme", "tmuxTheme", "legcordTheme", "braveTheme", "chromiumTheme", "zedTheme", "sketchyTheme", "paneruTheme", "claudeTheme"):
     assert schemas["wallpaper_rules"]["properties"][key] == {"type": "boolean"}
 assert schemas["wallpaper_rules"]["properties"]["action"]["enum"] == ["list", "open", "request_wifi", "open_themes", "reapply", "import", "save", "delete", "options"]
 assert schemas["wallpaper_rules"]["properties"]["sceneFPS"]["enum"] == [30, 60]

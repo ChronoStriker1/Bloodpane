@@ -7,7 +7,7 @@ priv fn themeJob(index:u64,tool:u64,args:[u64]) -> str needs { Mac } {
     "Applying…"
 }
 priv fn themeEnded(task:u64) -> bool needs { Mac } {
-    for i in [5u64,6,7,12] {
+    for i in [5u64,6,7,12,14] {
         let key = words("BPThemeJob$i")
         if send(state(),c"objectForKey:",key) != task { continue }
         let _ = send(state(),c"removeObjectForKey:",key)
@@ -169,6 +169,16 @@ priv fn extraTheme(i:u64,colors:u64) -> str needs { Mac } {
     if i == 7 {
         return themeJob(i,ns(c"/opt/homebrew/bin/tmux"),[ns(c"set-option"),ns(c"-gq"),ns(c"@wal_bg"),bg,ns(c";"),ns(c"set-option"),ns(c"-gq"),ns(c"@wal_fg"),fg,ns(c";"),ns(c"set-option"),ns(c"-gq"),ns(c"@wal_accent"),accent,ns(c";"),ns(c"set-option"),ns(c"-gq"),ns(c"@wal_dim"),themeColor(colors,2)])
     }
+    if i == 14 {
+        let file = picturePath(ns(c"~/.claude.json"))
+        let config = decode(send(Mac.cls(c"NSData"),c"dataWithContentsOfFile:",file))
+        let current = field(config,c"theme")
+        if !equal(current,c"light") && !equal(current,c"dark") { return "No light or dark setting" }
+        let mode = ns(if environmentNight() { c"dark" } else { c"light" })
+        if send(mode,c"isEqual:",current) != 0 { return "Applied" }
+        let folder = get(get(get(Mac.cls(c"NSBundle"),c"mainBundle"),c"executablePath"),c"stringByDeletingLastPathComponent")
+        return themeJob(i,joined(folder,ns(c"BloodpaneAssistant")),[ns(c"--claude-theme"),file,mode])
+    }
     if i == 11 { return zedPalette(colors) }
     if i == 12 {
         if !disabled(c"sharedPalette") { return "Enable Shared wal palette" }
@@ -218,7 +228,16 @@ priv fn browserManifests(colors:u64) -> str needs { Mac } {
         put(next,ns(c"theme"),style)
         if Mac.pair(encode(next),Mac.sel(c"writeToFile:atomically:"),path,1)%256 == 0 { return "Manifest write failed" }
     }
-    "Manifests saved · next launch"
+    let sent = false
+    for id in [c"org.chromium.Chromium",c"com.google.Chrome",c"com.microsoft.edgemac",c"com.vivaldi.Vivaldi"] {
+        let running = send(Mac.cls(c"NSRunningApplication"),c"runningApplicationsWithBundleIdentifier:",ns(id))
+        let exe = get(get(get(running,c"firstObject"),c"executableURL"),c"path")
+        if exe == 0 { continue }
+        let rgb = rgbCSV(accent)
+        let scheme = if dark { "dark" } else { "light" }
+        if launched(exe,[ns(c"--no-startup-window"),words("--set-theme-color=$rgb"),words("--set-color-scheme=$scheme")],0,0) != 0 { sent = true }
+    }
+    if sent { "Manifests saved · browser notified" } else { "Manifests saved · next launch" }
 }
 priv fn shellColors(entries:u64,special:u64) -> bool needs { Mac } {
     let path = picturePath(ns(c"~/.cache/wal/colors.sh"))
@@ -229,6 +248,10 @@ priv fn shellColors(entries:u64,special:u64) -> bool needs { Mac } {
     for line in std.text.split(read(old),"\n") {
         let out = words(line)
         let key = std.text.split(line,"=")[0]
+        if key == "wallpaper" {
+            let escaped = read(Mac.pair(field(state(),c"BPAccentID"),Mac.sel(c"stringByReplacingOccurrencesOfString:withString:"),ns(c"'"),ns(c"'\\''")))
+            out = words("wallpaper='$escaped'")
+        }
         let v = send(entries,c"objectForKey:",words(key))
         if v == 0 { v = send(special,c"objectForKey:",words(key)) }
         if v != 0 {

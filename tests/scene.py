@@ -180,3 +180,21 @@ if __name__ == "__main__":
                     low, high = sorted([luminance(series[0]), luminance(series[i])])
                     assert (high + 0.05) / (low + 0.05) >= 4.5, (color, mode, i)
     print("native palette contrast ok")
+
+    with tempfile.TemporaryDirectory() as temp:
+        folder = Path(temp)
+        templates = json.loads((binary.parents[3] / "wal-templates.json").read_text())
+        for name in templates:
+            (folder / name).touch()
+        rng = random.Random(9152)
+        path = folder / "image 東京.png"
+        for _ in range(6):
+            Image.new("RGB", (32, 32), tuple(rng.randbytes(3))).save(path)
+            palette = json.loads(subprocess.check_output([binary, "--palette", path], timeout=10))["light"]
+            subprocess.run([binary, "--export-palette", path, folder], check=True, timeout=10)
+            assert all((folder / name).stat().st_size for name in templates)
+            assert [list(map(int, row.split(","))) for row in (folder / "colors-rgb").read_text().splitlines()] == palette
+            assert (folder / "sequences").read_bytes().startswith(b"\x1b]P0")
+            assert "background_opacity 0.88" in (folder / "colors-kitty.conf").read_text()
+            assert str(path) in (folder / "colors.css").read_text()
+    print("wal export round trips ok")
