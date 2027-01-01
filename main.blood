@@ -220,7 +220,7 @@ priv fn updateMenu(menu:u64,d:Desktop) needs { Mac } {
     checked(menu,102,!disabled(c"HideGuide"))
     let i = index(d,d.front)
     checked(menu,9,i<d.windows.len() && d.windows[i].floating)
-    checked(menu,35,i<d.windows.len() && send(rules(),c"containsObject:",bundle(d.windows[i].app)) != 0)
+    checked(menu,35,i<d.windows.len() && alwaysFloats(d.windows[i].app))
     let sub = get(Mac.cls(c"NSMenu"),c"new")
     let list = rules()
     for n in 0..get(list,c"count") {
@@ -245,7 +245,7 @@ priv fn dispatch(mut d:Desktop,key:u64) needs { Mac } {
         let on = !d.windows[i].floating
         floatWindow(mut d,i,on)
     } else if key == 35 && i<d.windows.len() {
-        let name = bundle(d.windows[i].app)
+        let name = appKey(d.windows[i].app)
         toggleRule(mut d,name)
     } else if key >= 200 && key-200<get(rules(),c"count") {
         toggleRule(mut d,send(rules(),c"objectAtIndex:",key-200))

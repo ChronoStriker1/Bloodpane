@@ -76,7 +76,22 @@ priv fn rules() -> u64 needs { Mac } {
     if saved != 0 { return saved }
     send(Mac.cls(c"NSArray"),c"arrayWithObject:",ns(c"com.apple.ScreenContinuity"))
 }
-priv fn bundle(a:u64) -> u64 needs { Mac } { get(a,c"bundleIdentifier") }
+priv fn ruleKey(identifier:u64,path:u64) -> u64 {
+    if identifier != 0 { identifier } else { path }
+}
+priv fn appKey(a:u64) -> u64 needs { Mac } {
+    ruleKey(get(a,c"bundleIdentifier"),get(get(a,c"executableURL"),c"path"))
+}
+priv fn alwaysFloats(a:u64) -> bool needs { Mac } {
+    let key = appKey(a)
+    key != 0 && send(rules(),c"containsObject:",key) != 0
+}
+
+test "floating rules prefer bundle IDs and fall back to the executable" {
+    assert ruleKey(11,22) == 11
+    assert ruleKey(0,22) == 22
+    assert ruleKey(0,0) == 0
+}
 priv fn attach(mut d:Desktop,id:u64,screen:u64) {
     let slot = d.strips[screen].current+1
     insert(mut d.strips[screen],id,slot)
@@ -115,7 +130,7 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
     let apps = get(workspace(),c"runningApplications")
     for i in 0..get(apps,c"count") {
         let a = send(apps,c"objectAtIndex:",i)
-        if get(a,c"activationPolicy")>1 || get(a,c"processIdentifier") == get(get(Mac.cls(c"NSProcessInfo"),c"processInfo"),c"processIdentifier") || bundle(a) == 0 || send(owners,c"containsObject:",num(get(a,c"processIdentifier"))) == 0 { continue }
+        if get(a,c"activationPolicy")>1 || get(a,c"processIdentifier") == get(get(Mac.cls(c"NSProcessInfo"),c"processInfo"),c"processIdentifier") || send(owners,c"containsObject:",num(get(a,c"processIdentifier"))) == 0 { continue }
         let owner = Mac.ax(Mac.pid(a,Mac.sel(c"processIdentifier")))
         if owner == 0 { continue }
         defer Mac.release(owner)
@@ -134,7 +149,7 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
             }
             if !standard || get(a,c"activationPolicy") != 0 || get(attr(el,c"AXModal"),c"boolValue") != 0 || b.w<140.0 || b.h<100.0 { continue }
             let screen = screenFor(d.screens,b)
-            let floating = send(rules(),c"containsObject:",bundle(a)) != 0
+            let floating = alwaysFloats(a)
             d.windows.push(Window { id:id,ax:Mac.retain(el),owner:Mac.retain(owner),app:Mac.retain(a),screen:screen,original:b,start:b,target:b,floating:floating,animated:false })
             if !floating { attach(mut d,id,screen) }
             dirty = true
@@ -292,7 +307,7 @@ priv fn toggleRule(mut d:Desktop,name:u64) needs { Mac } {
     if on { let _ = send(list,c"addObject:",name) } else { let _ = send(list,c"removeObject:",name) }
     put(defaults(),ns(c"Floating"),list)
     for i in 0..d.windows.len() {
-        if send(bundle(d.windows[i].app),c"isEqual:",name) != 0 { floatWindow(mut d,i,on) }
+        if send(appKey(d.windows[i].app),c"isEqual:",name) != 0 { floatWindow(mut d,i,on) }
     }
 }
 test "full width columns scroll in unison and new columns open on the right" {
