@@ -361,6 +361,7 @@ priv fn activitySection() -> u64 needs { Mac } {
     for i in 0..mostActivities() {
         let top = 92.0+i.to_f64()*34.0
         let name = Mac.auto(Mac.rect(get(Mac.cls(c"NSTextField"),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(top,28.0,230.0,24.0)))
+        helpTip(name,600+i)
         let _ = send(name,c"setTag:",600+i)
         let _ = send(name,c"setTarget:",app())
         let _ = send(name,c"setAction:",Mac.sel(c"bloodpane:"))

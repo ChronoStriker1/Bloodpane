@@ -98,6 +98,7 @@ priv fn stepSlider(frame:Box,tag:u64,name:u64) -> u64 needs { Mac } {
     let _ = send(slider,c"setAllowsTickMarkValuesOnly:",1)
     let _ = send(slider,c"setContinuous:",1)
     let _ = send(slider,c"setAccessibilityLabel:",name)
+    helpTip(slider,tag)
     let _ = send(slider,c"setTag:",tag)
     let _ = send(slider,c"setTarget:",app())
     let _ = send(slider,c"setAction:",Mac.sel(c"bloodpane:"))
@@ -134,11 +135,113 @@ priv fn settingsWidth() -> f64 { 620.0 }
 priv fn settingsView() -> u64 needs { Mac } { field(state(),c"BPSettingsView") }
 priv fn rowBox(top:f64,x:f64,w:f64,h:f64) -> Box { Box { x:x,y:settingsHeight()-top-17.0-h/2.0,w:w,h:h } }
 
+priv fn helpTip(control:u64,tag:u64) needs { Mac } {
+    let tip = if tag == 5 { c"Make windows outside the focused column translucent." }
+        else if tag == 102 { c"Show the shortcut guide while you hold Hyper." }
+        else if tag == 105 { c"Higher values make inactive windows more opaque." }
+        else if tag == 106 { c"Show what is behind translucent windows. Live capture may need Screen Recording permission." }
+        else if tag == 120 { c"Set the starting width of new columns as a percentage of the display." }
+        else if tag == 121 { c"Choose how long windows take to move into place." }
+        else if tag == 122 { c"Higher values move farther with the same amount of Hyper scrolling." }
+        else if tag == 123 { c"Swipe horizontally between columns or vertically through a stack." }
+        else if tag == 124 { c"Hold the selected mouse button to use Hyper. A quick click keeps its usual action." }
+        else if tag == 125 { c"Adjust wallpaper audio without changing system volume." }
+        else if tag == 126 { c"Fill crops edges, Fit keeps the whole image, and Stretch changes its proportions." }
+        else if tag == 131 { c"Wrap from the last column to the first when navigating." }
+        else if tag == 132 { c"Start Bloodpane when you sign in to this Mac." }
+        else if tag == 134 { c"Restore the default keyboard shortcuts." }
+        else if tag == 141 { c"Hold Hyper and pinch on the trackpad to resize the focused column." }
+        else if tag == 142 { c"Swap the direction of scrolling while holding Hyper." }
+        else if tag == 143 { c"Swap the direction of window navigation with trackpad swipes." }
+        else if tag == 150 { c"Choose the app whose window rules you want to edit." }
+        else if tag == 151 { c"Override the default column width for this app." }
+        else if tag == 152 { c"Override the opacity of this app’s inactive windows." }
+        else if tag == 153 { c"Choose the display for this app’s windows." }
+        else if tag == 154 { c"Keep this app’s windows outside the scrolling layout." }
+        else if tag == 155 { c"Remove all window overrides for the selected app." }
+        else if tag == 159 { c"Create another group of windows with its own layout." }
+        else if tag == 700 { c"Browse your library. Applying a wallpaper switches to Manual." }
+        else if tag == 701 { c"Pause motion without removing the wallpaper." }
+        else if tag == 702 { c"Stop Bloodpane playback and return to the macOS desktop picture." }
+        else if tag == 712 { c"Pause playback on a display when windows completely cover its wallpaper." }
+        else if tag == 799 { c"Choose motion wallpapers by display, Wi-Fi network and time of day." }
+        else if tag == 800 { c"Use the saved motion rules instead of a manual wallpaper or static pictures." }
+        else if tag == 801 { c"Pause motion wallpapers when your Mac runs on battery power." }
+        else if tag == 802 { c"Pause playback when the frontmost window is full screen." }
+        else if tag == 803 { c"Open Colors to customize Bloodpane, macOS and other apps." }
+        else if tag == 804 { c"Choose a saved rule or start a new one." }
+        else if tag == 805 { c"Follow system appearance or always use the day or night assignments." }
+        else if tag == 806 { c"Save this assignment. An existing rule with this name will be replaced." }
+        else if tag == 807 { c"Remove the selected rule without deleting its wallpapers." }
+        else if tag == 808 { c"Copy missing rules from Mirage without changing the originals." }
+        else if tag == 809 { c"Request the location permission macOS requires to read your Wi-Fi network name." }
+        else if tag == 820 { c"Enter a unique name or reuse a name to replace that rule." }
+        else if tag == 821 { c"Leave blank to match any network." }
+        else if tag == 822 { c"Choose a wallpaper or separate multiple IDs with | to rotate them." }
+        else if tag == 823 { c"Leave blank to use the daytime selection at night." }
+        else if tag == 824 { c"Rotate through the playlist every 1 to 1,440 minutes." }
+        else if tag == 825 { c"Choose the display this rule applies to." }
+        else if tag == 830 { c"Manual keeps your selection. Motion rules and static pictures use saved assignments." }
+        else if tag == 831 { c"Limit Metal scene rendering to 30 or 60 frames per second. Video playback is unchanged." }
+        else if tag == 832 { c"Use a color from the primary wallpaper inside Bloodpane. App Themes works independently." }
+        else if tag == 833 { c"Tint shortcut keys in the Hyper guide." }
+        else if tag == 834 { c"Highlight the selected wallpaper with the sampled accent." }
+        else if tag == 835 { c"Tint the selected window and active activity in the overview." }
+        else if tag == 840 { c"Assign still pictures to networks, displays and times of day." }
+        else if tag == 841 { c"Choose a network or DEFAULT for unmatched networks." }
+        else if tag == 842 { c"Slot 1 is the primary display. Other slots follow macOS display order." }
+        else if tag == 843 { c"All day is the fallback when a day or night picture is unavailable." }
+        else if tag == 844 { c"Choose a local image for this assignment." }
+        else if tag == 845 { c"Save this picture for the chosen network, display and time." }
+        else if tag == 846 { c"Remove this assignment and keep the picture file." }
+        else if tag == 847 { c"Change the network name for this group of assignments." }
+        else if tag == 848 { c"Remove this network’s assignments and keep the pictures." }
+        else if tag == 849 { c"Import missing assignments from your Wi-Fi wallpaper file." }
+        else if tag == 855 { c"Find assignments whose image files are unavailable." }
+        else if tag == 860 { c"Choose which apps and system colors follow the primary wallpaper." }
+        else if tag == 861 { c"Match the macOS accent and selection highlight to the nearest system color." }
+        else if tag == 862 { c"Update the default Ardia profile unless sync is disabled." }
+        else if tag == 863 { c"Update the wal theme and request a cmux reload." }
+        else if tag == 864 { c"Save the active pywal theme for new sessions." }
+        else if tag == 865 { c"Publish palette files for tools that read the wal cache." }
+        else if tag == 866 { c"Update the Pywal theme through the installed T3 CLI." }
+        else if tag == 867 { c"Generate and select the Bloodpane skin." }
+        else if tag == 868 { c"Update the status colors of a running tmux server." }
+        else if tag == 869 { c"Update generated Quick CSS while preserving custom CSS." }
+        else if tag == 870 { c"Request a managed Brave color through the installed policy helper." }
+        else if tag == 871 { c"Update existing browser themes and notify running Chromium browsers." }
+        else if tag == 872 { c"Save a wallpaper theme for selection in Zed." }
+        else if tag == 873 { c"Reload SketchyBar after publishing the shared palette." }
+        else if tag == 874 { c"Update the active border in an existing Paneru configuration." }
+        else if tag == 875 { c"Follow light and dark appearance when Claude Code already uses either setting." }
+        else if tag == 876 { c"Recalculate the palette and send it to enabled destinations." }
+        else if tag == 900 { c"Preview settings with Apple Intelligence or find apps with theme support." }
+        else if tag == 902 { c"Check installed apps for supported theme integrations." }
+        else if tag == 903 { c"Apply the changes shown in the preview." }
+        else if tag == 904 { c"Clear the proposal without applying it." }
+        else if tag == 905 { c"Review suggested settings before applying them." }
+        else if tag>=400 && tag<600 { c"Click and press a new key for this shortcut." }
+        else if tag>=600 && tag<610 { c"Edit this activity’s name." }
+        else if tag>=610 && tag<620 { c"Bring this activity’s windows into view." }
+        else if tag>=640 && tag<650 { c"Delete this activity and keep its windows." }
+        else { return }
+    let _ = send(control,c"setToolTip:",ns(tip))
+}
+priv fn groupTitle(view:u64,top:f64,title:std.ffi.CStr) needs { Mac } {
+    let label = textLabel(ns(title),rowBox(top,28.0,540.0,19.0))
+    let _ = send(label,c"setFont:",Mac.real(Mac.cls(c"NSFont"),Mac.sel(c"boldSystemFontOfSize:"),13.0))
+    let _ = send(view,c"addSubview:",label)
+}
+priv fn controlLabel(view:u64,top:f64,name:u64,tag:u64) needs { Mac } {
+    let label = textLabel(name,rowBox(top,28.0,if tag>=861 && tag<=875 { 210.0 } else { 240.0 },18.0))
+    helpTip(label,tag)
+    let _ = send(view,c"addSubview:",label)
+}
 priv fn nameRow(view:u64,top:f64,name:u64) needs { Mac } {
     let _ = send(view,c"addSubview:",textLabel(name,rowBox(top,28.0,240.0,18.0)))
 }
 priv fn sliderRow(view:u64,top:f64,name:u64,tag:u64) needs { Mac } {
-    nameRow(view,top,name)
+    controlLabel(view,top,name,tag)
     let _ = send(view,c"addSubview:",stepSlider(rowBox(top,272.0,250.0,24.0),tag,name))
     let _ = send(view,c"addSubview:",valueLabel(rowBox(top,528.0,64.0,18.0),tag))
 }
@@ -148,8 +251,9 @@ priv fn trailing(view:u64,top:f64,control:u64) needs { Mac } {
     let _ = send(view,c"addSubview:",control)
 }
 priv fn switchRow(view:u64,top:f64,name:u64,tag:u64) needs { Mac } {
-    nameRow(view,top,name)
+    controlLabel(view,top,name,tag)
     let toggle = Mac.auto(get(Mac.cls(c"NSSwitch"),c"new"))
+    helpTip(toggle,tag)
     let _ = send(toggle,c"setTag:",tag)
     let _ = send(toggle,c"setTarget:",app())
     let _ = send(toggle,c"setAction:",Mac.sel(c"bloodpane:"))
@@ -236,9 +340,10 @@ priv fn noteRow(view:u64,top:f64,text:u64,tag:u64) needs { Mac } {
     let _ = send(view,c"addSubview:",note)
 }
 priv fn choiceRow(view:u64,top:f64,name:u64,tag:u64,titles:[u64]) needs { Mac } {
-    nameRow(view,top,name)
+    controlLabel(view,top,name,tag)
     let list = Mac.auto(Mac.rect(get(Mac.cls(c"NSPopUpButton"),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(top,settingsWidth()-198.0,170.0,26.0)))
     for title in titles { let _ = send(list,c"addItemWithTitle:",title) }
+    helpTip(list,tag)
     let _ = send(list,c"setTag:",tag)
     let _ = send(list,c"setTarget:",app())
     let _ = send(list,c"setAction:",Mac.sel(c"bloodpane:"))
@@ -272,40 +377,51 @@ priv fn layoutSection() -> u64 needs { Mac } {
 }
 priv fn gestureSection() -> u64 needs { Mac } {
     let view = section()
-    sliderRow(view,92.0,ns(c"Hyper scroll sensitivity"),122)
-    switchRow(view,126.0,ns(c"Reverse Hyper scrolling"),142)
-    switchRow(view,160.0,ns(c"Hyper pinch resizes the column"),141)
-    divider(view,202.0)
-    choiceRow(view,212.0,ns(c"Swipe between windows"),123,[ns(c"Off"),ns(c"Three fingers"),ns(c"Four fingers")])
-    switchRow(view,246.0,ns(c"Reverse swipes"),143)
-    noteRow(view,276.0,ns(c""),1123)
-    divider(view,318.0)
-    choiceRow(view,328.0,ns(c"Mouse button as Hyper"),124,[ns(c"Off"),ns(c"Back button"),ns(c"Forward button")])
-    noteRow(view,358.0,ns(c"Hold it to drag, scroll or press shortcuts. A quick click still works as usual."),0)
+    groupTitle(view,83.0,c"Scroll and pinch")
+    sliderRow(view,114.0,ns(c"Hyper scroll sensitivity"),122)
+    switchRow(view,149.0,ns(c"Reverse Hyper scrolling"),142)
+    switchRow(view,184.0,ns(c"Hyper pinch resizes the column"),141)
+    divider(view,230.0)
+    groupTitle(view,238.0,c"Trackpad swipes")
+    choiceRow(view,269.0,ns(c"Swipe between windows"),123,[ns(c"Off"),ns(c"Three fingers"),ns(c"Four fingers")])
+    switchRow(view,304.0,ns(c"Reverse swipes"),143)
+    noteRow(view,334.0,ns(c""),1123)
+    divider(view,379.0)
+    groupTitle(view,389.0,c"Mouse")
+    choiceRow(view,420.0,ns(c"Mouse button as Hyper"),124,[ns(c"Off"),ns(c"Back button"),ns(c"Forward button")])
+    noteRow(view,453.0,ns(c"Hold it to drag, scroll or press shortcuts. A quick click still works as usual."),0)
     view
 }
 priv fn appSection() -> u64 needs { Mac } {
     let view = section()
-    choiceRow(view,92.0,ns(c"App"),150,[])
-    divider(view,134.0)
-    switchRow(view,142.0,ns(c"Always float"),154)
-    choiceRow(view,176.0,ns(c"Column width"),151,[])
-    choiceRow(view,210.0,ns(c"Opacity when inactive"),152,[])
-    choiceRow(view,244.0,ns(c"Opens on"),153,[])
-    noteRow(view,278.0,ns(c"Changes apply to the app's open windows too. Standard follows the Layout tab."),0)
-    trailing(view,320.0,pushButton(ns(c"Clear Rules for This App"),155))
+    groupTitle(view,83.0,c"Window rules by app")
+    choiceRow(view,114.0,ns(c"App"),150,[])
+    divider(view,155.0)
+    switchRow(view,167.0,ns(c"Always float"),154)
+    choiceRow(view,201.0,ns(c"Column width"),151,[])
+    choiceRow(view,235.0,ns(c"Opacity when inactive"),152,[])
+    choiceRow(view,269.0,ns(c"Opens on"),153,[])
+    noteRow(view,303.0,ns(c"Changes apply to the app's open windows too. Standard follows the Layout tab."),0)
+    trailing(view,345.0,pushButton(ns(c"Clear Rules for This App"),155))
     view
 }
 priv fn generalSection() -> u64 needs { Mac } {
     let view = section()
-    switchRow(view,92.0,ns(c"Open at login"),132)
-    switchRow(view,126.0,ns(c"Hyper guide"),102)
+    groupTitle(view,83.0,c"Startup")
+    switchRow(view,114.0,ns(c"Open at login"),132)
+    divider(view,160.0)
+    groupTitle(view,172.0,c"Shortcut guide")
+    switchRow(view,203.0,ns(c"Show guide when holding Hyper"),102)
+    divider(view,250.0)
+    groupTitle(view,262.0,c"Assistant")
+    noteRow(view,290.0,ns(c"Preview settings changes or scan installed apps for theme support."),0)
+    editorButton(view,900,ns(c"Ask Bloodpane…"),330.0,28.0,175.0)
     view
 }
 priv fn settingsContent() -> u64 needs { Mac } {
     let view = section()
     let tabs = Mac.auto(get(Mac.cls(c"NSSegmentedControl"),c"new"))
-    let names = [ns(c"Layout"),ns(c"Gestures"),ns(c"Shortcuts"),ns(c"Apps"),ns(c"Activities"),ns(c"Wallpaper"),ns(c"General")]
+    let names = [ns(c"Layout"),ns(c"Input"),ns(c"Shortcuts"),ns(c"Rules"),ns(c"Activities"),ns(c"Wallpaper"),ns(c"Colors"),ns(c"General")]
     let _ = send(tabs,c"setSegmentCount:",names.len())
     for i in 0..names.len() { let _ = Mac.pair(tabs,Mac.sel(c"setLabel:forSegment:"),names[i],i) }
     let _ = send(tabs,c"setTag:",140)
@@ -315,7 +431,7 @@ priv fn settingsContent() -> u64 needs { Mac } {
     let size = Mac.position(tabs,Mac.sel(c"fittingSize"))
     let _ = Mac.rect(tabs,Mac.sel(c"setFrame:"),rowBox(43.0,(settingsWidth()-size.x)/2.0,size.x,size.y))
     let sections = array()
-    for part in [layoutSection(),gestureSection(),shortcutSection(),appSection(),activitySection(),wallpaperSection(),generalSection()] {
+    for part in [layoutSection(),gestureSection(),shortcutSection(),appSection(),activitySection(),wallpaperSection(),colorSection(),generalSection()] {
         let _ = send(sections,c"addObject:",part)
         let _ = send(view,c"addSubview:",part)
     }
@@ -372,6 +488,7 @@ priv fn toggleLogin() needs { Mac } {
 }
 priv fn pushButton(title:u64,tag:u64) -> u64 needs { Mac } {
     let button = Mac.triple(Mac.cls(c"NSButton"),Mac.sel(c"buttonWithTitle:target:action:"),title,app(),Mac.sel(c"bloodpane:"))
+    helpTip(button,tag)
     let _ = send(button,c"setTag:",tag)
     button
 }

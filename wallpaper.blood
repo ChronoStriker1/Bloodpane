@@ -432,31 +432,44 @@ priv fn wallpaperMenu(menu:u64) needs { Mac } {
 }
 priv fn wallpaperSection() -> u64 needs { Mac } {
     let view = section()
-    nameRow(view,92.0,ns(c"Wallpaper"))
-    trailing(view,92.0,pushButton(ns(c"Choose Wallpaper…"),700))
-    noteRow(view,122.0,ns(c""),1700)
-    divider(view,164.0)
-    choiceRow(view,174.0,ns(c"Size"),126,[ns(c"Fill the screen"),ns(c"Fit inside"),ns(c"Stretch")])
-    sliderRow(view,208.0,ns(c"Volume"),125)
-    switchRow(view,242.0,ns(c"Pause"),701)
-    switchRow(view,276.0,ns(c"Pause when windows cover it"),712)
-    editorButton(view,860,ns(c"App Themes…"),310.0,230.0,165.0)
-    choiceRow(view,310.0,ns(c"Source"),830,[ns(c"Manual"),ns(c"Motion rules"),ns(c"Static pictures")])
-    choiceRow(view,344.0,ns(c"Scene frame rate"),831,[ns(c"30 fps"),ns(c"60 fps")])
-    editorButton(view,799,ns(c"Motion Rules…"),380.0,28.0,155.0)
-    editorButton(view,840,ns(c"Static Pictures…"),380.0,208.0,170.0)
-    editorButton(view,702,ns(c"Use macOS Wallpaper"),380.0,398.0,194.0)
-    divider(view,418.0)
-    switchRow(view,421.0,ns(c"Use wallpaper accent"),832)
+    groupTitle(view,82.0,c"Wallpaper source")
+    choiceRow(view,113.0,ns(c"Choose wallpapers using"),830,[ns(c"Manual"),ns(c"Motion rules"),ns(c"Static pictures")])
+    noteRow(view,145.0,ns(c""),1700)
+    editorButton(view,700,ns(c"Choose Wallpaper…"),182.0,28.0,190.0)
+    editorButton(view,799,ns(c"Motion Rules…"),182.0,228.0,170.0)
+    editorButton(view,840,ns(c"Static Pictures…"),182.0,408.0,184.0)
+    divider(view,229.0)
+    groupTitle(view,237.0,c"Display and playback")
+    choiceRow(view,267.0,ns(c"Image scaling"),126,[ns(c"Fill the screen"),ns(c"Fit inside"),ns(c"Stretch")])
+    choiceRow(view,301.0,ns(c"Scene frame rate"),831,[ns(c"30 fps"),ns(c"60 fps")])
+    sliderRow(view,335.0,ns(c"Volume"),125)
+    switchRow(view,369.0,ns(c"Pause playback"),701)
+    switchRow(view,403.0,ns(c"Pause when fully covered"),712)
+    divider(view,451.0)
+    trailing(view,471.0,pushButton(ns(c"Use macOS Wallpaper"),702))
+    view
+}
+priv fn colorSection() -> u64 needs { Mac } {
+    let view = section()
+    groupTitle(view,82.0,c"Wallpaper palette")
+    noteRow(view,110.0,ns(c"Colors come from the wallpaper on your primary display."),0)
+    divider(view,184.0)
+    groupTitle(view,194.0,c"Bloodpane")
+    switchRow(view,226.0,ns(c"Use wallpaper colors in Bloodpane"),832)
     for i in 0..16 {
-        let chip = textLabel(ns(c"■"),rowBox(421.0,253.0+i.to_f64()*17.0,20.0,26.0))
-        let _ = send(chip,c"setFont:",Mac.real(Mac.cls(c"NSFont"),Mac.sel(c"systemFontOfSize:"),19.0))
+        let chip = textLabel(ns(c"■"),rowBox(143.0,26.0+i.to_f64()*35.5,35.0,34.0))
+        let _ = send(chip,c"setFont:",Mac.real(Mac.cls(c"NSFont"),Mac.sel(c"systemFontOfSize:"),32.0))
         let _ = send(chip,c"setTag:",870+i)
         let _ = send(view,c"addSubview:",chip)
     }
-    switchRow(view,453.0,ns(c"Accent in shortcut guide"),833)
-    switchRow(view,485.0,ns(c"Accent in wallpaper picker"),834)
-    switchRow(view,517.0,ns(c"Accent in overview"),835)
+    switchRow(view,264.0,ns(c"Shortcut guide"),833)
+    switchRow(view,298.0,ns(c"Wallpaper picker"),834)
+    switchRow(view,332.0,ns(c"Window overview"),835)
+    divider(view,382.0)
+    groupTitle(view,395.0,c"macOS and other apps")
+    noteRow(view,425.0,ns(c"Choose which apps follow the palette, even when Bloodpane’s own accent is off."),0)
+    editorButton(view,860,ns(c"App Themes…"),468.0,28.0,164.0)
+    editorButton(view,900,ns(c"Ask AI or Scan Apps…"),468.0,202.0,204.0)
     view
 }
 priv fn currentTitles() -> u64 needs { Mac } {
@@ -503,7 +516,11 @@ priv fn syncTheme() needs { Mac } {
     for i in 0..16 {
         let chip = send(view,c"viewWithTag:",870+i)
         let _ = send(chip,c"setHidden:",if colors == 0 { 1 } else { 0 })
-        if colors != 0 { let _ = send(chip,c"setTextColor:",swatchColor(send(colors,c"objectAtIndex:",i))) }
+        if colors != 0 {
+            let rgb = send(colors,c"objectAtIndex:",i)
+            let _ = send(chip,c"setTextColor:",swatchColor(rgb))
+            let _ = send(chip,c"setToolTip:",words(hexColor(rgb)))
+        }
     }
     let options = [disabled(c"WallpaperAccent"),!disabled(c"NoGuideAccent"),!disabled(c"NoPickerAccent"),!disabled(c"NoOverviewAccent")]
     for i in 0..4 {

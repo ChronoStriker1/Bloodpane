@@ -96,7 +96,7 @@ Thumbnails are drawn by the GPU and need macOS Screen Recording permission. With
 
 Hold Hyper and drag to float and move a window, or right-drag to resize it. Hyper with vertical scrolling follows pixel deltas in the scrolling strip, then settles on the nearest column after 105 ms without input. Notched wheels and Carousel step by column. A pair counts as one stop. Horizontal scrolling reorders them. Hyper with a pinch adjusts the current column's width. Settings can turn the pinch off and reverse the scrolling.
 
-Three-finger swipes move between windows without Hyper. Choose four fingers, reverse them or turn them off under **Gestures**. Settings tells you when macOS already uses the same swipe. Swipes haven't been tested with real fingers on a trackpad yet.
+Three-finger swipes move between windows without Hyper. Choose four fingers, reverse them or turn them off under **Input**. Settings tells you when macOS already uses the same swipe. Swipes haven't been tested with real fingers on a trackpad yet.
 
 **Mouse button as Hyper** makes the back or forward button on a mouse act as Hyper while you hold it, so you can drag, scroll and use every shortcut without the keyboard keys. A quick click still does the button's normal job.
 
@@ -106,7 +106,7 @@ Bloodpane leaves windows above the normal desktop layer alone. It uses window ro
 
 ## Settings
 
-Choose **Settings…** from the menu. Changes apply and save immediately. Tabs group them into Layout, Gestures, Shortcuts, Apps, Activities, Wallpaper and General. The preview at the top of Layout uses the same layout code as your real windows. Settings floats above the tiles, and Command + W closes it.
+Choose **Settings…** from the menu. Changes apply and save immediately. Tabs group them into Layout, Input, Shortcuts, Rules, Activities, Wallpaper, Colors and General. Hover over a setting for help. The preview at the top of Layout uses the same layout code as your real windows. Settings floats above the tiles, and Command + W closes it.
 
 | Setting | Range | Standard |
 | --- | --- | --- |
@@ -129,7 +129,7 @@ Choose **Settings…** from the menu. Changes apply and save immediately. Tabs g
 
 Each column has its own width. **New column width** sets where new columns start and leaves existing ones alone. Hyper + N, M, F and pinch resize only the current column, and the columns beside it stay edge to edge. The window changes size throughout the animation, as fast as its app can redraw. Its width follows it when you move it, stack it or send it to another display. If an app refuses to shrink that far, its column grows to fit. A single column fills the display.
 
-The **Apps** tab holds rules for one app at a time. Pick an app, including one that isn't running but has rules.
+The **Rules** tab holds rules for one app at a time. Pick an app, including one that isn't running but has rules.
 
 - **Always float** keeps its windows out of the row.
 - **Column width** is where its new columns start, from 35% to 95%.
@@ -166,7 +166,7 @@ The MCP tool **bloodpane_assistant** accepts `open`, `scan`, `preview` with a `p
 
 ### Applying wallpaper themes
 
-**Settings → Wallpaper → App Themes…** controls each destination independently of Bloodpane’s own accent switch. Turning a destination off stops future updates and leaves its last colors in place. **Apply Again** samples the current wallpaper again.
+**Settings → Colors → App Themes…** controls each destination independently of Bloodpane’s own accent switch. Turning a destination off stops future updates and leaves its last colors in place. **Apply Again** samples the current wallpaper again.
 
 - macOS gets the nearest standard accent and matching highlight. Auto appearance stays unchanged.
 - Ardia uses its installed CLI to set the default profile color. The existing Ardia sync opt-out is respected.
@@ -184,7 +184,7 @@ The **wallpaper_rules** MCP tool accepts **open_themes**, **reapply**, and **opt
 
 ### Wallpaper Rules & Colors
 
-In **Settings → Wallpaper**, choose **Manual**, **Motion rules** or **Static pictures** under **Source**. Choosing a wallpaper manually disables automation and keeps your saved rules. Set the Metal scene frame rate to 30 or 60 fps. You can apply wallpaper accents independently to the guide, picker and overview.
+In **Settings → Wallpaper**, choose **Manual**, **Motion rules** or **Static pictures** under **Choose wallpapers using**. Choosing a wallpaper manually disables automation and keeps your saved rules. Set the Metal scene frame rate to 30 or 60 fps. You can apply wallpaper accents independently to the guide, picker and overview.
 
 **Static Pictures…** manages local images by Wi-Fi name, display slot (1–4 in macOS screen order, primary first) and time. Choose a file and save it to assign it. Use **DEFAULT** for fallback. Bloodpane checks the current network’s day or night entry, then all day, then the same two entries for DEFAULT. An unmatched display shows its macOS background. Static pictures use Bloodpane’s desktop layer and leave the macOS wallpaper store unchanged. **Import Wi-Fi file** reads missing assignments from `~/.config/themesAndColors/ssid_wallpapers.json` once per click without modifying the file. **Show Missing** jumps to a broken assignment. The editor and player work independently of the scripts.
 
@@ -196,7 +196,7 @@ Choose **New rule**, give it a unique name and select a display. Leave Wi-Fi bla
 
 Choose a day wallpaper ID or enter a list like `123 | 456`. A blank night field follows day. Lists rotate on clock boundaries at the chosen interval (1–1440 minutes). **Follow macOS** follows light and dark appearance. Rules check every five seconds. With rules enabled, battery power and a focused full-screen window can pause playback independently of manual pause. Full-screen detection needs Accessibility access. A missing or unsupported selection falls back to the manual wallpaper. Setting a wallpaper manually turns off automatic rules across displays.
 
-**Settings → Wallpaper → Use wallpaper accent** starts a native background sampler when the primary wallpaper changes. It samples a video frame, a Metal scene render or a still picture, falling back to the macOS desktop image when Bloodpane has no assignment. It weights hue groups by saturation and brightness. The swatches show the current day or night palette. This colors the selected Bloodpane controls without changing system or third-party app themes.
+**Settings → Colors → Use wallpaper colors in Bloodpane** starts a native background sampler when the primary wallpaper changes. It samples a video frame, a Metal scene render or a still picture, falling back to the macOS desktop image when Bloodpane has no assignment. It weights hue groups by saturation and brightness. The swatches show the current day or night palette. Hover over a color for its hex value. This colors the selected Bloodpane controls without changing system or third-party app themes.
 
 With the accent enabled, read **wallpaper_rules** with action `list`. While sampling, `palettePending` is true. On success, `palette.source` is video, metal or picture, `palette.accent` is the sampled RGB triplet, and `palette.light` and `palette.dark` each contain 16 sRGB triplets. Positions 0 and 8 are the background and alternate surface, 1–6 and 9–14 are accents, and 7 and 15 are foregrounds. Text and accents target at least 4.5:1 contrast against position 0. The raw accent is independent of these contrast adjustments.
 

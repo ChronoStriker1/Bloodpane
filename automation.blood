@@ -362,8 +362,8 @@ priv fn refreshEditor(name:u64) needs { Mac } {
     syncRuleOptions()
 }
 priv fn syncRuleOptions() needs { Mac } {
-    let keys = [c"WallpaperAutomatic",c"WallpaperBattery",c"WallpaperFullscreen",c"WallpaperAccent"]
-    for n in 0..4 { let _ = send(rulePart(800+n),c"setState:",if disabled(keys[n]) && (n != 0 || !disabled(c"StaticMode")) { 1 } else { 0 }) }
+    let keys = [c"WallpaperAutomatic",c"WallpaperBattery",c"WallpaperFullscreen"]
+    for n in 0..3 { let _ = send(rulePart(800+n),c"setState:",if disabled(keys[n]) && (n != 0 || !disabled(c"StaticMode")) { 1 } else { 0 }) }
     let mode = policy(c"WallpaperPhase")
     let _ = send(rulePart(805),c"selectItemAtIndex:",if mode == "day" { 1 } else if mode == "night" { 2 } else { 0 })
 }
@@ -381,19 +381,16 @@ priv fn openAutomation() needs { Mac } {
         choiceRow(view,71.0,ns(c"Day and night"),805,[ns(c"Follow macOS"),ns(c"Always day"),ns(c"Always night")])
         switchRow(view,104.0,ns(c"Pause on battery"),801)
         switchRow(view,137.0,ns(c"Pause in full screen"),802)
-        switchRow(view,170.0,ns(c"Wallpaper accent in Bloodpane"),803)
-        let swatch = textLabel(ns(c"●"),rowBox(165.0,505.0,28.0,32.0))
-        let _ = send(swatch,c"setTag:",827)
-        let _ = send(swatch,c"setFont:",Mac.real(Mac.cls(c"NSFont"),Mac.sel(c"systemFontOfSize:"),24.0))
-        let _ = send(view,c"addSubview:",swatch)
+        trailing(view,170.0,pushButton(ns(c"Color Settings…"),803))
         divider(view,211.0)
         choiceRow(view,218.0,ns(c"Edit rule"),804,[])
         editorButton(view,808,ns(c"Import Mirage"),218.0,211.0,152.0)
         let labels = [ns(c"Name"),ns(c"Wi-Fi name"),ns(c"Day"),ns(c"Night"),ns(c"Minutes per item")]
         for n in 0..5 {
             let top = [252.0f64,316.0,348.0,380.0,412.0][n]
-            nameRow(view,top,labels[n])
+            controlLabel(view,top,labels[n],820+n)
             let input = Mac.auto(Mac.rect(get(Mac.cls(if n == 2 || n == 3 { c"NSComboBox" } else { c"NSTextField" }),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(top,185.0,if n == 1 || n == 4 { 240.0 } else { 405.0 },25.0)))
+            helpTip(input,820+n)
             let _ = send(input,c"setTag:",820+n)
             let _ = send(input,c"setAccessibilityLabel:",labels[n])
             let _ = send(input,c"setPlaceholderString:",[ns(c"Unique rule name"),ns(c"Any network"),ns(c"Choose or enter wallpaper IDs"),ns(c"Same as day"),ns(c"30")][n])
@@ -437,14 +434,12 @@ priv fn editorStatus(message:str) needs { Mac } {
             status = "$status · $id"
         }
     }
-    let swatch = rulePart(827)
-    let _ = send(swatch,c"setHidden:",if field(state(),c"BPAccent") == 0 { 1 } else { 0 })
-    if field(state(),c"BPAccent") != 0 { let _ = send(swatch,c"setTextColor:",field(state(),c"BPAccent")) }
     let _ = send(rulePart(826),c"setStringValue:",words(status))
     let _ = send(rulePart(826),c"setToolTip:",words(status))
 }
 priv fn automationAction(k:u64) needs { Mac } {
     if k == 799 { openAutomation(); editorStatus(""); return }
+    if k == 803 { openSettings(); showSection(6); return }
     if k == 804 { loadRule(); editorStatus(""); return }
     if k == 809 {
         let manager = Mac.auto(get(Mac.cls(c"CLLocationManager"),c"new"))
@@ -453,10 +448,10 @@ priv fn automationAction(k:u64) needs { Mac } {
         return
     }
     let args = dict()
-    if k>=800 && k<=803 {
+    if k>=800 && k<=802 {
         put(args,ns(c"action"),ns(c"options"))
         if k == 800 { put(args,ns(c"static"),boolean(false)) }
-        put(args,[ns(c"enabled"),ns(c"battery"),ns(c"fullscreen"),ns(c"accent")][k-800],boolean(get(rulePart(k),c"state") == 1))
+        put(args,[ns(c"enabled"),ns(c"battery"),ns(c"fullscreen")][k-800],boolean(get(rulePart(k),c"state") == 1))
     } else if k == 805 {
         put(args,ns(c"action"),ns(c"options"))
         put(args,ns(c"phase"),[ns(c"auto"),ns(c"day"),ns(c"night")][get(rulePart(805),c"indexOfSelectedItem")])
