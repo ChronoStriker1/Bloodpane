@@ -244,3 +244,13 @@ printf '%s\n' "$HOME/Applications/Bloodpane.app/Contents/MacOS/Bloodpane"
 Actions enter the same queue as keyboard commands. Read the layout after the animation to confirm the result. The local message port is available to processes in your login session while Bloodpane runs. Only connect trusted clients. No network listener or separate Accessibility approval is needed.
 
 After building, run `python3 tests/mcp.py` to check the stdio protocol without moving windows. Run `uv run --python 3.11 --no-project --with pillow python3 tests/scene.py` on a Metal Mac to exercise the package parser and verify masked animation on the GPU.
+
+### Window Inspector
+
+Select a window to see its Accessibility role and tracking status. Tile or float it once, or remember a rule for its app and exact title or role and identifier. An empty identifier matches the whole role. Title rules take precedence. Rules apply to the selected window and to windows as they enter management. Full-screen windows and modal dialogs are excluded.
+
+Stash minimizes one window until Recall or a normal quit. Pass-through leaves the selected Hyper shortcut to the foreground app. Optional Hyper-drag reorders tiles by dropping on the left or right half of a destination tile. Right-drag still resizes.
+
+Named layout profiles save the active layout. Restore matches surviving windows first, then other open windows from the same app. It preserves extra windows and supports Undo. Reusing a profile name replaces its snapshot. Triggers can match the connected displays alone or include the current Wi-Fi network. Wi-Fi triggers require macOS Location access.
+
+Use the window_tools MCP tool with list for current windows, saved rule keys, profiles, triggers and exclusions. Changes are queued. Read result after the request finishes. Ask Bloodpane also previews commands such as “Move window left”, “Float window”, “Open window inspector” and “Undo layout”. Review before applying.

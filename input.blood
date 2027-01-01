@@ -89,6 +89,7 @@ priv fn handleInput(kind:u32,e:u64) -> u64 needs { Mac } {
     if kind == 10 || kind == 11 {
         let k = if hyper { actionFor(Mac.field(e,9).to_u64()) } else { 0 }
         if k != 0 {
+            if excluded(appKey(get(workspace(),c"frontmostApplication")),k) { return e }
             if kind == 10 && ((k != 49 && k != 41) || Mac.field(e,8) == 0) { post(k) }
             return 0
         }
@@ -190,6 +191,7 @@ priv fn gesture(mut d:Desktop,mut g:Gesture,event:u64) -> u64 needs { Mac } {
     let p = Mac.point(get(event,c"CGEvent"))
     if kind == 1 || kind == 3 {
         g.drag = 0
+        setFlag(c"BPReorder",false)
         let list = Mac.auto(Mac.list(1,0))
         for n in 0..get(list,c"count") {
             let id = get(send(send(list,c"objectAtIndex:",n),c"objectForKey:",ns(c"kCGWindowNumber")),c"unsignedLongLongValue")
@@ -200,6 +202,10 @@ priv fn gesture(mut d:Desktop,mut g:Gesture,event:u64) -> u64 needs { Mac } {
                 g.drag = id
                 g.frame = b
                 g.origin = p
+                if kind == 1 && !d.windows[i].floating && disabled(c"DragReorder") {
+                    setFlag(c"BPReorder",true)
+                    break
+                }
                 if !d.windows[i].floating {
                     record(mut d.past,shot(d,0))
                     remove(mut d.strips[d.windows[i].screen],id)
@@ -208,8 +214,35 @@ priv fn gesture(mut d:Desktop,mut g:Gesture,event:u64) -> u64 needs { Mac } {
                 break
             }
         }
-    } else if kind == 2 || kind == 4 { g.drag = 0; return 119 }
+    } else if kind == 2 || kind == 4 {
+        let i = index(d,g.drag)
+        if flag(c"BPReorder") && kind == 2 && i<d.windows.len() {
+            let list = Mac.auto(Mac.list(1,0))
+            for n in 0..get(list,c"count") {
+                let id = count(send(list,c"objectAtIndex:",n),c"kCGWindowNumber")
+                let j = index(d,id)
+                if j == d.windows.len() || d.windows[j].floating { continue }
+                let b = bounds(d.windows[j].ax)
+                if p.x<b.x || p.x>=b.x+b.w || p.y<b.y || p.y>=b.y+b.h { continue }
+                let before = shot(d,0)
+                let to = d.windows[j].screen
+                if carry(mut d.strips,d.windows[i].screen,to,g.drag,id,p.x>=b.x+b.w/2.0) {
+                    record(mut d.past,before)
+                    d.windows[i].screen = to
+                    d.active = to
+                    d.front = g.drag
+                    focus(mut d.strips[to],g.drag)
+                    remember(mut d)
+                }
+                break
+            }
+        }
+        setFlag(c"BPReorder",false)
+        g.drag = 0
+        return 119
+    }
     else if g.drag != 0 {
+        if flag(c"BPReorder") { return 0 }
         let i = index(d,g.drag)
         if i == d.windows.len() { return 0 }
         let b = g.frame

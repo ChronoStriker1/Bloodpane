@@ -37,7 +37,7 @@ priv fn openAssistant() needs { Mac } {
         window = settingsWindow(ns(c"Ask Bloodpane"),view,Box { x:0.0,y:0.0,w:settingsWidth(),h:settingsHeight() })
         put(state(),ns(c"BPHelpWindow"),window)
         let answer = field(state(),c"BPAnswer")
-        showAnswer(if answer != 0 { answer } else { ns(c"Adjust column width, opacity, animation speed, scrolling, wallpaper volume, pause rules, frame rate and app themes.\n\nScan Apps checks installed applications for known palette integrations. It does not edit their settings.") })
+        showAnswer(if answer != 0 { answer } else { ns(c"Move, stack, tile, float or stash the focused window. Switch displays and activities or undo a layout change. Adjust column width, opacity, animation speed, scrolling, wallpaper volume, pause rules, frame rate and app themes.\n\nScan Apps checks installed applications for known palette integrations. It does not edit their settings.") })
     }
     present(window)
 }
@@ -71,6 +71,14 @@ priv fn settingLabel(key:u64) -> str needs { Mac } {
     }
     read(key)
 }
+priv fn proposedCommand(key:u64) -> u64 needs { Mac } {
+    for i in 0..24 {
+        if equal(key,[c"moveLeft",c"moveRight",c"stackBelow",c"stackAbove",c"togglePair",c"narrowWindow",c"widenWindow",c"toggleFill",c"toggleCarousel",c"previousDisplay",c"nextDisplay",c"sendPrevious",c"sendNext",c"overview",c"previousWindow",c"nextActivity",c"sendNextActivity",c"newActivity",c"undoLayout",c"inspectWindows",c"floatWindow",c"tileWindow",c"stashWindow",c"recallWindow"][i]) {
+            return [16u64,31,32,34,36,45,46,3,8,33,30,43,47,49,41,39,42,44,51,950,953,952,960,961][i]
+        }
+    }
+    0
+}
 priv fn previewSettings(input:u64) needs { Mac } {
     clear(state(),c"BPProposal")
     if send(input,c"isKindOfClass:",Mac.cls(c"NSDictionary")) == 0 || get(input,c"count") == 0 { showAnswer(ns(c"No supported changes found. Try naming a setting and its value.")); return }
@@ -85,6 +93,17 @@ priv fn previewSettings(input:u64) needs { Mac } {
         let number = send(input,c"objectForKey:",key)
         if send(number,c"isKindOfClass:",Mac.cls(c"NSNumber")) == 0 { showAnswer(ns(c"Invalid proposal.")); return }
         let value = get(number,c"unsignedLongLongValue")
+        let command = proposedCommand(key)
+        if command != 0 {
+            if value != 1 || get(keys,c"count") != 1 { showAnswer(ns(c"Request one window command at a time.")); return }
+            let id = count(field(state(),c"BPLayout"),c"focused")
+            let label = if command>=950 { if command == 950 { "Inspect windows" } else if command == 953 { "Float window" } else if command == 952 { "Tile window" } else if command == 960 { "Stash window" } else { "Recall window" } } else { read(actionTitle(slotOf(codes(),command))) }
+            put(changes,ns(c"command"),num(command))
+            put(changes,ns(c"focused"),num(id))
+            put(state(),ns(c"BPProposal"),changes)
+            showAnswer(words("$label\nCurrent window ID: $id\nApply to run this command once."))
+            return
+        }
         let tag = preferenceTag(key)
         let old = send(options,c"objectForKey:",key)
         let valid = false
@@ -123,6 +142,22 @@ priv fn assistantAction(tag:u64) needs { Mac } {
     if tag == 902 { scanApps(); return }
     let proposal = field(state(),c"BPProposal")
     if tag != 903 || proposal == 0 { return }
+    let command = count(proposal,c"command")
+    if command != 0 {
+        let id = count(proposal,c"focused")
+        if id != count(field(state(),c"BPLayout"),c"focused") { clear(state(),c"BPProposal"); showAnswer(ns(c"Focus changed. Preview the request again.")); return }
+        if command>=952 {
+            let args = dict()
+            put(args,ns(c"id"),num(id))
+            put(args,ns(c"action"),if command == 953 { ns(c"float") } else if command == 952 { ns(c"tile") } else if command == 960 { ns(c"scratch") } else { ns(c"recall") })
+            if command == 961 { clear(args,c"id") }
+            if field(state(),c"BPInspectRequest") != 0 || (id == 0 && command != 961) { showAnswer(ns(c"Window unavailable. Try again.")); return }
+            let _ = windowControl(args)
+        } else { post(command); wake() }
+        clear(state(),c"BPProposal")
+        showAnswer(ns(c"Window command queued."))
+        return
+    }
     let keys = get(proposal,c"allKeys")
     let options = dict()
     put(options,ns(c"action"),ns(c"options"))

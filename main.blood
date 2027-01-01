@@ -202,6 +202,7 @@ priv fn setup() -> u64 needs { Mac } {
     let _ = send(amount,c"setSubmenu:",levels)
     Mac.release(levels)
     let _ = menuItem(menu,c"Show Hyper Guide",102)
+    let _ = menuItem(menu,c"Window Inspector…",950)
     let _ = menuItem(menu,c"Ask Bloodpane…",900)
     let _ = send(menuItem(menu,c"Settings…",108),c"setKeyEquivalent:",ns(c","))
     let _ = menuItem(menu,c"Accessibility Access",103)
@@ -340,12 +341,19 @@ priv fn fillGuide(panel:u64) needs { Mac } {
     let _ = send(layer,c"setBackgroundColor:",get(tint,c"CGColor"))
     let keys = [keyPair(4,37),keyPair(38,40),keyPair(16,31),keyPair(32,34),keyPair(45,46),keyOf(3),keyOf(36),keyOf(8),keyPair(33,30),keyPair(43,47),keyOf(9),keyOf(35),keyOf(5),keyOf(53),ns(c"Drag"),keyOf(51),keyOf(49),keyOf(41),keyPair(39,42),keyOf(44)]
     let labels = [ns(c"Previous / next"),ns(c"Down / up"),ns(c"Move left / right"),ns(c"Stack / unstack"),ns(c"Narrow / widen"),ns(c"Fill window"),ns(c"Pair windows"),ns(c"Carousel"),ns(c"Focus display"),ns(c"Send to display"),ns(c"Float window"),ns(c"Float app"),ns(c"Transparency"),ns(c"Restore windows"),ns(c"Move / resize"),ns(c"Undo layout change"),ns(c"Window overview"),ns(c"Previous window"),ns(c"Next / send activity"),ns(c"New activity")]
+    let info = field(state(),c"BPLayout")
+    let appID = appKey(get(workspace(),c"frontmostApplication"))
+    let pairs = [[4u64,37],[38,40],[16,31],[32,34],[45,46],[3,3],[36,36],[8,8],[33,30],[43,47],[9,9],[35,35],[5,5],[53,53],[0,0],[51,51],[49,49],[41,41],[39,42],[44,44]]
     for i in 0..keys.len() {
+        let noDisplay = (i == 8 || i == 9) && get(field(info,c"displays"),c"count")<2
+        let noFocus = (i<7 || i == 9 || i == 10 || i == 11 || i == 14) && count(info,c"focused") == 0
+        let unavailable = noDisplay || noFocus || (i == 15 && count(info,c"undoSteps") == 0) || (i != 14 && excluded(appID,pairs[i][0]) && excluded(appID,pairs[i][1]))
         let x = 20.0+(i/7).to_f64()*201.0
         let y = 155.0-(i%7).to_f64()*23.0
         for part in 0u64..2 {
             let key = part == 0
             let label = send(Mac.cls(c"NSTextField"),c"labelWithString:",if key { keys[i] } else { labels[i] })
+            if unavailable { let _ = Mac.real(label,Mac.sel(c"setAlphaValue:"),0.35) }
             let font = if key { Mac.real(Mac.cls(c"NSFont"),Mac.sel(c"boldSystemFontOfSize:"),13.0) } else { Mac.real(Mac.cls(c"NSFont"),Mac.sel(c"systemFontOfSize:"),13.0) }
             let _ = send(label,c"setFont:",font)
             let white = get(Mac.cls(c"NSColor"),c"whiteColor")
@@ -465,6 +473,7 @@ priv fn run(menu:u64) needs { Mac } {
     let position:f64 = 0.0
     let g = Gesture { drag:0,origin:Point { x:0.0,y:0.0 },frame:d.screens[0],touches:false,pinch:0.0,last:0.0 }
     let map = closedMap()
+    let nextLayoutCheck = 0.0
     let nextRuleCheck = 0.0
     let recent = Recent { ids:[],current:0,since:0.0 }
     updateMenu(menu,mut d)
@@ -499,6 +508,10 @@ priv fn run(menu:u64) needs { Mac } {
                     showWallpapers(true)
                 } else { changed = false }
                 let moved = scan(mut d) || changed
+                if (changed || now>=nextLayoutCheck) && !map.open {
+                    nextLayoutCheck = now+5.0
+                    if autoLayout(mut d) { moved = true }
+                }
                 if map.open {
                     if changed || (d.front != 0 && d.front != map.front) { closeMap(mut map) } else if moved { drawMap(d,mut map) } else { streamMap(map) }
                 }
@@ -513,6 +526,7 @@ priv fn run(menu:u64) needs { Mac } {
         }
         if hint>0.0 && now>=hint {
             hint = 0.0
+            fillGuide(hud)
             showGuide(hud,d.active)
         }
         let moved = false
@@ -547,7 +561,7 @@ priv fn run(menu:u64) needs { Mac } {
                 closeMap(mut map)
                 if k == 49 { continue }
             }
-            if k == 104 { releaseAll(mut d); save(d); cancelConversion(); stopPlayer(); return }
+            if k == 104 { unstash(); releaseAll(mut d); save(d); cancelConversion(); stopPlayer(); return }
             if k == 103 { request(); continue }
             if k == 106 || k == 133 {
                 let on = k == 106 && !flag(c"BPLive") && (Mac.canCapture() || Mac.requestCapture())
@@ -562,6 +576,15 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 132 { toggleLogin(); updateMenu(menu,mut d); continue }
             if k == 136 { openSettings(); showSection(2); continue }
             if k == 140 { showSection(get(send(settingsView(),c"viewWithTag:",140),c"selectedSegment")); continue }
+            if k>=950 && k<=979 {
+                if inspectAction(mut d,k) {
+                    remember(mut d)
+                    if !d.paused && !idle { arrange(mut d); motion = Mac.time(); fraction = 0.0 }
+                    updateMenu(menu,mut d)
+                }
+                if k != 950 && k != 951 && k != 972 && k != 963 && k != 967 && k != 957 && k != 958 && get(field(state(),c"BPToolsWindow"),c"isVisible") != 0 { reloadInspector(count(pickedTool(951),c"id")) }
+                continue
+            }
             if k>=900 && k<=905 { assistantAction(k); continue }
             if k>=860 && k<=876 { targetAction(k); continue }
             if k>=830 && k<=839 { themeAction(k); continue }

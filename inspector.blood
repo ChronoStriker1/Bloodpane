@@ -1,0 +1,496 @@
+namespace bloodpane
+
+priv fn preferences(key:std.ffi.CStr) -> u64 needs { Mac } {
+    let old = send(defaults(),c"dictionaryForKey:",ns(key))
+    if old == 0 { dict() } else { Mac.auto(get(old,c"mutableCopy")) }
+}
+priv fn windowKey(a:u64,el:u64,byTitle:bool) -> u64 needs { Mac } {
+    let appName = read(appKey(a))
+    let role = read(attr(el,c"AXSubrole"))
+    let value = if byTitle { read(attr(el,c"AXTitle")) } else { read(attr(el,c"AXIdentifier")) }
+    if appName == "" || role == "" || (byTitle && value == "") { return 0 }
+    let scope = if byTitle { "title" } else { "type" }
+    words("$appName · $role · $scope · $value")
+}
+priv fn treatment(a:u64,el:u64) -> u64 needs { Mac } {
+    let rules = send(defaults(),c"dictionaryForKey:",ns(c"WindowRules"))
+    if get(rules,c"count")>0 {
+        for title in [true,false] {
+            let key = windowKey(a,el,title)
+            if key == 0 { continue }
+            let value = send(rules,c"objectForKey:",key)
+            if value != 0 { return value }
+        }
+    }
+    let forced = send(field(state(),c"BPForced"),c"objectForKey:",num(identify(el)))
+    if send(field(forced,c"element"),c"isEqual:",el) != 0 { field(forced,c"mode") } else { 0 }
+}
+priv fn skipReason(a:u64,el:u64,b:Box,role:u64,standard:bool) -> str needs { Mac } {
+    if get(attr(el,c"AXFullScreen"),c"boolValue") != 0 { return "Full screen" }
+    if get(attr(el,c"AXModal"),c"boolValue") != 0 { return "Modal dialog" }
+    if b.w<140.0 || b.h<100.0 { return "Small panel" }
+    if rememberPanel(el,role,b,standard) { return "Popup clearance" }
+    if !standard { return "Nonstandard window" }
+    if get(a,c"activationPolicy") == 1 && !accessoryWindow(get(attr(el,c"AXTitle"),c"length")>0,attr(el,c"AXCloseButton") != 0,attr(el,c"AXMinimizeButton") != 0,attr(el,c"AXZoomButton") != 0) { return "Accessory panel" }
+    ""
+}
+priv fn inspectWindows() -> u64 needs { Mac } {
+    let rows = array()
+    let apps = get(workspace(),c"runningApplications")
+    let tracked = field(field(state(),c"BPLayout"),c"windows")
+    let visible = Mac.auto(Mac.list(1,0))
+    let layers = dict()
+    for i in 0..get(visible,c"count") {
+        let item = send(visible,c"objectAtIndex:",i)
+        put(layers,field(item,c"kCGWindowNumber"),field(item,c"kCGWindowLayer"))
+    }
+    let elements = dict()
+    for i in 0..get(apps,c"count") {
+        let a = send(apps,c"objectAtIndex:",i)
+        if get(a,c"activationPolicy")>1 || get(a,c"processIdentifier") == get(get(Mac.cls(c"NSProcessInfo"),c"processInfo"),c"processIdentifier") || send(appKey(a),c"isEqual:",get(get(Mac.cls(c"NSBundle"),c"mainBundle"),c"bundleIdentifier")) != 0 || appKey(a) == 0 { continue }
+        let owner = Mac.ax(Mac.pid(a,Mac.sel(c"processIdentifier")))
+        if owner == 0 { continue }
+        defer Mac.release(owner)
+        let list = attr(owner,c"AXWindows")
+        for j in 0..get(list,c"count") {
+            let el = send(list,c"objectAtIndex:",j)
+            let id = identify(el)
+            if id == 0 { continue }
+            let row = dict()
+            let title = read(attr(el,c"AXTitle"))
+            let name = read(get(a,c"localizedName"))
+            let role = attr(el,c"AXSubrole")
+            let layer = send(layers,c"objectForKey:",num(id))
+            let minimized = get(attr(el,c"AXMinimized"),c"boolValue") != 0
+            let reason = skipReason(a,el,bounds(el),role,equal(role,c"AXStandardWindow"))
+            let eligible = layer != 0 && get(layer,c"intValue") == 0 && reason != "Full screen" && reason != "Modal dialog" && !minimized
+            if minimized { reason = "Minimized" }
+            else if layer == 0 { reason = "Hidden or another Space" }
+            else if get(layer,c"intValue") != 0 { reason = "Separate window layer" }
+            else if reason == "" { reason = "Awaiting scan" }
+            for n in 0..get(tracked,c"count") {
+                let w = send(tracked,c"objectAtIndex:",n)
+                if count(w,c"id") == id { reason = if count(w,c"floating") != 0 { "Floating" } else { "Tiled" } }
+            }
+            put(row,ns(c"id"),num(id))
+            put(row,ns(c"app"),words(name))
+            put(row,ns(c"appID"),appKey(a))
+            put(row,ns(c"title"),words(title))
+            put(row,ns(c"status"),words(reason))
+            put(row,ns(c"eligible"),boolean(eligible))
+            put(row,ns(c"role"),words(read(role)))
+            put(row,ns(c"identifier"),words(read(attr(el,c"AXIdentifier"))))
+            for t in [false,true] {
+                let key = windowKey(a,el,t)
+                if key != 0 { put(row,ns(if t { c"titleKey" } else { c"typeKey" }),key) }
+            }
+            put(elements,num(id),el)
+            let _ = send(rows,c"addObject:",row)
+        }
+    }
+    put(state(),ns(c"BPInspectElements"),elements)
+    rows
+}
+priv fn toolPart(tag:u64) -> u64 needs { Mac } { send(field(state(),c"BPToolsView"),c"viewWithTag:",tag) }
+priv fn pickedTool(tag:u64) -> u64 needs { Mac } { get(get(toolPart(tag),c"selectedItem"),c"representedObject") }
+priv fn inspectStatus(message:str) needs { Mac } {
+    put(state(),ns(c"BPToolResult"),words(message))
+    let _ = send(toolPart(970),c"setStringValue:",words(message))
+}
+priv fn reloadInspector(wanted:u64) needs { Mac } {
+    let rows = inspectWindows()
+    let menu = Mac.auto(get(Mac.cls(c"NSMenu"),c"new"))
+    let selected = 0u64
+    for i in 0..get(rows,c"count") {
+        let row = send(rows,c"objectAtIndex:",i)
+        let name = read(field(row,c"app"))
+        let title = read(field(row,c"title"))
+        let status = read(field(row,c"status"))
+        let id = count(row,c"id")
+        option(menu,words("$status   ·   $name   —   $title    ($id)"),row)
+        if id == wanted { selected = i }
+    }
+    let _ = send(toolPart(951),c"setMenu:",menu)
+    if get(rows,c"count")>0 { let _ = send(toolPart(951),c"selectItemAtIndex:",selected) }
+    let saved = preferences(c"WindowRules")
+    let options = Mac.auto(get(Mac.cls(c"NSMenu"),c"new"))
+    let keys = get(saved,c"allKeys")
+    for i in 0..get(keys,c"count") {
+        let key = send(keys,c"objectAtIndex:",i)
+        let value = read(send(saved,c"objectForKey:",key))
+        let text = read(key)
+        option(options,words("$value · $text"),key)
+    }
+    let _ = send(toolPart(958),c"setMenu:",options)
+    let _ = send(toolPart(959),c"setEnabled:",if get(keys,c"count")>0 { 1 } else { 0 })
+    let profiles = get(preferences(c"WindowProfiles"),c"allKeys")
+    let layouts = Mac.auto(get(Mac.cls(c"NSMenu"),c"new"))
+    let old = pickedTool(963)
+    let chosen = 0u64
+    for i in 0..get(profiles,c"count") {
+        let key = send(profiles,c"objectAtIndex:",i)
+        if send(key,c"isEqual:",old) != 0 { chosen = i }
+        option(layouts,key,key)
+    }
+    let _ = send(toolPart(963),c"setMenu:",layouts)
+    if get(profiles,c"count")>0 { let _ = send(toolPart(963),c"selectItemAtIndex:",chosen) }
+    let _ = send(toolPart(969),c"setState:",if disabled(c"DragReorder") { 1 } else { 0 })
+    let _ = send(toolPart(961),c"setEnabled:",if field(state(),c"BPScratch") != 0 { 1 } else { 0 })
+    describeTrigger()
+    describeWindow()
+}
+priv fn describeTrigger() needs { Mac } {
+    let value = send(preferences(c"LayoutTriggers"),c"objectForKey:",if pickedTool(963) == 0 { ns(c"") } else { pickedTool(963) })
+    let _ = send(toolPart(972),c"selectItemAtIndex:",get(value,c"integerValue"))
+}
+priv fn describeWindow() needs { Mac } {
+    let row = pickedTool(951)
+    let appID = field(row,c"appID")
+    let shortcut = pickedTool(967)
+    let shortcuts = Mac.auto(get(Mac.cls(c"NSMenu"),c"new"))
+    let selected = 0u64
+    for i in 0..codes().len() {
+        let code = codes()[i]
+        let name = actionName(code)
+        if name == 0 { continue }
+        if send(name,c"isEqual:",shortcut) != 0 { selected = get(shortcuts,c"numberOfItems") }
+        let title = read(actionTitle(i))
+        option(shortcuts,if excluded(appID,code) { words("$title  ·  passed through") } else { words(title) },name)
+    }
+    let _ = send(toolPart(967),c"setMenu:",shortcuts)
+    let _ = send(toolPart(967),c"selectItemAtIndex:",selected)
+    let role = read(field(row,c"role"))
+    let identifier = read(field(row,c"identifier"))
+    let status = read(field(row,c"status"))
+    let _ = send(toolPart(971),c"setStringValue:",words("$status   ·   $role   $identifier"))
+    for i in [952u64,953,955,956] { let _ = send(toolPart(i),c"setEnabled:",count(row,c"eligible")) }
+}
+priv fn toolList(view:u64,tag:u64,label:u64,top:f64,x:f64,w:f64) needs { Mac } {
+    let list = Mac.auto(Mac.rect(get(Mac.cls(c"NSPopUpButton"),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(top,x,w,26.0)))
+    let _ = send(list,c"setTag:",tag)
+    let _ = send(list,c"setTarget:",app())
+    let _ = send(list,c"setAction:",Mac.sel(c"bloodpane:"))
+    let _ = send(list,c"setAccessibilityLabel:",label)
+    let _ = send(view,c"addSubview:",list)
+}
+priv fn openTools(id:u64) needs { Mac } {
+    let window = field(state(),c"BPToolsWindow")
+    if window == 0 {
+        let view = section()
+        put(state(),ns(c"BPToolsView"),view)
+        toolList(view,951,ns(c"Window"),32.0,28.0,453.0)
+        editorButton(view,954,ns(c"Refresh"),32.0,485.0,107.0)
+        noteRow(view,62.0,ns(c""),971)
+        editorButton(view,952,ns(c"Tile now"),92.0,28.0,115.0)
+        editorButton(view,953,ns(c"Float now"),92.0,150.0,115.0)
+        toolList(view,957,ns(c"Match in this app"),134.0,28.0,238.0)
+        for title in [c"Same title and role",c"Same role and identifier"] { let _ = send(toolPart(957),c"addItemWithTitle:",ns(title)) }
+        editorButton(view,955,ns(c"Always tile"),134.0,274.0,150.0)
+        editorButton(view,956,ns(c"Always float"),134.0,430.0,162.0)
+        toolList(view,958,ns(c"Saved window rules"),170.0,28.0,438.0)
+        editorButton(view,959,ns(c"Remove rule"),170.0,470.0,122.0)
+        editorButton(view,960,ns(c"Stash"),92.0,274.0,150.0)
+        editorButton(view,961,ns(c"Recall"),92.0,430.0,162.0)
+        noteRow(view,210.0,ns(c"Shortcuts for the selected app"),0)
+        toolList(view,967,ns(c"Shortcut"),236.0,28.0,340.0)
+        editorButton(view,968,ns(c"Toggle pass-through"),236.0,374.0,218.0)
+        switchRow(view,274.0,ns(c"Hyper-drag reorders tiles"),969)
+        noteRow(view,324.0,ns(c"Layout profiles   ·   Restore by window, then by app"),0)
+        let input = Mac.auto(Mac.rect(get(Mac.cls(c"NSTextField"),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(355.0,28.0,340.0,24.0)))
+        let _ = send(input,c"setTag:",962)
+        let _ = send(input,c"setPlaceholderString:",ns(c"Layout name"))
+        let _ = send(view,c"addSubview:",input)
+        editorButton(view,964,ns(c"Save current layout"),355.0,374.0,218.0)
+        toolList(view,963,ns(c"Saved layouts"),392.0,28.0,340.0)
+        editorButton(view,965,ns(c"Restore"),392.0,374.0,105.0)
+        editorButton(view,966,ns(c"Delete"),392.0,487.0,105.0)
+        toolList(view,972,ns(c"Automatic layout"),438.0,28.0,340.0)
+        for label in [c"Manual only",c"Current displays",c"Current displays and Wi-Fi"] { let _ = send(toolPart(972),c"addItemWithTitle:",ns(label)) }
+        editorButton(view,973,ns(c"Set layout trigger"),438.0,374.0,218.0)
+        noteRow(view,482.0,ns(c""),970)
+        window = settingsWindow(ns(c"Window Inspector"),view,Box { x:0.0,y:0.0,w:settingsWidth(),h:settingsHeight() })
+        put(state(),ns(c"BPToolsWindow"),window)
+    }
+    reloadInspector(id)
+    present(window)
+}
+priv fn windowTool() -> u64 needs { Mac } {
+    decode(send(ns(c"{\"name\":\"window_tools\",\"description\":\"Inspect AX windows and rules. Use id for tile, float, scratch or save_rule (mode and match required). Use name for profiles or remove_rule (exact key). Exclude or allow a shortcut by id and shortcut action name. List returns last result.\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"open\",\"tile\",\"float\",\"save_rule\",\"remove_rule\",\"save_profile\",\"restore_profile\",\"delete_profile\",\"scratch\",\"recall\",\"exclude\",\"allow\",\"drag_reorder\",\"set_trigger\"]},\"trigger\":{\"type\":\"string\",\"enum\":[\"manual\",\"displays\",\"wifi\"]},\"id\":{\"type\":\"integer\",\"minimum\":1},\"mode\":{\"type\":\"string\",\"enum\":[\"tile\",\"float\"]},\"match\":{\"type\":\"string\",\"enum\":[\"title\",\"type\"]},\"name\":{\"type\":\"string\"},\"shortcut\":{\"type\":\"string\"},\"enabled\":{\"type\":\"boolean\"}},\"required\":[\"action\"]}}"),c"dataUsingEncoding:",4))
+}
+priv fn windowControl(args:u64) -> u64 needs { Mac } {
+    if !obeys(args,windowTool()) { return toolResult(ns(c"Invalid window request"),true) }
+    let action = read(field(args,c"action"))
+    if action == "list" {
+        let info = dict()
+        put(info,ns(c"windows"),inspectWindows())
+        put(info,ns(c"rules"),preferences(c"WindowRules"))
+        put(info,ns(c"bindings"),preferences(c"LayoutBindings"))
+        put(info,ns(c"profiles"),get(preferences(c"WindowProfiles"),c"allKeys"))
+        put(info,ns(c"exclusions"),preferences(c"KeyExclusions"))
+        put(info,ns(c"dragReorder"),boolean(disabled(c"DragReorder")))
+        put(info,ns(c"scratch"),num(count(state(),c"BPScratchID")))
+        put(info,ns(c"result"),words(read(field(state(),c"BPToolResult"))))
+        return toolResult(jsonText(info),false)
+    }
+    if action == "set_trigger" && (field(args,c"trigger") == 0 || read(field(args,c"name")) == "") { return toolResult(ns(c"Specify profile name and trigger"),true) }
+    if action == "save_rule" && (field(args,c"mode") == 0 || field(args,c"match") == 0) { return toolResult(ns(c"Specify mode and match"),true) }
+    if (action == "remove_rule" || std.text.ends_with(action,"_profile")) && read(field(args,c"name")) == "" { return toolResult(ns(c"Specify name"),true) }
+    if action == "drag_reorder" && field(args,c"enabled") == 0 { return toolResult(ns(c"Specify enabled"),true) }
+    if (action == "tile" || action == "float" || action == "save_rule" || action == "scratch" || action == "exclude" || action == "allow") && count(args,c"id") == 0 { return toolResult(ns(c"Specify window id"),true) }
+    if field(state(),c"BPInspectRequest") != 0 { return toolResult(ns(c"Window request pending"),true) }
+    put(state(),ns(c"BPInspectRequest"),args)
+    post(979)
+    wake()
+    toolResult(ns(c"Queued"),false)
+}
+priv fn inspectAction(mut d:Desktop,tag:u64) -> bool needs { Mac } {
+    let args = if tag == 979 { Mac.auto(Mac.retain(field(state(),c"BPInspectRequest"))) } else { dict() }
+    if tag == 979 { clear(state(),c"BPInspectRequest") }
+    let action = read(field(args,c"action"))
+    let row = pickedTool(951)
+    let id = if tag == 979 { count(args,c"id") } else { count(row,c"id") }
+    if tag == 950 || action == "open" { openTools(if id == 0 { d.front } else { id }); return false }
+    if tag == 951 || tag == 957 || tag == 958 { describeWindow(); return false }
+    if tag == 954 { inspectStatus("Window list refreshed"); return false }
+    if tag == 964 { return profileAction(mut d,"save_profile",get(toolPart(962),c"stringValue")) }
+    if tag == 965 || tag == 966 { return profileAction(mut d,if tag == 965 { "restore_profile" } else { "delete_profile" },pickedTool(963)) }
+    if std.text.ends_with(action,"_profile") { return profileAction(mut d,action,field(args,c"name")) }
+    if tag == 961 || action == "recall" { unstash(); return false }
+    if tag == 969 || action == "drag_reorder" {
+        put(defaults(),ns(c"DragReorder"),boolean(if tag == 969 { get(toolPart(969),c"state") != 0 } else { count(args,c"enabled") != 0 }))
+        inspectStatus("Drag preference saved")
+        return false
+    }
+    if tag == 963 { describeTrigger(); return false }
+    if tag == 967 || tag == 972 { return false }
+    if tag == 973 || action == "set_trigger" {
+        let key = if tag == 973 { pickedTool(963) } else { field(args,c"name") }
+        let kind = if tag == 973 { get(toolPart(972),c"indexOfSelectedItem") } else if equal(field(args,c"trigger"),c"wifi") { 2 } else if equal(field(args,c"trigger"),c"displays") { 1 } else { 0 }
+        setTrigger(d,key,kind)
+        return false
+    }
+    let rules = preferences(c"WindowRules")
+    if tag == 959 || action == "remove_rule" {
+        let key = if tag == 959 { pickedTool(958) } else { field(args,c"name") }
+        if key == 0 || send(rules,c"objectForKey:",key) == 0 { inspectStatus("Rule not found"); return false }
+        let _ = send(rules,c"removeObjectForKey:",key)
+        put(defaults(),ns(c"WindowRules"),rules)
+        inspectStatus("Rule removed. Current windows keep their layout.")
+        return false
+    }
+    if tag == 979 {
+        row = 0
+        let rows = inspectWindows()
+        for n in 0..get(rows,c"count") {
+            let candidate = send(rows,c"objectAtIndex:",n)
+            if count(candidate,c"id") == id { row = candidate; break }
+        }
+    }
+    if tag == 968 || action == "exclude" || action == "allow" {
+        let name = if tag == 968 { pickedTool(967) } else { field(args,c"shortcut") }
+        let key = field(row,c"appID")
+        if key == 0 { inspectStatus("Select a running app"); return false }
+        let old = send(preferences(c"KeyExclusions"),c"objectForKey:",key)
+        toggleExclusion(key,name,if tag == 968 { send(old,c"containsObject:",name) == 0 } else { action == "exclude" })
+        return false
+    }
+    let el = send(field(state(),c"BPInspectElements"),c"objectForKey:",num(id))
+    if count(row,c"eligible") == 0 || el == 0 || identify(el) != id || get(attr(el,c"AXModal"),c"boolValue") != 0 || get(attr(el,c"AXFullScreen"),c"boolValue") != 0 { inspectStatus("Select an available, non-modal window"); return false }
+    if tag == 960 || action == "scratch" {
+        if field(state(),c"BPScratch") != 0 { inspectStatus("Recall the stashed window first"); return false }
+        if Mac.set(el,ns(c"AXMinimized"),boolean(true)) != 0 { inspectStatus("Window does not support minimizing"); return false }
+        put(state(),ns(c"BPScratch"),el)
+        put(state(),ns(c"BPScratchID"),num(id))
+        inspectStatus("Window stashed")
+        return false
+    }
+    let persistent = tag == 955 || tag == 956 || action == "save_rule"
+    let mode = if tag == 953 || tag == 956 || action == "float" || equal(field(args,c"mode"),c"float") { ns(c"float") } else { ns(c"tile") }
+    if persistent {
+        let title = if tag == 979 { equal(field(args,c"match"),c"title") } else { get(toolPart(957),c"indexOfSelectedItem") == 0 }
+        let key = if title { field(row,c"titleKey") } else { field(row,c"typeKey") }
+        if key == 0 { inspectStatus("No matching title or role available"); return false }
+        put(rules,key,mode)
+        put(defaults(),ns(c"WindowRules"),rules)
+    } else if tag != 952 && tag != 953 && action != "tile" && action != "float" { return false }
+    let before = shot(d,0)
+    if index(d,id) == d.windows.len() {
+        let forced = dict()
+        let entry = dict()
+        put(entry,ns(c"element"),el)
+        put(entry,ns(c"mode"),mode)
+        put(forced,num(id),entry)
+        put(state(),ns(c"BPForced"),forced)
+        clear(state(),c"BPWindowSet")
+        let _ = scan(mut d)
+        clear(state(),c"BPForced")
+    }
+    let i = index(d,id)
+    if i == d.windows.len() { inspectStatus("Window unavailable on this activity"); return true }
+    if d.windows[i].floating != equal(mode,c"float") { record(mut d.past,before); floatWindow(mut d,i,equal(mode,c"float")) }
+    inspectStatus(if persistent { "Rule saved and applied" } else { "Window updated" })
+    true
+}
+priv fn profileShot(saved:Saved,current:[Away],keys:[str]) -> Option<Shot> {
+    let homes = Vec.new<Home>()
+    for key in keys {
+        for home in saved.displays {
+            if home.key == key { homes.push(home.clone()); break }
+        }
+    }
+    if homes.len() != keys.len() { return .None }
+    let used = Vec.new<u64>()
+    let found = Vec.new<u64>()
+    let floating = Vec.new<u64>()
+    for i in 0..homes.len() {
+        for j in 0..homes[i].columns.len() {
+            let col = homes[i].columns[j]
+            col.top += 0x20000000000
+            if col.bottom != 0 { col.bottom += 0x20000000000 }
+            if col.mate != 0 { col.mate += 0x20000000000 }
+            homes[i].columns[j] = col
+        }
+    }
+    for exact in [true,false] {
+        for w in saved.windows {
+            if w.activity != saved.activity || has(found,w.id) || w.app == "" { continue }
+            for next in current {
+                if next.app != w.app || has(used,next.id) || (exact && next.id != w.id) { continue }
+                found.push(w.id)
+                used.push(next.id)
+                if w.floating { floating.push(next.id) }
+                for i in 0..homes.len() {
+                    let cols = renamed(homes[i].columns,w.id+0x20000000000,next.id)
+                    homes[i].columns = cols
+                }
+                break
+            }
+        }
+    }
+    if used.is_empty() { return .None }
+    .Some(Shot { homes:homes,floating:floating,key:0,front:0,time:0.0 })
+}
+priv fn profileAction(mut d:Desktop,action:str,key:u64) -> bool needs { Mac } {
+    if get(key,c"length") == 0 { inspectStatus("Enter or choose a layout name"); return false }
+    let profiles = preferences(c"WindowProfiles")
+    let text = send(profiles,c"objectForKey:",key)
+    if action == "save_profile" {
+        remember(mut d)
+        save(d)
+        put(profiles,key,send(defaults(),c"objectForKey:",ns(c"Layout")))
+        put(defaults(),ns(c"WindowProfiles"),profiles)
+        inspectStatus("Layout saved for this activity and display arrangement")
+        return false
+    }
+    if text == 0 { inspectStatus("Layout not found"); return false }
+    if action == "delete_profile" {
+        setTrigger(d,key,0)
+        let _ = send(profiles,c"removeObjectForKey:",key)
+        put(defaults(),ns(c"WindowProfiles"),profiles)
+        inspectStatus("Saved layout deleted")
+        return false
+    }
+    let saved = restored(read(text),d.session,Mac.time())
+    let current = Vec.new<Away>()
+    for w in d.windows { current.push(farewell(w,w.original)) }
+    if profileShot(saved,current,homeNames(d)) is .Some(target) {
+        record(mut d.past,shot(d,0))
+        d.past.push(target)
+        undo(mut d)
+        inspectStatus("Layout restored. Undo is available.")
+        return true
+    }
+    inspectStatus("No matching windows or display arrangement")
+    false
+}
+priv fn unstash() needs { Mac } {
+    let el = field(state(),c"BPScratch")
+    if el == 0 { inspectStatus("The scratchpad is empty"); return }
+    if identify(el) == count(state(),c"BPScratchID") {
+        if Mac.set(el,ns(c"AXMinimized"),boolean(false)) != 0 { inspectStatus("Could not unminimize this window"); return }
+        let _ = Mac.perform(el,ns(c"AXRaise"))
+        inspectStatus("Window recalled")
+    } else { inspectStatus("Stashed window closed") }
+    clear(state(),c"BPScratch")
+    clear(state(),c"BPScratchID")
+    clear(state(),c"BPWindowSet")
+}
+priv fn excluded(key:u64,code:u64) -> bool needs { Mac } {
+    if key == 0 { return false }
+    let list = send(send(defaults(),c"dictionaryForKey:",ns(c"KeyExclusions")),c"objectForKey:",key)
+    get(list,c"count")>0 && send(list,c"containsObject:",actionName(code)) != 0
+}
+priv fn toggleExclusion(key:u64,name:u64,on:bool) needs { Mac } {
+    if key == 0 || name == 0 { inspectStatus("Select a window and shortcut"); return }
+    let valid = false
+    for code in codes() { if send(name,c"isEqual:",actionName(code)) != 0 { valid = true } }
+    if !valid { inspectStatus("Unknown shortcut"); return }
+    let all = preferences(c"KeyExclusions")
+    let old = send(all,c"objectForKey:",key)
+    let list = if old == 0 { array() } else { Mac.auto(get(old,c"mutableCopy")) }
+    let _ = send(list,c"removeObject:",name)
+    if on { let _ = send(list,c"addObject:",name) }
+    if get(list,c"count") == 0 { let _ = send(all,c"removeObjectForKey:",key) } else { put(all,key,list) }
+    put(defaults(),ns(c"KeyExclusions"),all)
+    inspectStatus(if on { "Shortcut passed through to this app" } else { "Bloodpane shortcut restored for this app" })
+}
+test "profiles preserve surviving windows before matching replacement instances by app" {
+    let saved = Saved { session:"a",windows:[sampleAway(1,"a",1,0.0),sampleAway(2,"a",1,0.0)],activity:0,activities:[],displays:[sampleHome("X",[col(1,2,65)])] }
+    let current = [sampleAway(2,"a",1,0.0),sampleAway(7,"a",1,0.0)]
+    if profileShot(saved,current,["X"]) is .Some(target) {
+        assert target.homes[0].columns[0].top == 7
+        assert target.homes[0].columns[0].bottom == 2
+        assert target.homes[0].columns[0].width == 65
+    } else { assert false }
+    if profileShot(saved,current,["Y"]) is .Some(_) { assert false }
+}
+priv fn triggerKey(keys:Vec<str>,wifi:bool) -> u64 needs { Mac } {
+    let display = std.text.join(keys,"|")
+    if !wifi { return words(display) }
+    let ssid = read(networkName())
+    if ssid == "" { return 0 }
+    words("$display · $ssid")
+}
+priv fn autoLayout(mut d:Desktop) -> bool needs { Mac } {
+    let bindings = send(defaults(),c"dictionaryForKey:",ns(c"LayoutBindings"))
+    if get(bindings,c"count") == 0 || d.windows.is_empty() { return false }
+    let keys = homeNames(d)
+    let base = triggerKey(keys,false)
+    let name = send(bindings,c"objectForKey:",base)
+    let all = get(bindings,c"allKeys")
+    let display = read(base)
+    for i in 0..get(all,c"count") {
+        if !std.text.starts_with(read(send(all,c"objectAtIndex:",i)),"$display · ") { continue }
+        let full = triggerKey(keys,true)
+        if full != 0 && send(bindings,c"objectForKey:",full) != 0 { name = send(bindings,c"objectForKey:",full) }
+        break
+    }
+    if name == 0 { clear(state(),c"BPLastLayout"); return false }
+    let title = read(name)
+    let token = words("$display · $title")
+    if send(token,c"isEqual:",field(state(),c"BPLastLayout")) != 0 { return false }
+    if !profileAction(mut d,"restore_profile",name) { return false }
+    put(state(),ns(c"BPLastLayout"),token)
+    true
+}
+
+priv fn setTrigger(d:Desktop,key:u64,kind:u64) needs { Mac } {
+    if key == 0 || send(preferences(c"WindowProfiles"),c"objectForKey:",key) == 0 { inspectStatus("Choose a saved layout"); return }
+    let trigger = triggerKey(homeNames(d),kind == 2)
+    if trigger == 0 { inspectStatus("No Wi-Fi name available. Check Location access."); return }
+    let bindings = preferences(c"LayoutBindings")
+    let modes = preferences(c"LayoutTriggers")
+    let old = send(bindings,c"allKeysForObject:",key)
+    let _ = send(bindings,c"removeObjectsForKeys:",old)
+    let _ = send(modes,c"removeObjectForKey:",key)
+    if kind != 0 {
+        let previous = send(bindings,c"objectForKey:",trigger)
+        if previous != 0 { let _ = send(modes,c"removeObjectForKey:",previous) }
+        put(bindings,trigger,key)
+        put(modes,key,num(kind))
+    }
+    put(defaults(),ns(c"LayoutBindings"),bindings)
+    put(defaults(),ns(c"LayoutTriggers"),modes)
+    clear(state(),c"BPLastLayout")
+    inspectStatus("Layout trigger saved")
+}

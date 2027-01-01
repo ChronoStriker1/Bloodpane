@@ -144,6 +144,7 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         put(info,ns(c"wallpaper"),wallpaperInfo())
         return toolResult(jsonText(info),false)
     }
+    if equal(name,c"window_tools") { return windowControl(args) }
     if equal(name,c"bloodpane_assistant") { return assistantControl(args) }
     if equal(name,c"static_wallpapers") {
         if !obeys(args,pictureTool()) { return toolResult(ns(c"Invalid static picture arguments"),true) }
