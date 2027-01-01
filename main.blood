@@ -220,6 +220,13 @@ pub fn main() -> i32 {
     provide { Mac } {
         let pool = Mac.pool()
         let args = get(get(Mac.cls(c"NSProcessInfo"),c"processInfo"),c"arguments")
+        if get(args,c"count") == 3 && equal(send(args,c"objectAtIndex:",1),c"--static-pictures") {
+            let rows = array()
+            let _ = mergePictures(rows,decode(send(Mac.cls(c"NSData"),c"dataWithContentsOfFile:",get(args,c"lastObject"))))
+            let _ = send(get(Mac.cls(c"NSFileHandle"),c"fileHandleWithStandardOutput"),c"writeData:",encode(rows))
+            Mac.drain(pool)
+            return 0
+        }
         if get(args,c"count") == 3 && equal(send(args,c"objectAtIndex:",1),c"--scene-check") {
             let result = checkScene(get(args,c"lastObject"))
             Mac.drain(pool)
@@ -320,7 +327,7 @@ priv fn fillGuide(panel:u64) needs { Mac } {
             let _ = send(label,c"setFont:",font)
             let white = get(Mac.cls(c"NSColor"),c"whiteColor")
             let color = field(state(),c"BPAccent")
-            let _ = send(label,c"setTextColor:",if key && color != 0 { Mac.mix(white,Mac.sel(c"blendedColorWithFraction:ofColor:"),0.55,color) } else { white })
+            let _ = send(label,c"setTextColor:",if key && color != 0 && !disabled(c"NoGuideAccent") { Mac.mix(white,Mac.sel(c"blendedColorWithFraction:ofColor:"),0.55,color) } else { white })
             let _ = Mac.rect(label,Mac.sel(c"setFrame:"),Box { x:if key { x } else { x+52.0 },y:y,w:if key { 51.0 } else { 145.0 },h:19.0 })
             let _ = send(view,c"addSubview:",label)
         }
@@ -532,6 +539,8 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 132 { toggleLogin(); updateMenu(menu,mut d); continue }
             if k == 136 { openSettings(); showSection(2); continue }
             if k == 140 { showSection(get(send(settingsView(),c"viewWithTag:",140),c"selectedSegment")); continue }
+            if k>=830 && k<=839 { themeAction(k); continue }
+            if (k>=840 && k<=849) || k == 855 { pictureAction(k); continue }
             if k>=799 && k<=809 { automationAction(k); continue }
             if k>=700 && k<=727 {
                 wallpaperCode(k)

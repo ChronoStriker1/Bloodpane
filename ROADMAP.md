@@ -35,6 +35,7 @@ Covers most of what Mirage does, written fresh in Blood for Bloodpane. Mirage is
    - [x] One-time conversion for video formats macOS cannot play
 2. **Wallpaper rules manager**
    - [x] Day and night, per display, Wi-Fi, playlists, battery and full screen
+   - [x] Native static picture editor, Wi-Fi import, per-screen day/night fallback, missing file checks and MCP
    - [x] Import Mirage display assignments and referenced playlist IDs
    - [ ] Preserve playlist timing, shuffle and geographic sunrise/sunset behavior
 3. **Scene wallpapers**

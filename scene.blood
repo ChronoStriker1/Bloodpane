@@ -291,7 +291,7 @@ priv fn refreshScenes(force:bool) needs { Mac } {
     }
     if active && !flag(c"BPFramePending") {
         setFlag(c"BPFramePending",true)
-        soon(c"bpFrame:",0,1.0/60.0)
+        soon(c"bpFrame:",0,if count(field(state(),c"BPWant"),c"sceneFPS") == 30 { 1.0/30.0 } else { 1.0/60.0 })
     }
 }
 @export("bp_scene_frame")

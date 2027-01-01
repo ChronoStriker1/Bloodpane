@@ -4,7 +4,7 @@ priv fn assigned() -> u64 needs { Mac } { send(defaults(),c"dictionaryForKey:",n
 priv fn everywhere() -> u64 needs { Mac } { ns(c"*") }
 priv fn choiceFor(display:u64) -> u64 needs { Mac } {
     let automatic = send(field(state(),c"BPRulePicks"),c"objectForKey:",display)
-    if automatic != 0 { return automatic }
+    if automatic != 0 || (disabled(c"WallpaperAutomatic") && disabled(c"StaticMode")) { return automatic }
     let all = assigned()
     let own = send(all,c"objectForKey:",display)
     let pick = if own == 0 { send(all,c"objectForKey:",everywhere()) } else { own }
@@ -58,6 +58,7 @@ priv fn showWallpapers(force:bool) needs { Mac } {
         let entry = dict()
         put(entry,ns(c"display"),name)
         put(entry,ns(c"path"),field(pick,c"path"))
+        if field(pick,c"picture") != 0 { put(entry,ns(c"picture"),boolean(true)) }
         put(entry,ns(c"fit"),fitName())
         put(entry,ns(c"paused"),boolean(held || (hide && send(field(state(),c"BPUnseen"),c"objectForKey:",name) != 0)))
         let _ = send(list,c"addObject:",entry)
@@ -66,6 +67,7 @@ priv fn showWallpapers(force:bool) needs { Mac } {
     if field(state(),c"BPTask") == 0 { launchPlayer(); return }
     let want = dict()
     put(want,ns(c"displays"),list)
+    put(want,ns(c"sceneFPS"),num(sceneFPS()))
     put(want,ns(c"volume"),num(preference(125)))
     if !force && send(want,c"isEqual:",field(state(),c"BPSent")) != 0 { return }
     put(state(),ns(c"BPSent"),want)
@@ -262,6 +264,7 @@ priv fn wallpaperInfo() -> u64 needs { Mac } {
         put(entry,ns(c"displayName"),get(send(screens,c"objectAtIndex:",i),c"localizedName"))
         if pick != 0 {
             put(entry,ns(c"id"),field(pick,c"id"))
+            if field(pick,c"picture") != 0 { put(entry,ns(c"renderer"),ns(c"picture")); put(entry,ns(c"staticPath"),field(pick,c"path")) }
             put(entry,ns(c"title"),field(pick,c"title"))
             if equal(get(field(pick,c"path"),c"lastPathComponent"),c"scene.pkg") { put(entry,ns(c"renderer"),ns(c"metal")) }
         }
@@ -406,6 +409,7 @@ priv fn wallpaperMenu(menu:u64) needs { Mac } {
     let _ = send(sub,c"setAutoenablesItems:",0)
     let _ = menuItem(sub,c"Choose Wallpaper…",700)
     let _ = menuItem(sub,c"Wallpaper Rules & Colors…",799)
+    let _ = menuItem(sub,c"Static Pictures…",840)
     let pause = menuItem(sub,if disabled(c"WallpaperPaused") { c"Resume Wallpaper" } else { c"Pause Wallpaper" },701)
     let stop = menuItem(sub,c"Use macOS Wallpaper",702)
     for entry in [pause,stop] { let _ = send(entry,c"setEnabled:",if field(state(),c"BPTask") != 0 { 1 } else { 0 }) }
@@ -421,10 +425,16 @@ priv fn wallpaperSection() -> u64 needs { Mac } {
     sliderRow(view,208.0,ns(c"Volume"),125)
     switchRow(view,242.0,ns(c"Pause"),701)
     switchRow(view,276.0,ns(c"Pause when windows cover it"),712)
-    nameRow(view,380.0,ns(c"Automation and accents"))
-    trailing(view,380.0,pushButton(ns(c"Wallpaper Rules & Colors…"),799))
-    noteRow(view,424.0,ns(c"Choosing a wallpaper manually turns rules off."),0)
-    trailing(view,328.0,pushButton(ns(c"Use macOS Wallpaper"),702))
+    choiceRow(view,310.0,ns(c"Source"),830,[ns(c"Manual"),ns(c"Motion rules"),ns(c"Static pictures")])
+    choiceRow(view,344.0,ns(c"Scene frame rate"),831,[ns(c"30 fps"),ns(c"60 fps")])
+    editorButton(view,799,ns(c"Motion Rules…"),380.0,28.0,155.0)
+    editorButton(view,840,ns(c"Static Pictures…"),380.0,208.0,170.0)
+    editorButton(view,702,ns(c"Use macOS Wallpaper"),380.0,398.0,194.0)
+    divider(view,418.0)
+    switchRow(view,421.0,ns(c"Use wallpaper accent"),832)
+    switchRow(view,453.0,ns(c"Accent in shortcut guide"),833)
+    switchRow(view,485.0,ns(c"Accent in wallpaper picker"),834)
+    switchRow(view,517.0,ns(c"Accent in overview"),835)
     view
 }
 priv fn currentTitles() -> u64 needs { Mac } {
@@ -434,12 +444,14 @@ priv fn currentTitles() -> u64 needs { Mac } {
         if get(title,c"length") != 0 && send(names,c"containsObject:",title) == 0 { let _ = send(names,c"addObject:",title) }
     }
     if get(names,c"count") == 0 { return ns(c"Using the macOS wallpaper.") }
+    if disabled(c"WallpaperAutomatic") && disabled(c"StaticMode") { return send(ns(c"Showing "),c"stringByAppendingString:",send(names,c"componentsJoinedByString:",ns(c", "))) }
     let prefix = if flag(c"BPAutoPaused") { ns(c"Paused by rule ") } else if disabled(c"WallpaperPaused") { ns(c"Paused ") } else { ns(c"Playing ") }
     send(prefix,c"stringByAppendingString:",send(names,c"componentsJoinedByString:",ns(c", ")))
 }
 priv fn syncWallpaper() needs { Mac } {
     let view = settingsView()
     if view == 0 { return }
+    syncTheme()
     syncValue(view,125)
     let _ = send(send(view,c"viewWithTag:",126),c"selectItemAtIndex:",preference(126))
     let _ = send(send(view,c"viewWithTag:",701),c"setState:",if disabled(c"WallpaperPaused") { 1 } else { 0 })
@@ -455,4 +467,35 @@ priv fn wallpaperCode(k:u64) needs { Mac } {
     if k>=703 && k<=711 { pickerCode(k) }
     if (k>=720 && k<=724) || k == 716 { fillPicker() }
     syncPicker()
+}
+priv fn sceneFPS() -> u64 needs { Mac } {
+    if send(defaults(),c"integerForKey:",ns(c"SceneFPS")) == 30 { 30 } else { 60 }
+}
+priv fn syncTheme() needs { Mac } {
+    let view = settingsView()
+    if view == 0 { return }
+    let source = if !disabled(c"WallpaperAutomatic") { 0u64 } else if disabled(c"StaticMode") { 2u64 } else { 1u64 }
+    let _ = send(send(view,c"viewWithTag:",830),c"selectItemAtIndex:",source)
+    let _ = send(send(view,c"viewWithTag:",831),c"selectItemAtIndex:",if sceneFPS() == 30 { 0 } else { 1 })
+    let options = [disabled(c"WallpaperAccent"),!disabled(c"NoGuideAccent"),!disabled(c"NoPickerAccent"),!disabled(c"NoOverviewAccent")]
+    for i in 0..4 {
+        let item = send(view,c"viewWithTag:",832+i)
+        let _ = send(item,c"setState:",if options[i] { 1 } else { 0 })
+        let _ = send(item,c"setEnabled:",if i == 0 || options[0] { 1 } else { 0 })
+    }
+}
+priv fn themeAction(k:u64) needs { Mac } {
+    let item = send(settingsView(),c"viewWithTag:",k)
+    let args = dict()
+    put(args,ns(c"action"),ns(c"options"))
+    if k == 830 {
+        let v = get(item,c"indexOfSelectedItem")
+        put(args,ns(c"enabled"),boolean(v != 0))
+        put(args,ns(c"static"),boolean(v == 2))
+    } else if k == 831 {
+        put(args,ns(c"sceneFPS"),num(if get(item,c"indexOfSelectedItem") == 0 { 30 } else { 60 }))
+    } else if k<=835 {
+        put(args,[ns(c"accent"),ns(c"guideAccent"),ns(c"pickerAccent"),ns(c"overviewAccent")][k-832],boolean(get(item,c"state") != 0))
+    }
+    let _ = editPaperRule(args)
 }

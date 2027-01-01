@@ -114,7 +114,10 @@ priv fn updatePapers() needs { Mac } {
     let list = paperRules()
     let wifi = ""
     let paused = false
-    if enabled {
+    if enabled && disabled(c"StaticMode") {
+        wifi = read(networkName())
+        staticPicks(picks,matches,words(wifi),dark)
+    } else if enabled {
         if disabled(c"WallpaperBattery") {
             let power = Mac.power()
             if power != 0 { paused = equal(Mac.supply(power),c"Battery Power"); Mac.release(power) }
@@ -128,7 +131,7 @@ priv fn updatePapers() needs { Mac } {
         }
         for i in 0..get(list,c"count") {
             if read(field(send(list,c"objectAtIndex:",i),c"wifi")) != "" {
-                wifi = read(get(get(get(Mac.cls(c"CWWiFiClient"),c"sharedWiFiClient"),c"interface"),c"ssid"))
+                wifi = read(networkName())
                 break
             }
         }
@@ -183,18 +186,22 @@ priv fn refreshAccent() needs { Mac } {
     let old = keep(field(state(),c"BPAccent"))
     sampleAccent()
     if old == field(state(),c"BPAccent") { return }
+    applyTint()
+}
+priv fn applyTint() needs { Mac } {
     let hud = field(state(),c"BPHud")
     if hud != 0 { fillGuide(hud) }
     if field(state(),c"BPAutomationView") != 0 { editorStatus("") }
     let _ = send(field(state(),c"BPRing"),c"setBorderColor:",accentColor())
     syncPicker()
+    syncTheme()
 }
 priv fn sampleAccent() needs { Mac } {
     if !disabled(c"WallpaperAccent") { clear(state(),c"BPAccent"); clear(state(),c"BPAccentID"); return }
     let keys = displayKeys()
     let paper = if keys.is_empty() { 0u64 } else { choiceFor(words(keys[0])) }
     let id = field(paper,c"id")
-    let preview = 0u64
+    let preview = if field(paper,c"picture") != 0 { field(paper,c"path") } else { 0u64 }
     if get(id,c"length") == 0 {
         let screen = get(get(Mac.cls(c"NSScreen"),c"screens"),c"firstObject")
         if screen != 0 { preview = get(send(workspace(),c"desktopImageURLForScreen:",screen),c"path") }
@@ -234,7 +241,7 @@ priv fn sampleAccent() needs { Mac } {
 }
 priv fn accentColor() -> u64 needs { Mac } {
     let color = field(state(),c"BPAccent")
-    if color == 0 { cgColor(c"systemRedColor") } else { get(color,c"CGColor") }
+    if color == 0 || disabled(c"NoOverviewAccent") { cgColor(c"systemRedColor") } else { get(color,c"CGColor") }
 }
 priv fn automationInfo() -> u64 needs { Mac } {
     let info = dict()
@@ -243,6 +250,11 @@ priv fn automationInfo() -> u64 needs { Mac } {
     put(info,ns(c"battery"),boolean(disabled(c"WallpaperBattery")))
     put(info,ns(c"fullscreen"),boolean(disabled(c"WallpaperFullscreen")))
     put(info,ns(c"accent"),boolean(disabled(c"WallpaperAccent")))
+    put(info,ns(c"static"),boolean(disabled(c"StaticMode")))
+    put(info,ns(c"sceneFPS"),num(sceneFPS()))
+    put(info,ns(c"guideAccent"),boolean(!disabled(c"NoGuideAccent")))
+    put(info,ns(c"pickerAccent"),boolean(!disabled(c"NoPickerAccent")))
+    put(info,ns(c"overviewAccent"),boolean(!disabled(c"NoOverviewAccent")))
     put(info,ns(c"autoPaused"),boolean(flag(c"BPAutoPaused")))
     let permission = get(Mac.cls(c"CLLocationManager"),c"authorizationStatus")%256
     put(info,ns(c"locationPermission"),if permission == 0 { ns(c"undetermined") } else if permission == 1 { ns(c"restricted") } else if permission == 2 { ns(c"denied") } else { ns(c"authorized") })
@@ -269,9 +281,13 @@ priv fn editPaperRule(args:u64) -> str needs { Mac } {
         let total = importPapers()
         result = "Imported $total new assignments. Existing rules were kept."
     } else if action == "options" {
-        for pair in [[c"enabled",c"WallpaperAutomatic"],[c"fullscreen",c"WallpaperFullscreen"],[c"battery",c"WallpaperBattery"],[c"accent",c"WallpaperAccent"],[c"phase",c"WallpaperPhase"]] {
+        for pair in [[c"enabled",c"WallpaperAutomatic"],[c"fullscreen",c"WallpaperFullscreen"],[c"battery",c"WallpaperBattery"],[c"accent",c"WallpaperAccent"],[c"phase",c"WallpaperPhase"],[c"static",c"StaticMode"],[c"sceneFPS",c"SceneFPS"]] {
             let v = field(args,pair[0])
             if v != 0 { put(defaults(),ns(pair[1]),v) }
+        }
+        for pair in [[c"guideAccent",c"NoGuideAccent"],[c"pickerAccent",c"NoPickerAccent"],[c"overviewAccent",c"NoOverviewAccent"]] {
+            let v = field(args,pair[0])
+            if v != 0 { put(defaults(),ns(pair[1]),boolean(get(v,c"boolValue")%256 == 0)) }
         }
     } else if action == "save" || action == "delete" {
         let name = textIn(args,c"name")
@@ -302,6 +318,9 @@ priv fn editPaperRule(args:u64) -> str needs { Mac } {
         put(defaults(),ns(c"WallpaperRules"),all)
     }
     updatePapers()
+    if field(args,c"sceneFPS") != 0 { showWallpapers(false) }
+    if action == "options" { applyTint(); syncRuleOptions() }
+    syncWallpaper()
     post(713)
     wake()
     result
@@ -351,7 +370,7 @@ priv fn refreshEditor(name:u64) needs { Mac } {
 }
 priv fn syncRuleOptions() needs { Mac } {
     let keys = [c"WallpaperAutomatic",c"WallpaperBattery",c"WallpaperFullscreen",c"WallpaperAccent"]
-    for n in 0..4 { let _ = send(rulePart(800+n),c"setState:",if disabled(keys[n]) { 1 } else { 0 }) }
+    for n in 0..4 { let _ = send(rulePart(800+n),c"setState:",if disabled(keys[n]) && (n != 0 || !disabled(c"StaticMode")) { 1 } else { 0 }) }
     let mode = policy(c"WallpaperPhase")
     let _ = send(rulePart(805),c"selectItemAtIndex:",if mode == "day" { 1 } else if mode == "night" { 2 } else { 0 })
 }
@@ -365,7 +384,7 @@ priv fn openAutomation() needs { Mac } {
     if window == 0 {
         let view = section()
         put(state(),ns(c"BPAutomationView"),view)
-        switchRow(view,38.0,ns(c"Enable wallpaper rules"),800)
+        switchRow(view,38.0,ns(c"Enable motion rules"),800)
         choiceRow(view,71.0,ns(c"Day and night"),805,[ns(c"Follow macOS"),ns(c"Always day"),ns(c"Always night")])
         switchRow(view,104.0,ns(c"Pause on battery"),801)
         switchRow(view,137.0,ns(c"Pause in full screen"),802)
@@ -443,6 +462,7 @@ priv fn automationAction(k:u64) needs { Mac } {
     let args = dict()
     if k>=800 && k<=803 {
         put(args,ns(c"action"),ns(c"options"))
+        if k == 800 { put(args,ns(c"static"),boolean(false)) }
         put(args,[ns(c"enabled"),ns(c"battery"),ns(c"fullscreen"),ns(c"accent")][k-800],boolean(get(rulePart(k),c"state") == 1))
     } else if k == 805 {
         put(args,ns(c"action"),ns(c"options"))
@@ -465,5 +485,5 @@ priv fn automationAction(k:u64) needs { Mac } {
     editorStatus(message)
 }
 priv fn automationTool() -> u64 needs { Mac } {
-    decode(send(ns(c"{\"name\":\"wallpaper_rules\",\"description\":\"List rules and live match state, open editor, request Wi-Fi access, import missing Mirage assignments, set options, save a complete rule by unique name or delete by name. Day and night use wallpaper IDs separated by |. Blank night follows day. Display defaults to *, wifi to any. Options control automatic rules, pause on battery or full screen, phase and Bloodpane accent.\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"action\"],\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"open\",\"request_wifi\",\"import\",\"save\",\"delete\",\"options\"]},\"phase\":{\"type\":\"string\",\"enum\":[\"auto\",\"day\",\"night\"]},\"minutes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1440},\"name\":{\"type\":\"string\"},\"wifi\":{\"type\":\"string\"},\"display\":{\"type\":\"string\"},\"day\":{\"type\":\"string\"},\"night\":{\"type\":\"string\"},\"enabled\":{\"type\":\"boolean\"},\"battery\":{\"type\":\"boolean\"},\"fullscreen\":{\"type\":\"boolean\"},\"accent\":{\"type\":\"boolean\"}}}}"),c"dataUsingEncoding:",4))
+    decode(send(ns(c"{\"name\":\"wallpaper_rules\",\"description\":\"List rules and live match state, open editor, request Wi-Fi access, import missing Mirage assignments, set options, save a complete rule by unique name or delete by name. Day and night use wallpaper IDs separated by |. Blank night follows day. Display defaults to *, wifi to any. Options control automatic rules, pause on battery or full screen, phase, static picture mode, sceneFPS and Bloodpane accent targets.\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"action\"],\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"open\",\"request_wifi\",\"import\",\"save\",\"delete\",\"options\"]},\"phase\":{\"type\":\"string\",\"enum\":[\"auto\",\"day\",\"night\"]},\"minutes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1440},\"name\":{\"type\":\"string\"},\"wifi\":{\"type\":\"string\"},\"display\":{\"type\":\"string\"},\"day\":{\"type\":\"string\"},\"night\":{\"type\":\"string\"},\"enabled\":{\"type\":\"boolean\"},\"battery\":{\"type\":\"boolean\"},\"fullscreen\":{\"type\":\"boolean\"},\"accent\":{\"type\":\"boolean\"},\"static\":{\"type\":\"boolean\"},\"sceneFPS\":{\"type\":\"integer\",\"enum\":[30,60]},\"guideAccent\":{\"type\":\"boolean\"},\"pickerAccent\":{\"type\":\"boolean\"},\"overviewAccent\":{\"type\":\"boolean\"}}}}"),c"dataUsingEncoding:",4))
 }

@@ -144,6 +144,20 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         put(info,ns(c"wallpaper"),wallpaperInfo())
         return toolResult(jsonText(info),false)
     }
+    if equal(name,c"static_wallpapers") {
+        if !obeys(args,pictureTool()) { return toolResult(ns(c"Invalid static picture arguments"),true) }
+        let action = read(field(args,c"action"))
+        if action == "open" { post(840); wake() }
+        let message = ""
+        if action != "open" && action != "list" {
+            message = editPicture(args)
+            if message != "" && !std.text.starts_with(message,"Imported ") { return toolResult(words(message),true) }
+            syncPictures(if action == "rename" { field(args,c"newName") } else { field(args,c"network") })
+        }
+        let answer = pictureInfo()
+        if message != "" { put(answer,ns(c"message"),words(message)) }
+        return toolResult(jsonText(answer),false)
+    }
     if equal(name,c"wallpaper_rules") {
         if !obeys(args,automationTool()) { return toolResult(ns(c"Invalid wallpaper rule arguments"),true) }
         let action = read(field(args,c"action"))

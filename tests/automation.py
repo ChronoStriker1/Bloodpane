@@ -36,3 +36,22 @@ with tempfile.TemporaryDirectory() as tmp:
     for row in parse(root, {"profiles": rows + noise}, {"currents": {"1": False}, "saved": noise}):
         assert row["display"] and row["day"] and isinstance(row["wifi"], str)
 print("automation import ok")
+
+with tempfile.TemporaryDirectory() as tmp:
+    source = Path(tmp) / "pictures.json"
+    rng = random.Random(2307)
+    profiles = {"bad\nmenu": {"any": {"1": "/wrong"}}, "bad": None, "odd": {"day": {"3": 101, "5": "/extra", "1": "relative"}}}
+    expected = []
+    for i in range(50):
+        network = f"Test 東京 {i}"
+        phase = rng.choice(["any", "day", "night"])
+        slot = rng.randint(1, 4)
+        prefix = rng.choice(["$HOME", "${HOME}", "~"])
+        profiles[network] = {phase: {str(slot): f"{prefix}/Pictures/{i} art.png"}}
+        expected.append(dict(network=network, phase=phase, slot=slot, path=str(Path.home() / f"Pictures/{i} art.png")))
+    source.write_text(json.dumps(profiles))
+    result = json.loads(subprocess.check_output([binary, "--static-pictures", source], timeout=10))
+    assert sorted(result, key=lambda row: row["network"]) == sorted(expected, key=lambda row: row["network"])
+    source.write_text("{invalid")
+    assert json.loads(subprocess.check_output([binary, "--static-pictures", source], timeout=10)) == []
+    print("static picture import ok")

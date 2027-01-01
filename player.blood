@@ -128,12 +128,30 @@ priv fn still(on:bool) needs { Mac } {
         let _ = send(transaction,c"setDisableActions:",1)
     } else { let _ = get(transaction,c"commit") }
 }
-priv fn roll(show:u64,path:u64) needs { Mac } {
+priv fn mountPicture(show:u64,path:u64) needs { Mac } {
+    let source = Mac.imageSource(send(Mac.cls(c"NSURL"),c"fileURLWithPath:",path),0)
+    let options = dict()
+    put(options,ns(c"kCGImageSourceCreateThumbnailFromImageAlways"),boolean(true))
+    put(options,ns(c"kCGImageSourceCreateThumbnailWithTransform"),boolean(true))
+    put(options,ns(c"kCGImageSourceThumbnailMaxPixelSize"),num(8192))
+    let image = if source == 0 { 0u64 } else { Mac.thumbnail(source,0,options) }
+    if source != 0 { Mac.release(source) }
+    if image == 0 { put(show,ns(c"trouble"),ns(c"Could not decode this picture.")); return }
+    for root in [field(show,c"screen"),field(show,c"shared")] {
+        let layer = plainLayer()
+        let _ = send(layer,c"setContents:",image)
+        let _ = send(root,c"setSublayers:",send(Mac.cls(c"NSArray"),c"arrayWithObject:",layer))
+    }
+    Mac.release(image)
+}
+priv fn roll(show:u64,path:u64,picture:bool) needs { Mac } {
     let serial = count(show,c"serial")+1
     put(show,ns(c"serial"),num(serial))
     put(show,ns(c"path"),path)
     clear(show,c"trouble")
     clear(show,c"scene")
+    clear(show,c"fresh")
+    if picture { mountPicture(show,path); return }
     if equal(get(path,c"lastPathComponent"),c"scene.pkg") { mountScene(show,path); return }
     let player = field(tape(path),c"player")
     let fresh = array()
@@ -220,7 +238,7 @@ priv fn perform(want:u64) needs { Mac } {
         }
         let _ = send(kept,c"addObject:",name)
         let path = field(entry,c"path")
-        if send(path,c"isEqual:",field(show,c"path")) == 0 { roll(show,path) }
+        if send(path,c"isEqual:",field(show,c"path")) == 0 { roll(show,path,field(entry,c"picture") != 0) }
         let display = send(screens,c"objectAtIndex:",slot)
         let frame = Mac.frame(display,Mac.sel(c"frame"))
         let scale = Mac.scalar(display,Mac.sel(c"backingScaleFactor"))
@@ -236,7 +254,12 @@ priv fn perform(want:u64) needs { Mac } {
                 let _ = Mac.rect(video,Mac.sel(c"setFrame:"),bounds)
                 if send(video,c"isKindOfClass:",Mac.cls(c"CAMetalLayer")) != 0 {
                     let _ = Mac.sized(video,Mac.sel(c"setDrawableSize:"),Point { x:frame.w*scale,y:frame.h*scale })
-                } else { let _ = send(video,c"setVideoGravity:",gravity(field(entry,c"fit"))) }
+                } else if send(video,c"isKindOfClass:",Mac.cls(c"AVPlayerLayer")) != 0 {
+                    let _ = send(video,c"setVideoGravity:",gravity(field(entry,c"fit")))
+                } else {
+                    let fit = field(entry,c"fit")
+                    let _ = send(video,c"setContentsGravity:",if equal(fit,c"fit") { ns(c"resizeAspect") } else if equal(fit,c"stretch") { ns(c"resize") } else { ns(c"resizeAspectFill") })
+                }
             }
         }
         put(show,ns(c"paused"),boolean(get(field(entry,c"paused"),c"boolValue")%256 != 0))

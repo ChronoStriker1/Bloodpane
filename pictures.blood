@@ -1,0 +1,287 @@
+namespace bloodpane
+
+priv fn networkName() -> u64 needs { Mac } {
+    let value = get(get(get(Mac.cls(c"CWWiFiClient"),c"sharedWiFiClient"),c"interface"),c"ssid")
+    if value == 0 { ns(c"") } else { value }
+}
+priv fn pictureRows() -> u64 needs { Mac } {
+    listOrEmpty(send(defaults(),c"arrayForKey:",ns(c"StaticPictures")))
+}
+priv fn picturePath(path:u64) -> u64 needs { Mac } {
+    let s = read(path)
+    let home = get(ns(c"~"),c"stringByExpandingTildeInPath")
+    if std.text.starts_with(s,"$$HOME/") { return joined(home,words(s[6..s.len()].clone())) }
+    if std.text.starts_with(s,"$${HOME}/") { return joined(home,words(s[8..s.len()].clone())) }
+    if std.text.starts_with(s,"~/") { return get(path,c"stringByExpandingTildeInPath") }
+    if std.text.starts_with(s,"/") { return path }
+    0
+}
+priv fn pictureSlot(rows:u64,network:u64,phase:u64,slot:u64) -> u64 needs { Mac } {
+    for i in 0..get(rows,c"count") {
+        let row = send(rows,c"objectAtIndex:",i)
+        if count(row,c"slot") == slot && send(network,c"isEqual:",field(row,c"network")) != 0 && send(phase,c"isEqual:",field(row,c"phase")) != 0 { return i }
+    }
+    get(rows,c"count")
+}
+priv fn pictureRow(network:u64,phase:u64,slot:u64,path:u64) -> u64 needs { Mac } {
+    let row = dict()
+    put(row,ns(c"network"),network)
+    put(row,ns(c"phase"),phase)
+    put(row,ns(c"slot"),num(slot))
+    put(row,ns(c"path"),path)
+    row
+}
+priv fn validNetwork(key:u64) -> bool needs { Mac } {
+    let s = read(key)
+    s != "New network" && s != "" && !std.text.contains(s,"\n") && !std.text.contains(s,"\r")
+}
+priv fn mergePictures(rows:u64,data:u64) -> u64 needs { Mac } {
+    if send(data,c"isKindOfClass:",Mac.cls(c"NSDictionary")) == 0 { return 0 }
+    let keys = get(data,c"allKeys")
+    let before = get(rows,c"count")
+    for i in 0..get(keys,c"count") {
+        let key = send(keys,c"objectAtIndex:",i)
+        if !validNetwork(key) { continue }
+        let profile = send(data,c"objectForKey:",key)
+        for phase in [c"any",c"day",c"night"] {
+            let values = field(profile,phase)
+            for n in 1u64..5 {
+                if send(values,c"isKindOfClass:",Mac.cls(c"NSDictionary")) == 0 { continue }
+                let path = picturePath(send(values,c"objectForKey:",get(num(n),c"stringValue")))
+                if path == 0 || pictureSlot(rows,key,ns(phase),n) != get(rows,c"count") { continue }
+                let _ = send(rows,c"addObject:",pictureRow(key,ns(phase),n,path))
+            }
+        }
+    }
+    get(rows,c"count")-before
+}
+priv fn readablePicture(path:u64) -> bool needs { Mac } {
+    if path == 0 || !exists(path) { return false }
+    let source = Mac.imageSource(send(Mac.cls(c"NSURL"),c"fileURLWithPath:",path),0)
+    if source == 0 { return false }
+    Mac.release(source)
+    true
+}
+priv fn pickPicture(rows:u64,network:u64,dark:bool,slot:u64) -> u64 needs { Mac } {
+    for key in [network,ns(c"DEFAULT")] {
+        for phase in [if dark { ns(c"night") } else { ns(c"day") },ns(c"any")] {
+            let index = pictureSlot(rows,key,phase,slot)
+            if index == get(rows,c"count") { continue }
+            let row = send(rows,c"objectAtIndex:",index)
+            if readablePicture(field(row,c"path")) { return row }
+        }
+    }
+    0
+}
+priv fn staticPicks(picks:u64,matches:u64,wifi:u64,dark:bool) needs { Mac } {
+    let rows = pictureRows()
+    let screens = displayKeys()
+    for i in 0..screens.len() {
+        let row = pickPicture(rows,wifi,dark,i+1)
+        let key = words(screens[i])
+        let selection = dict()
+        put(matches,key,selection)
+        if row == 0 { put(selection,ns(c"problem"),ns(c"No available picture")); continue }
+        let path = field(row,c"path")
+        let choice = dict()
+        let title = get(path,c"lastPathComponent")
+        put(choice,ns(c"path"),path)
+        put(choice,ns(c"id"),path)
+        put(choice,ns(c"title"),title)
+        put(choice,ns(c"picture"),boolean(true))
+        put(picks,key,choice)
+        put(selection,ns(c"id"),title)
+        put(selection,ns(c"name"),field(row,c"network"))
+    }
+}
+priv fn pictureInfo() -> u64 needs { Mac } {
+    let info = dict()
+    let rows = pictureRows()
+    let missing = array()
+    for i in 0..get(rows,c"count") {
+        let row = send(rows,c"objectAtIndex:",i)
+        if !readablePicture(field(row,c"path")) { let _ = send(missing,c"addObject:",row) }
+    }
+    put(info,ns(c"pictures"),rows)
+    put(info,ns(c"missing"),missing)
+    put(info,ns(c"currentNetwork"),networkName())
+    put(info,ns(c"active"),boolean(disabled(c"WallpaperAutomatic") && disabled(c"StaticMode")))
+    info
+}
+priv fn editPicture(args:u64) -> str needs { Mac } {
+    let rows = Mac.auto(get(pictureRows(),c"mutableCopy"))
+    let action = read(field(args,c"action"))
+    let name = textIn(args,c"network")
+    let phase = textIn(args,c"phase")
+    let slot = count(args,c"slot")
+    let result = ""
+    if action == "import" {
+        let path = get(ns(c"~/.config/themesAndColors/ssid_wallpapers.json"),c"stringByExpandingTildeInPath")
+        let source = decode(send(Mac.cls(c"NSData"),c"dataWithContentsOfFile:",path))
+        if send(source,c"isKindOfClass:",Mac.cls(c"NSDictionary")) == 0 { return "Cannot read the Wi-Fi wallpaper file." }
+        let added = mergePictures(rows,source)
+        result = "Imported $added new assignments."
+    } else {
+        if !validNetwork(name) { return "Enter a network or DEFAULT." }
+        if action == "rename" || action == "remove_network" {
+            let next = textIn(args,c"newName")
+            if action == "rename" && !validNetwork(next) { return "Enter the new network name." }
+            let fresh = array()
+            let found = false
+            for i in 0..get(rows,c"count") {
+                let row = send(rows,c"objectAtIndex:",i)
+                if action == "rename" && send(next,c"isEqual:",field(row,c"network")) != 0 { return "That name already exists." }
+                if send(name,c"isEqual:",field(row,c"network")) == 0 { let _ = send(fresh,c"addObject:",row); continue }
+                found = true
+                if action == "rename" { let _ = send(fresh,c"addObject:",pictureRow(next,field(row,c"phase"),count(row,c"slot"),field(row,c"path"))) }
+            }
+            if !found { return "Select a saved network." }
+            rows = fresh
+        } else {
+            if slot<1 || slot>4 || read(phase) == "" { return "Choose a display and time." }
+            let index = pictureSlot(rows,name,phase,slot)
+            if action == "delete" && index == get(rows,c"count") { return "No picture in this slot." }
+            if index<get(rows,c"count") { let _ = send(rows,c"removeObjectAtIndex:",index) }
+            if action == "save" {
+                let path = picturePath(textIn(args,c"path"))
+                if path == 0 || !readablePicture(path) { return "Choose a readable local picture." }
+                let _ = send(rows,c"addObject:",pictureRow(name,phase,slot,path))
+            }
+        }
+    }
+    put(defaults(),ns(c"StaticPictures"),rows)
+    updatePapers()
+    post(713)
+    wake()
+    result
+}
+priv fn pictureTool() -> u64 needs { Mac } {
+    decode(send(ns(c"{\"name\":\"static_wallpapers\",\"description\":\"List Wi-Fi pictures and missing files, open settings, import missing SSID mappings, save/delete network + phase + slot, rename or remove_network. DEFAULT is the fallback. Use wallpaper_rules options enabled and static to activate.\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"action\"],\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"open\",\"import\",\"save\",\"delete\",\"rename\",\"remove_network\"]},\"network\":{\"type\":\"string\"},\"newName\":{\"type\":\"string\"},\"phase\":{\"type\":\"string\",\"enum\":[\"any\",\"day\",\"night\"]},\"slot\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":4},\"path\":{\"type\":\"string\"}}}}"),c"dataUsingEncoding:",4))
+}
+priv fn picControl(tag:u64) -> u64 needs { Mac } { send(field(state(),c"BPPictureView"),c"viewWithTag:",tag) }
+priv fn picPhase() -> u64 needs { Mac } {
+    [ns(c"any"),ns(c"day"),ns(c"night")][get(picControl(843),c"indexOfSelectedItem")]
+}
+priv fn previewPic(path:u64) needs { Mac } {
+    let image = 0u64
+    if readablePicture(path) { image = Mac.auto(send(get(Mac.cls(c"NSImage"),c"alloc"),c"initWithContentsOfFile:",path)) }
+    let _ = send(picControl(851),c"setImage:",image)
+    let _ = send(picControl(852),c"setStringValue:",if path == 0 { ns(c"") } else { path })
+    let _ = send(picControl(852),c"setToolTip:",path)
+    let _ = send(picControl(853),c"setStringValue:",if image == 0 && path != 0 { ns(c"Picture unavailable. Choose another file.") } else { ns(c"") })
+}
+priv fn loadPicture() needs { Mac } {
+    let menu = picControl(841)
+    let name = if get(menu,c"indexOfSelectedItem") == 0 { ns(c"") } else { get(menu,c"titleOfSelectedItem") }
+    let _ = send(picControl(850),c"setStringValue:",name)
+    let rows = pictureRows()
+    let at = pictureSlot(rows,name,picPhase(),get(picControl(842),c"indexOfSelectedItem")+1)
+    let existsHere = at<get(rows,c"count")
+    let _ = send(picControl(846),c"setEnabled:",if existsHere { 1 } else { 0 })
+    for tag in [847u64,848] { let _ = send(picControl(tag),c"setEnabled:",if read(name) == "" { 0 } else { 1 }) }
+    previewPic(if existsHere { field(send(rows,c"objectAtIndex:",at),c"path") } else { 0 })
+}
+priv fn syncPictures(wanted:u64) needs { Mac } {
+    let menu = picControl(841)
+    if menu == 0 { return }
+    let _ = get(menu,c"removeAllItems")
+    let _ = send(menu,c"addItemWithTitle:",ns(c"New network"))
+    let rows = pictureRows()
+    for i in 0..get(rows,c"count") {
+        let name = field(send(rows,c"objectAtIndex:",i),c"network")
+        if send(menu,c"itemWithTitle:",name) == 0 { let _ = send(menu,c"addItemWithTitle:",name) }
+    }
+    let target = if wanted == 0 { networkName() } else { wanted }
+    if send(menu,c"itemWithTitle:",target) != 0 { let _ = send(menu,c"selectItemWithTitle:",target) }
+    loadPicture()
+    let info = pictureInfo()
+    let n = get(rows,c"count")
+    let missing = get(field(info,c"missing"),c"count")
+    let _ = send(picControl(855),c"setEnabled:",if missing == 0 { 0 } else { 1 })
+    let wifi = read(field(info,c"currentNetwork"))
+    let label = if wifi == "" { "Wi-Fi unavailable" } else { "Wi-Fi · $wifi" }
+    let _ = send(picControl(854),c"setStringValue:",words("$label · $n assignments · $missing unavailable"))
+}
+priv fn openPictures() needs { Mac } {
+    let window = field(state(),c"BPPictureWindow")
+    if window == 0 {
+        let view = section()
+        put(state(),ns(c"BPPictureView"),view)
+        noteRow(view,38.0,ns(c""),854)
+        choiceRow(view,74.0,ns(c"Saved network"),841,[])
+        editorButton(view,849,ns(c"Import Wi-Fi file"),74.0,220.0,165.0)
+        nameRow(view,109.0,ns(c"Network name"))
+        let input = Mac.auto(Mac.rect(get(Mac.cls(c"NSTextField"),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(109.0,178.0,253.0,25.0)))
+        let _ = send(input,c"setTag:",850)
+        let _ = send(input,c"setAccessibilityLabel:",ns(c"Network name"))
+        let _ = send(input,c"setPlaceholderString:",ns(c"Wi-Fi name or DEFAULT"))
+        let _ = send(view,c"addSubview:",input)
+        editorButton(view,847,ns(c"Rename"),109.0,450.0,140.0)
+        choiceRow(view,144.0,ns(c"Display slot"),842,[ns(c"1 · Primary"),ns(c"2"),ns(c"3"),ns(c"4")])
+        choiceRow(view,179.0,ns(c"Time"),843,[ns(c"All day"),ns(c"Day"),ns(c"Night")])
+        let image = Mac.auto(Mac.rect(get(Mac.cls(c"NSImageView"),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(276.0,28.0,564.0,145.0)))
+        let _ = send(image,c"setTag:",851)
+        let _ = send(image,c"setImageScaling:",3)
+        let _ = send(view,c"addSubview:",image)
+        noteRow(view,365.0,ns(c""),852)
+        let _ = send(get(picControl(852),c"cell"),c"setLineBreakMode:",5)
+        editorButton(view,844,ns(c"Choose Picture…"),400.0,28.0,165.0)
+        editorButton(view,846,ns(c"Clear Slot"),400.0,260.0,126.0)
+        editorButton(view,845,ns(c"Save Picture"),400.0,447.0,145.0)
+        divider(view,443.0)
+        editorButton(view,848,ns(c"Delete Network…"),453.0,28.0,165.0)
+        editorButton(view,855,ns(c"Show Missing"),453.0,447.0,145.0)
+        noteRow(view,489.0,ns(c"Day or night takes priority, then all day, then DEFAULT for that display."),0)
+        noteRow(view,516.0,ns(c""),853)
+        window = settingsWindow(ns(c"Static Pictures"),view,Box { x:0.0,y:0.0,w:settingsWidth(),h:settingsHeight() })
+        put(state(),ns(c"BPPictureWindow"),window)
+    }
+    let _ = send(picControl(842),c"selectItemAtIndex:",0)
+    let _ = send(picControl(843),c"selectItemAtIndex:",if environmentNight() { 2 } else { 1 })
+    syncPictures(0)
+    present(window)
+}
+priv fn pictureAction(k:u64) needs { Mac } {
+    if k == 840 { openPictures(); return }
+    if k == 855 {
+        let row = get(field(pictureInfo(),c"missing"),c"firstObject")
+        if row == 0 { syncPictures(0); return }
+        let _ = send(picControl(842),c"selectItemAtIndex:",count(row,c"slot")-1)
+        let phase = field(row,c"phase")
+        let _ = send(picControl(843),c"selectItemAtIndex:",if equal(phase,c"day") { 1 } else if equal(phase,c"night") { 2 } else { 0 })
+        syncPictures(field(row,c"network"))
+        return
+    }
+    if k == 841 { loadPicture(); return }
+    if k == 842 || k == 843 {
+        let name = keep(get(picControl(850),c"stringValue"))
+        loadPicture()
+        let _ = send(picControl(850),c"setStringValue:",name)
+        return
+    }
+    if k == 844 {
+        let panel = get(Mac.cls(c"NSOpenPanel"),c"openPanel")
+        let _ = send(panel,c"setLevel:",8)
+        if get(panel,c"runModal") == 1 { previewPic(get(get(panel,c"URL"),c"path")) }
+        return
+    }
+    if k == 848 {
+        let alert = Mac.auto(get(Mac.cls(c"NSAlert"),c"new"))
+        let _ = send(alert,c"setMessageText:",ns(c"Remove all static assignments for this network?"))
+        let _ = send(alert,c"addButtonWithTitle:",ns(c"Cancel"))
+        let _ = send(alert,c"addButtonWithTitle:",ns(c"Remove"))
+        if get(alert,c"runModal") != 1001 { return }
+    }
+    let args = dict()
+    let name = keep(get(picControl(850),c"stringValue"))
+    let selected = keep(get(picControl(841),c"titleOfSelectedItem"))
+    put(args,ns(c"network"),if k == 845 { name } else { selected })
+    put(args,ns(c"action"),[ns(c"save"),ns(c"delete"),ns(c"rename"),ns(c"remove_network"),ns(c"import")][k-845])
+    put(args,ns(c"newName"),name)
+    put(args,ns(c"slot"),num(get(picControl(842),c"indexOfSelectedItem")+1))
+    put(args,ns(c"phase"),picPhase())
+    put(args,ns(c"path"),get(picControl(852),c"stringValue"))
+    let result = editPicture(args)
+    if result == "" || k == 849 { syncPictures(if k == 849 || k == 848 { 0 } else if k == 846 { selected } else { name }) }
+    let _ = send(picControl(853),c"setStringValue:",words(result))
+}

@@ -71,7 +71,7 @@ priv fn dress(card:u64,paper:u64) needs { Mac } {
     let chosen = send(field(state(),c"BPPicked"),c"isEqual:",field(paper,c"id")) != 0
     let layer = get(picture,c"layer")
     let _ = Mac.real(layer,Mac.sel(c"setBorderWidth:"),if chosen { 3.0 } else { 0.0 })
-    let _ = send(layer,c"setBorderColor:",accentColor())
+    let _ = send(layer,c"setBorderColor:",if disabled(c"NoPickerAccent") || field(state(),c"BPAccent") == 0 { cgColor(c"systemRedColor") } else { get(field(state(),c"BPAccent"),c"CGColor") })
     value(layer,c"opacity",decimal(if equal(field(paper,c"state"),c"unsupported") { 0.55 } else { 1.0 }))
 }
 @export("bp_card")

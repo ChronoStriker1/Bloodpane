@@ -156,7 +156,13 @@ Size, volume and manual pause apply across displays. The defaults are fill, mute
 
 ### Wallpaper Rules & Colors
 
-Open **Wallpaper Rules & Colors…** in Wallpaper settings or the Wallpaper menu. **Import Mirage** copies missing assignments by name, including IDs from referenced playlists. It leaves Mirage untouched. Imported lists start at 30 minutes per item. Review them before enabling rules. Unsupported scenes and web projects can be imported as IDs but cannot play yet. For a video needing conversion, play it once in the picker first.
+In **Settings → Wallpaper**, choose **Manual**, **Motion rules** or **Static pictures** under **Source**. Choosing a wallpaper manually disables automation and keeps your saved rules. Set the Metal scene frame rate to 30 or 60 fps. You can apply wallpaper accents independently to the guide, picker and overview.
+
+**Static Pictures…** manages local images by Wi-Fi name, display slot (1–4 in macOS screen order, primary first) and time. Choose a file and save it to assign it. Use **DEFAULT** for fallback. Bloodpane checks the current network’s day or night entry, then all day, then the same two entries for DEFAULT. An unmatched display shows its macOS background. Static pictures use Bloodpane’s desktop layer and leave the macOS wallpaper store unchanged. **Import Wi-Fi file** reads missing assignments from `~/.config/themesAndColors/ssid_wallpapers.json` once per click without modifying the file. **Show Missing** jumps to a broken assignment. The editor and player work independently of the scripts.
+
+MCP **static_wallpapers** accepts `list`, `open`, `import`, `save`, `delete`, `rename` and `remove_network`. Specify `network`, `slot`, `phase` (any/day/night) and a local `path` to save. Rename with `newName`. Read back `pictures`, `missing`, `currentNetwork` and `active`. Use **wallpaper_rules** with action `options` and both `enabled` and `static` true for pictures, or set `static` false for motion rules. Other options include `sceneFPS`, `guideAccent`, `pickerAccent` and `overviewAccent`.
+
+Open **Motion Rules…** in Wallpaper settings or **Wallpaper Rules & Colors…** in the Wallpaper menu. **Import Mirage** copies missing assignments by name, including IDs from referenced playlists. It leaves Mirage untouched. Imported lists start at 30 minutes per item. Review them before enabling rules. Unsupported scenes and web projects can be imported as IDs but cannot play yet. For a video needing conversion, play it once in the picker first.
 
 Choose **New rule**, give it a unique name and select a display. Leave Wi-Fi blank for any network. **Allow Wi-Fi…** requests macOS location permission so Bloodpane can read the network name. If the name is unavailable, only rules with an empty Wi-Fi field can match. Network matches take priority, then a specific display, then the first saved rule. Save under the same name to replace a rule.
 
