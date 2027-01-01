@@ -187,7 +187,7 @@ priv fn converter() -> u64 needs { Mac } {
     for path in [ns(c"/opt/homebrew/bin/ffmpeg"),ns(c"/usr/local/bin/ffmpeg"),ns(c"/opt/local/bin/ffmpeg")] { if exists(path) { return path } }
     0
 }
-priv fn launched(tool:u64,args:[u64],input:u64) -> u64 needs { Mac } {
+priv fn launched(tool:u64,args:[u64],input:u64,output:u64) -> u64 needs { Mac } {
     let task = Mac.auto(get(Mac.cls(c"NSTask"),c"new"))
     let list = array()
     for arg in args { let _ = send(list,c"addObject:",arg) }
@@ -195,7 +195,7 @@ priv fn launched(tool:u64,args:[u64],input:u64) -> u64 needs { Mac } {
     let _ = send(task,c"setArguments:",list)
     let silence = get(Mac.cls(c"NSFileHandle"),c"fileHandleWithNullDevice")
     let _ = send(task,c"setStandardInput:",if input == 0 { silence } else { input })
-    let _ = send(task,c"setStandardOutput:",silence)
+    let _ = send(task,c"setStandardOutput:",if output == 0 { silence } else { output })
     let _ = send(task,c"setStandardError:",silence)
     hear(ns(c"NSTaskDidTerminateNotification"),c"bpTaskEnded:",c"bp_task_ended",task)
     if send(task,c"launchAndReturnError:",0)%256 == 0 { return 0 }
@@ -222,7 +222,7 @@ priv fn convert(item:u64,display:u64) -> bool needs { Mac } {
     let _ = Mac.four(files(),Mac.sel(c"createDirectoryAtPath:withIntermediateDirectories:attributes:error:"),get(out,c"stringByDeletingLastPathComponent"),1,0,0)
     let draft = joined(get(out,c"stringByDeletingLastPathComponent"),send(get(get(Mac.cls(c"NSUUID"),c"UUID"),c"UUIDString"),c"stringByAppendingString:",ns(c".part.mp4")))
     let args = [ns(c"-nostdin"),ns(c"-y"),ns(c"-i"),field(item,c"file"),ns(c"-map"),ns(c"0:v:0"),ns(c"-map"),ns(c"0:a:0?"),ns(c"-vf"),ns(c"scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p"),ns(c"-c:v"),ns(c"hevc_videotoolbox"),ns(c"-q:v"),ns(c"70"),ns(c"-tag:v"),ns(c"hvc1"),ns(c"-c:a"),ns(c"aac"),ns(c"-movflags"),ns(c"+faststart"),draft]
-    let task = launched(tool,args,0)
+    let task = launched(tool,args,0,0)
     if task == 0 { return false }
     let job = dict()
     put(job,ns(c"id"),field(item,c"id"))
@@ -235,12 +235,15 @@ priv fn convert(item:u64,display:u64) -> bool needs { Mac } {
     true
 }
 
-priv fn stillFrame(path:u64,out:u64) needs { Mac } {
+priv fn videoFrame(path:u64,size:f64) -> u64 needs { Mac } {
     let asset = send(Mac.cls(c"AVURLAsset"),c"assetWithURL:",send(Mac.cls(c"NSURL"),c"fileURLWithPath:",path))
     let maker = send(Mac.cls(c"AVAssetImageGenerator"),c"assetImageGeneratorWithAsset:",asset)
     let _ = send(maker,c"setAppliesPreferredTrackTransform:",1)
-    let _ = Mac.sized(maker,Mac.sel(c"setMaximumSize:"),Point { x:640.0,y:640.0 })
-    let image = Mac.grab(maker,Mac.sel(c"copyCGImageAtTime:actualTime:error:"),Moment { value:1,scale:1,flags:1,epoch:0 },0,0)
+    let _ = Mac.sized(maker,Mac.sel(c"setMaximumSize:"),Point { x:size,y:size })
+    Mac.grab(maker,Mac.sel(c"copyCGImageAtTime:actualTime:error:"),Moment { value:1,scale:1,flags:1,epoch:0 },0,0)
+}
+priv fn stillFrame(path:u64,out:u64) needs { Mac } {
+    let image = videoFrame(path,640.0)
     if image == 0 { return }
     let bits = Mac.auto(send(get(Mac.cls(c"NSBitmapImageRep"),c"alloc"),c"initWithCGImage:",image))
     Mac.release(image)
@@ -266,7 +269,7 @@ priv fn addVideo(path:u64) -> u64 needs { Mac } {
     }
     let preview = joined(folder,ns(c"preview.jpg"))
     if readiness("video",read(file)) == "ready" { stillFrame(copy,preview) } else if converter() != 0 {
-        let _ = get(launched(converter(),[ns(c"-nostdin"),ns(c"-i"),copy,ns(c"-frames:v"),ns(c"1"),ns(c"-vf"),ns(c"scale=640:-2"),preview],0),c"waitUntilExit")
+        let _ = get(launched(converter(),[ns(c"-nostdin"),ns(c"-i"),copy,ns(c"-frames:v"),ns(c"1"),ns(c"-vf"),ns(c"scale=640:-2"),preview],0,0),c"waitUntilExit")
     }
     let info = dict()
     put(info,ns(c"title"),title)

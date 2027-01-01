@@ -9,6 +9,7 @@ priv extern service Mac {
     fn grid(obj:u64,sel:u64,move size:Grid,move group:Grid) = "objc_msgSend";
     fn params(obj:u64,sel:u64,@ptr data:[u64],size:u64,index:u64) = "objc_msgSend";
     fn mix(obj:u64,sel:u64,amount:f64,other:u64) -> u64 = "objc_msgSend";
+    fn exponent(x:f64,y:f64) -> f64 = "pow";
     fn power() -> u64 = "IOPSCopyPowerSourcesInfo";
     fn supply(info:u64) -> u64 = "IOPSGetProvidingPowerSourceType";
     fn canCapture() -> bool = "CGPreflightScreenCaptureAccess";
@@ -24,6 +25,7 @@ priv extern service Mac {
     fn rpc(port:u64,id:i32,data:u64,sendTimeout:f64,receiveTimeout:f64,mode:u64,@ptr mut out:[u64]) -> i32 = "CFMessagePortSendRequest";
     fn byte() -> i32 = "getchar";
     fn bytes(cls:u64,sel:u64,@ptr buf:[u8],size:u64) -> u64 = "objc_msgSend";
+    fn rgba(obj:u64,sel:u64,r:f64,g:f64,b:f64,a:f64) -> u64 = "objc_msgSend";
     fn tint(obj:u64,sel:u64,white:f64,alpha:f64) -> u64 = "objc_msgSend";
     fn observe(o:u64,sel:u64,target:u64,action:u64,name:u64,object:u64) = "objc_msgSend";
     fn copy(@ptr mut out:[u64],source:u64,size:u64) -> u64 = "memcpy";
@@ -85,6 +87,8 @@ priv extern service Mac {
     fn displayID(display:u32) -> u64 = "CGDisplayCreateUUIDFromDisplayID";
     fn allocate(base:u64,name:std.ffi.CStr,extra:u64) -> u64 = "objc_allocateClassPair";
     fn register(cls:u64) = "objc_registerClassPair";
+    fn bitmap(bytes:u64,width:u64,height:u64,depth:u64,stride:u64,space:u64,flags:u32) -> u64 = "CGBitmapContextCreate";
+    fn drawImage(context:u64,move rect:Box,image:u64) = "CGContextDrawImage";
     fn imageSource(url:u64,options:u64) -> u64 = "CGImageSourceCreateWithURL";
     fn thumbnail(source:u64,index:u64,options:u64) -> u64 = "CGImageSourceCreateThumbnailAtIndex";
     fn sized(obj:u64,sel:u64,move size:Point) -> u64 = "objc_msgSend";
@@ -224,6 +228,13 @@ pub fn main() -> i32 {
             let rows = array()
             let _ = mergePictures(rows,decode(send(Mac.cls(c"NSData"),c"dataWithContentsOfFile:",get(args,c"lastObject"))))
             let _ = send(get(Mac.cls(c"NSFileHandle"),c"fileHandleWithStandardOutput"),c"writeData:",encode(rows))
+            Mac.drain(pool)
+            return 0
+        }
+        if get(args,c"count") == 3 && equal(send(args,c"objectAtIndex:",1),c"--palette") {
+            let palette = makePalette(get(args,c"lastObject"))
+            if palette == 0 { Mac.drain(pool); return 2 }
+            let _ = send(get(Mac.cls(c"NSFileHandle"),c"fileHandleWithStandardOutput"),c"writeData:",encode(palette))
             Mac.drain(pool)
             return 0
         }

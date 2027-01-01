@@ -27,7 +27,11 @@ priv fn sceneFiles(path:u64) -> u64 needs { Mac } {
     if size<16 || size>268435456 { return 0 }
     let data = Mac.triple(Mac.cls(c"NSData"),Mac.sel(c"dataWithContentsOfFile:options:error:"),path,1,0)
     let version = partText(data,4,8)
-    if wordAt(data,0) != 8 || (!equal(version,c"PKGV0023") && !equal(version,c"PKGV0024")) { return 0 }
+    let supported = false
+    for tag in [c"PKGV0011",c"PKGV0012",c"PKGV0013",c"PKGV0018",c"PKGV0021",c"PKGV0022",c"PKGV0023",c"PKGV0024"] {
+        if equal(version,tag) { supported = true }
+    }
+    if wordAt(data,0) != 8 || !supported { return 0 }
     let total = wordAt(data,12)
     if total == 0 || total>2048 { return 0 }
     let cursor = 16u64
@@ -58,19 +62,26 @@ priv fn assetData(archive:u64,name:u64,limit:u64) -> u64 needs { Mac } {
     if size == 0 || start+size>get(data,c"length") { return 0 }
     return Mac.triple(Mac.cls(c"NSData"),Mac.sel(c"dataWithBytesNoCopy:length:freeWhenDone:"),get(data,c"bytes")+start,size,0)
 }
+priv fn mipStart(tex:u64) -> u64 needs { Mac } {
+    if equal(partText(tex,46,8),c"TEXB0003") { 67 } else { 71 }
+}
 priv fn texFile(archive:u64,name:u64,kind:u64) -> u64 needs { Mac } {
     let stem = read(name)
     if stem == "" { return 0 }
     let tex = assetData(archive,words("materials/$stem.tex"),67108864)
-    if !equal(partText(tex,0,8),c"TEXV0005") || !equal(partText(tex,9,8),c"TEXI0001") || !equal(partText(tex,46,8),c"TEXB0004") { return 0 }
-    let w = wordAt(tex,71)
-    let h = wordAt(tex,75)
-    if w == 0 || h == 0 || w>8192 || h>8192 || w*h>16777216 || wordAt(tex,18) != kind || wordAt(tex,87)+91>get(tex,c"length") { return 0 }
+    if !equal(partText(tex,0,8),c"TEXV0005") || !equal(partText(tex,9,8),c"TEXI0001") || wordAt(tex,55) != 1 { return 0 }
+    let header = partText(tex,46,8)
+    if !equal(header,c"TEXB0004") && !equal(header,c"TEXB0003") { return 0 }
+    let at = mipStart(tex)
+    let w = wordAt(tex,at)
+    let h = wordAt(tex,at+4)
+    let length = wordAt(tex,at+16)
+    if wordAt(tex,at-4) == 0 || w == 0 || h == 0 || w>8192 || h>8192 || w*h>16777216 || wordAt(tex,18) != kind || length == 0 || length+at+20>get(tex,c"length") { return 0 }
     if kind == 0 {
-        let jpeg = wordAt(tex,59) == 2 && wordAt(tex,91)%65536 == 55551
-        let png = wordAt(tex,59) == 13 && wordAt(tex,91) == 0x474e5089 && wordAt(tex,95) == 0x0a1a0a0d
-        if wordAt(tex,79) != 0 || (!jpeg && !png) { return 0 }
-    } else if wordAt(tex,79) != 1 || wordAt(tex,83) != w*h*(10-kind) { return 0 }
+        let jpeg = length>=2 && wordAt(tex,59) == 2 && wordAt(tex,at+20)%65536 == 55551
+        let png = length>=8 && wordAt(tex,59) == 13 && wordAt(tex,at+20) == 0x474e5089 && wordAt(tex,at+24) == 0x0a1a0a0d
+        if wordAt(tex,at+8) != 0 || (!jpeg && !png) { return 0 }
+    } else if wordAt(tex,at+8) != 1 || wordAt(tex,at+12) != w*h*(10-kind) { return 0 }
     tex
 }
 priv fn sceneProject(path:u64) -> u64 needs { Mac } {
@@ -83,7 +94,7 @@ priv fn sceneProject(path:u64) -> u64 needs { Mac } {
     let material = decode(assetData(archive,textIn(model,c"material"),65536))
     let passes = listOrEmpty(field(material,c"passes"))
     let base = get(passes,c"firstObject")
-    if get(passes,c"count") != 1 || !equal(field(base,c"shader"),c"genericimage4") { return 0 }
+    if get(passes,c"count") != 1 || (!equal(field(base,c"shader"),c"genericimage4") && !equal(field(base,c"shader"),c"genericimage2")) { return 0 }
     let texture = texFile(archive,get(listOrEmpty(field(base,c"textures")),c"firstObject"),0)
     if texture == 0 { return 0 }
     let result = dict()
@@ -106,7 +117,7 @@ priv fn sceneProject(path:u64) -> u64 needs { Mac } {
         if get(masks,c"count")<2 { return 0 }
         let mask = texFile(archive,send(masks,c"objectAtIndex:",1),if kind == 2 { 9 } else { 8 })
         if mask == 0 { return 0 }
-        totalBytes += wordAt(mask,83)
+        totalBytes += wordAt(mask,mipStart(mask)+12)
         if totalBytes>134217728 { return 0 }
         if kind == 3 { put(result,ns(c"approximate"),boolean(true)) }
         let layer = dict()
@@ -147,12 +158,13 @@ priv fn extent(w:u64,h:u64) -> Region {
     Region { origin:Grid { x:0,y:0,z:0 },size:Grid { x:w,y:h,z:1 } }
 }
 priv fn maskMap(tex:u64) -> u64 needs { Mac } {
-    let size = wordAt(tex,83)
+    let at = mipStart(tex)
+    let size = wordAt(tex,at+12)
     let raw = send(Mac.cls(c"NSMutableData"),c"dataWithLength:",size)
     let bytes = get(raw,c"mutableBytes")
-    if bytes == 0 || Mac.inflate(bytes,size,get(tex,c"bytes")+91,wordAt(tex,87),0,257) != size { return 0 }
-    let w = wordAt(tex,71)
-    let h = wordAt(tex,75)
+    if bytes == 0 || Mac.inflate(bytes,size,get(tex,c"bytes")+at+20,wordAt(tex,at+16),0,257) != size { return 0 }
+    let w = wordAt(tex,at)
+    let h = wordAt(tex,at+4)
     let texture = gpuTexture(w,h,if wordAt(tex,18) == 9 { 10 } else { 30 })
     if texture != 0 { Mac.upload(texture,Mac.sel(c"replaceRegion:mipmapLevel:withBytes:bytesPerRow:"),extent(w,h),0,bytes,size/h) }
     texture
@@ -166,7 +178,8 @@ priv fn prepareScene(path:u64) -> u64 needs { Mac } {
     let project = sceneProject(path)
     if project == 0 || graphics() == 0 { return 0 }
     let tex = field(project,c"image")
-    let encoded = sectionData(tex,91,wordAt(tex,87))
+    let at = mipStart(tex)
+    let encoded = sectionData(tex,at+20,wordAt(tex,at+16))
     let loader = Mac.auto(send(get(Mac.cls(c"MTKTextureLoader"),c"alloc"),c"initWithDevice:",field(graphics(),c"device")))
     let options = dict()
     let key = [0u64]
@@ -175,7 +188,7 @@ priv fn prepareScene(path:u64) -> u64 needs { Mac } {
     let _ = Mac.copy(mut key,symbol,8)
     put(options,key[0],boolean(false))
     let image = Mac.auto(Mac.triple(loader,Mac.sel(c"newTextureWithData:options:error:"),encoded,options,0))
-    if image == 0 || get(image,c"width") != wordAt(tex,71) || get(image,c"height") != wordAt(tex,75) { return 0 }
+    if image == 0 || get(image,c"width") != wordAt(tex,at) || get(image,c"height") != wordAt(tex,at+4) { return 0 }
     let reel = dict()
     let layers = field(project,c"layers")
     let maps = array()

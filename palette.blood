@@ -1,0 +1,126 @@
+namespace bloodpane
+
+priv fn rgbColor(r:f64,g:f64,b:f64) -> u64 needs { Mac } {
+    Mac.rgba(Mac.cls(c"NSColor"),Mac.sel(c"colorWithSRGBRed:green:blue:alpha:"),r,g,b,1.0)
+}
+priv fn rgbValues(color:u64) -> u64 needs { Mac } {
+    let rgb = array()
+    for component in [c"redComponent",c"greenComponent",c"blueComponent"] {
+        let _ = send(rgb,c"addObject:",num((std.num.clamp(Mac.scalar(color,Mac.sel(component)),0.0,1.0)*255.0+0.5).to_u64()))
+    }
+    rgb
+}
+priv fn swatchColor(rgb:u64) -> u64 needs { Mac } {
+    let channels = [0.0f64;3]
+    for i in 0..3 { channels[i] = Mac.scalar(send(rgb,c"objectAtIndex:",i),Mac.sel(c"doubleValue"))/255.0 }
+    rgbColor(channels[0],channels[1],channels[2])
+}
+priv fn shade(color:u64,white:bool,fraction:f64) -> u64 needs { Mac } {
+    let level = if white { 1.0 } else { 0.0 }
+    let channels = [0.0f64;3]
+    let keys = [c"redComponent",c"greenComponent",c"blueComponent"]
+    for i in 0..3 { channels[i] = Mac.scalar(color,Mac.sel(keys[i]))*(1.0-fraction)+level*fraction }
+    rgbColor(channels[0],channels[1],channels[2])
+}
+priv fn luminance(color:u64) -> f64 needs { Mac } {
+    let keys = [c"redComponent",c"greenComponent",c"blueComponent"]
+    let weights = [0.2126f64,0.7152,0.0722]
+    let sum = 0.0
+    for i in 0..3 {
+        let v = Mac.scalar(color,Mac.sel(keys[i]))
+        sum += weights[i]*(if v<=0.04045 { v/12.92 } else { Mac.exponent((v+0.055)/1.055,2.4) })
+    }
+    sum
+}
+priv fn contrastTint(color:u64,light:bool,bright:bool) -> u64 needs { Mac } {
+    let target = if bright { 7.1 } else { 4.6 }
+    let limit = if light { 0.87/target } else { 0.058*target }
+    for step in 0..21 {
+        let tinted = shade(color,!light,step.to_f64()/20.0)
+        let level = luminance(tinted)+0.05
+        if (light && level<=limit) || (!light && level>=limit) { return tinted }
+    }
+    shade(color,!light,1.0)
+}
+priv fn makePalette(path:u64) -> u64 needs { Mac } {
+    let pixels = send(Mac.cls(c"NSMutableData"),c"dataWithLength:",4096)
+    let result = dict()
+    if equal(get(path,c"lastPathComponent"),c"scene.pkg") {
+        let reel = prepareScene(path)
+        if reel == 0 { return 0 }
+        let output = gpuTexture(32,32,80)
+        if output == 0 { return 0 }
+        let cmd = drawScene(reel,output,ns(c"stretch"),1000)
+        let _ = get(cmd,c"commit")
+        let _ = get(cmd,c"waitUntilCompleted")
+        if get(cmd,c"status") != 4 { return 0 }
+        Mac.download(output,Mac.sel(c"getBytes:bytesPerRow:fromRegion:mipmapLevel:"),get(pixels,c"mutableBytes"),128,extent(32,32),0)
+        put(result,ns(c"source"),ns(c"metal"))
+    } else {
+        let source = Mac.imageSource(send(Mac.cls(c"NSURL"),c"fileURLWithPath:",path),0)
+        let image = 0u64
+        if source != 0 {
+            let options = dict()
+            put(options,ns(c"kCGImageSourceCreateThumbnailFromImageAlways"),boolean(true))
+            put(options,ns(c"kCGImageSourceThumbnailMaxPixelSize"),num(32))
+            image = Mac.thumbnail(source,0,options)
+            Mac.release(source)
+        }
+        put(result,ns(c"source"),ns(if image == 0 { c"video" } else { c"picture" }))
+        if image == 0 { image = videoFrame(path,32.0) }
+        if image == 0 { return 0 }
+        let space = get(get(Mac.cls(c"NSColorSpace"),c"sRGBColorSpace"),c"CGColorSpace")
+        let ctx = Mac.bitmap(get(pixels,c"mutableBytes"),32,32,8,128,space,8194)
+        if ctx == 0 { Mac.release(image); return 0 }
+        Mac.drawImage(ctx,Box { x:0.0,y:0.0,w:32.0,h:32.0 },image)
+        Mac.release(ctx)
+        Mac.release(image)
+    }
+    let weights = [0.0f64;13]
+    let scores = [0.0f64;13]
+    let samples = [0u64;13]
+    for i in 0..1024 {
+        let p = wordAt(pixels,i*4)
+        let alpha = (p/16777216).to_f64()
+        if alpha<128.0 { continue }
+        let color = rgbColor((p/65536%256).to_f64()/alpha,(p/256%256).to_f64()/alpha,(p%256).to_f64()/alpha)
+        let sat = Mac.scalar(color,Mac.sel(c"saturationComponent"))
+        let value = Mac.scalar(color,Mac.sel(c"brightnessComponent"))
+        let bin = if sat<0.1 { 12u64 } else { (Mac.scalar(color,Mac.sel(c"hueComponent"))*12.0+0.5).to_u64()%12 }
+        let score = (sat+0.05)*(value+0.05)
+        weights[bin] += score*score
+        if score>scores[bin] { samples[bin] = color; scores[bin] = score }
+    }
+    let best = 0u64
+    for i in 1..13 { if weights[i]>weights[best] { best = i } }
+    let accent = samples[best]
+    if accent == 0 { return 0 }
+    put(result,ns(c"accent"),rgbValues(accent))
+    for light in [false,true] {
+        let palette = array()
+        for bright in [false,true] {
+            let _ = send(palette,c"addObject:",rgbValues(shade(accent,light,if bright { 0.72 } else { 0.92 })))
+            for offset in [0u64,4,2,8,10,6] {
+                let bin = (best+offset)%12
+                let color = samples[bin]
+                if color == 0 || best == 12 {
+                    color = Mac.rgba(Mac.cls(c"NSColor"),Mac.sel(c"colorWithHue:saturation:brightness:alpha:"),bin.to_f64()/12.0,std.num.max(0.42,Mac.scalar(accent,Mac.sel(c"saturationComponent"))*0.75),0.85,1.0)
+                }
+                if offset == 0 { color = accent }
+                let _ = send(palette,c"addObject:",rgbValues(contrastTint(color,light,bright)))
+            }
+            let _ = send(palette,c"addObject:",rgbValues(shade(accent,!light,if bright { 0.96 } else { 0.83 })))
+        }
+        put(result,ns(if light { c"light" } else { c"dark" }),palette)
+    }
+    result
+}
+priv fn finishPalette(task:u64) needs { Mac } {
+    let data = get(get(get(task,c"standardOutput"),c"fileHandleForReading"),c"readDataToEndOfFile")
+    clear(state(),c"BPPaletteTask")
+    let palette = decode(data)
+    if field(palette,c"accent") == 0 { return }
+    put(state(),ns(c"BPPalette"),palette)
+    put(state(),ns(c"BPAccent"),swatchColor(field(palette,c"accent")))
+    applyTint()
+}

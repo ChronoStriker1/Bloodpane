@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageCms
 
 binary = Path(__file__).resolve().parents[1] / "Bloodpane.app/Contents/MacOS/Bloodpane"
 
@@ -25,7 +25,7 @@ def tex(kind, data, codec=2):
             int(bool(kind)), size if kind else 0, len(data)) + data)
 
 
-def package(effect="shake", png=False):
+def package(effect="shake", png=False, legacy=False):
     image = Image.new("RGB", (320, 180))
     image.putdata([(26, 75, 150) if (x // 20 + y // 20) % 2 else (255, 188, 45)
                    for y in range(180) for x in range(320)])
@@ -40,7 +40,12 @@ def package(effect="shake", png=False):
         "materials/board.tex": tex(0, buffer.getvalue(), 13 if png else 2),
         "materials/mask.tex": tex(8, (bytes([127, 127]) * 160 + bytes([255, 127]) * 160) * 180)
     }
-    header = packed(8) + b"PKGV0023" + packed(len(files))
+    if legacy:
+        files["material.json"]["passes"][0]["shader"] = "genericimage2"
+        for key in ["materials/board.tex", "materials/mask.tex"]:
+            data = files[key]
+            files[key] = data[:46] + b"TEXB0003" + data[54:63] + data[67:]
+    header = packed(8) + (b"PKGV0011" if legacy else b"PKGV0023") + packed(len(files))
     content = b""
     for key, value in files.items():
         data = value if isinstance(value, bytes) else json.dumps(value).encode()
@@ -72,7 +77,12 @@ if __name__ == "__main__":
         lossless = subprocess.check_output([binary, "--scene-check", sample / "scene.pkg"], timeout=15)
         assert lossless[:4] == bytes([45, 188, 255, 255])
         assert lossless[:921600] != lossless[921600:]
-        data = package()
+        (sample / "scene.pkg").write_bytes(package(png=True, legacy=True))
+        assert subprocess.check_output([binary, "--scene-check", sample / "scene.pkg"], timeout=15) == lossless
+        palette = json.loads(subprocess.check_output([binary, "--palette", sample / "scene.pkg"], timeout=15))
+        assert palette["source"] == "metal"
+        assert palette["accent"] == [255, 188, 45]
+        data = package(legacy=True)
         rng = random.Random(61082)
         for n in range(160):
             folder = root / str(n)
@@ -86,3 +96,27 @@ if __name__ == "__main__":
         rows = json.loads(subprocess.check_output([binary, "--library", root, '{"type":"scene"}'], timeout=15))
         assert len(rows) == 161 and [r["id"] for r in rows if r["state"] == "scene"] == ["board"]
     print("scene parser, masked motion and Metal readback ok")
+
+    def luminance(rgb):
+        channels = [v / 255 for v in rgb]
+        r, g, b = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055)**2.4 for v in channels]
+        return 0.2126*r + 0.7152*g + 0.0722*b
+
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp) / "color.png"
+        for color in ["black", "white", "red", "gray", "blue", "lime", "yellow"]:
+            image = Image.new("RGB", (32, 32), color)
+            profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
+            image.save(path, icc_profile=profile.tobytes())
+            palette = json.loads(subprocess.check_output([binary, "--palette", path], timeout=10))
+            assert palette["source"] == "picture"
+            assert palette["accent"] == list(image.getpixel((0, 0)))
+            for mode in ("light", "dark"):
+                series = palette[mode]
+                assert len(series) == 16
+                for i in range(1, 16):
+                    if i == 8:
+                        continue
+                    low, high = sorted([luminance(series[0]), luminance(series[i])])
+                    assert (high + 0.05) / (low + 0.05) >= 4.5, (color, mode, i)
+    print("native palette contrast ok")

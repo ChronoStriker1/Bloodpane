@@ -75,7 +75,7 @@ priv fn showWallpapers(force:bool) needs { Mac } {
 }
 priv fn launchPlayer() needs { Mac } {
     let pipe = Mac.auto(get(Mac.cls(c"NSPipe"),c"new"))
-    let task = launched(get(get(Mac.cls(c"NSBundle"),c"mainBundle"),c"executablePath"),[ns(c"--player")],pipe)
+    let task = launched(get(get(Mac.cls(c"NSBundle"),c"mainBundle"),c"executablePath"),[ns(c"--player")],pipe,0)
     if task == 0 { put(state(),ns(c"BPTrouble"),ns(c"The wallpaper player didn't open.")); return }
     put(state(),ns(c"BPTask"),task)
     put(state(),ns(c"BPPipe"),pipe)
@@ -107,7 +107,9 @@ pub fn taskEnded(_sender:u64,_action:u64,note:u64) {
         let task = get(note,c"object")
         let _ = Mac.triple(get(Mac.cls(c"NSNotificationCenter"),c"defaultCenter"),Mac.sel(c"removeObserver:name:object:"),app(),ns(c"NSTaskDidTerminateNotification"),task)
         let job = keep(field(state(),c"BPConverting"))
-        if job != 0 && field(job,c"task") == task {
+        if task == field(state(),c"BPPaletteTask") {
+            finishPalette(task)
+        } else if job != 0 && field(job,c"task") == task {
             converted(job,get(task,c"terminationStatus")%0x100000000 == 0)
         } else if task == field(state(),c"BPTask") {
             clear(state(),c"BPTask")
@@ -432,6 +434,12 @@ priv fn wallpaperSection() -> u64 needs { Mac } {
     editorButton(view,702,ns(c"Use macOS Wallpaper"),380.0,398.0,194.0)
     divider(view,418.0)
     switchRow(view,421.0,ns(c"Use wallpaper accent"),832)
+    for i in 0..16 {
+        let chip = textLabel(ns(c"■"),rowBox(421.0,253.0+i.to_f64()*17.0,20.0,26.0))
+        let _ = send(chip,c"setFont:",Mac.real(Mac.cls(c"NSFont"),Mac.sel(c"systemFontOfSize:"),19.0))
+        let _ = send(chip,c"setTag:",870+i)
+        let _ = send(view,c"addSubview:",chip)
+    }
     switchRow(view,453.0,ns(c"Accent in shortcut guide"),833)
     switchRow(view,485.0,ns(c"Accent in wallpaper picker"),834)
     switchRow(view,517.0,ns(c"Accent in overview"),835)
@@ -477,6 +485,12 @@ priv fn syncTheme() needs { Mac } {
     let source = if !disabled(c"WallpaperAutomatic") { 0u64 } else if disabled(c"StaticMode") { 2u64 } else { 1u64 }
     let _ = send(send(view,c"viewWithTag:",830),c"selectItemAtIndex:",source)
     let _ = send(send(view,c"viewWithTag:",831),c"selectItemAtIndex:",if sceneFPS() == 30 { 0 } else { 1 })
+    let colors = field(field(state(),c"BPPalette"),if environmentNight() { c"dark" } else { c"light" })
+    for i in 0..16 {
+        let chip = send(view,c"viewWithTag:",870+i)
+        let _ = send(chip,c"setHidden:",if colors == 0 { 1 } else { 0 })
+        if colors != 0 { let _ = send(chip,c"setTextColor:",swatchColor(send(colors,c"objectAtIndex:",i))) }
+    }
     let options = [disabled(c"WallpaperAccent"),!disabled(c"NoGuideAccent"),!disabled(c"NoPickerAccent"),!disabled(c"NoOverviewAccent")]
     for i in 0..4 {
         let item = send(view,c"viewWithTag:",832+i)

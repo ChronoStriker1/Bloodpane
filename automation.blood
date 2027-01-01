@@ -172,6 +172,7 @@ priv fn updatePapers() needs { Mac } {
         }
     }
     let notify = send(matches,c"isEqual:",field(state(),c"BPMatches")) == 0 || flag(c"BPNetworkVisible") != (wifi != "") || flag(c"BPNight") != dark
+    if dark != flag(c"BPNight") { syncTheme() }
     setFlag(c"BPNight",dark)
     put(state(),ns(c"BPMatches"),matches)
     setFlag(c"BPNetworkVisible",wifi != "")
@@ -197,47 +198,29 @@ priv fn applyTint() needs { Mac } {
     syncTheme()
 }
 priv fn sampleAccent() needs { Mac } {
-    if !disabled(c"WallpaperAccent") { clear(state(),c"BPAccent"); clear(state(),c"BPAccentID"); return }
-    let keys = displayKeys()
-    let paper = if keys.is_empty() { 0u64 } else { choiceFor(words(keys[0])) }
-    let id = field(paper,c"id")
-    let preview = if field(paper,c"picture") != 0 { field(paper,c"path") } else { 0u64 }
-    if get(id,c"length") == 0 {
-        let screen = get(get(Mac.cls(c"NSScreen"),c"screens"),c"firstObject")
-        if screen != 0 { preview = get(send(workspace(),c"desktopImageURLForScreen:",screen),c"path") }
-        if mirage() != 0 {
-            let prefs = Mac.auto(send(get(Mac.cls(c"NSUserDefaults"),c"alloc"),c"initWithSuiteName:",ns(c"cn.laobamac.Mirage")))
-            let current = decode(send(prefs,c"dataForKey:",ns(c"CurrentWallpaper")))
-            let path = get(send(Mac.cls(c"NSURL"),c"URLWithString:",textIn(current,c"wallpaperDirectory")),c"path")
-            let name = textIn(field(current,c"project"),c"preview")
-            if path != 0 && confined(read(name)) && exists(joined(path,name)) { preview = joined(path,name) }
+    let path = 0u64
+    if disabled(c"WallpaperAccent") {
+        let keys = displayKeys()
+        if !keys.is_empty() { path = field(choiceFor(words(keys[0])),c"path") }
+        if path == 0 {
+            let screen = get(get(Mac.cls(c"NSScreen"),c"screens"),c"firstObject")
+            if screen != 0 { path = get(send(workspace(),c"desktopImageURLForScreen:",screen),c"path") }
         }
-        id = preview
     }
-    if id == 0 { clear(state(),c"BPAccent"); clear(state(),c"BPAccentID"); return }
-    if send(id,c"isEqual:",field(state(),c"BPAccentID")) != 0 { return }
-    if preview == 0 { preview = field(itemNamed(id),c"preview") }
+    let previous = field(state(),c"BPAccentID")
+    if path == previous || send(path,c"isEqual:",previous) != 0 { return }
+    let task = keep(field(state(),c"BPPaletteTask"))
+    clear(state(),c"BPPaletteTask")
+    if get(task,c"isRunning")%256 != 0 { let _ = get(task,c"terminate") }
     clear(state(),c"BPAccent")
-    if !exists(preview) { return }
-    put(state(),ns(c"BPAccentID"),id)
-    let source = Mac.imageSource(send(Mac.cls(c"NSURL"),c"fileURLWithPath:",preview),0)
-    if source == 0 { return }
-    let options = dict()
-    put(options,ns(c"kCGImageSourceCreateThumbnailFromImageAlways"),boolean(true))
-    put(options,ns(c"kCGImageSourceThumbnailMaxPixelSize"),num(20))
-    let image = Mac.thumbnail(source,0,options)
-    Mac.release(source)
-    if image == 0 { return }
-    let bits = Mac.auto(send(get(Mac.cls(c"NSBitmapImageRep"),c"alloc"),c"initWithCGImage:",image))
-    Mac.release(image)
-    let best = 0.0
-    for y in 0..get(bits,c"pixelsHigh") {
-        for x in 0..get(bits,c"pixelsWide") {
-            let color = send(Mac.pair(bits,Mac.sel(c"colorAtX:y:"),x,y),c"colorUsingColorSpace:",get(Mac.cls(c"NSColorSpace"),c"sRGBColorSpace"))
-            let score = Mac.scalar(color,Mac.sel(c"saturationComponent"))*Mac.scalar(color,Mac.sel(c"brightnessComponent"))*Mac.scalar(color,Mac.sel(c"alphaComponent"))
-            if score>best { best = score; put(state(),ns(c"BPAccent"),color) }
-        }
-    }
+    clear(state(),c"BPPalette")
+    clear(state(),c"BPAccentID")
+    if !exists(path) { return }
+    let pipe = Mac.auto(get(Mac.cls(c"NSPipe"),c"new"))
+    let worker = launched(get(get(Mac.cls(c"NSBundle"),c"mainBundle"),c"executablePath"),[ns(c"--palette"),path],0,pipe)
+    if worker == 0 { return }
+    put(state(),ns(c"BPAccentID"),path)
+    put(state(),ns(c"BPPaletteTask"),worker)
 }
 priv fn accentColor() -> u64 needs { Mac } {
     let color = field(state(),c"BPAccent")
@@ -264,13 +247,11 @@ priv fn automationInfo() -> u64 needs { Mac } {
     put(info,ns(c"effectivePhase"),if environmentNight() { ns(c"night") } else { ns(c"day") })
     let matches = field(state(),c"BPMatches")
     put(info,ns(c"matches"),if matches == 0 { dict() } else { matches })
-    let color = field(state(),c"BPAccent")
-    if color != 0 {
-        let rgb = array()
-        for component in [c"redComponent",c"greenComponent",c"blueComponent"] {
-            let _ = send(rgb,c"addObject:",num((std.num.clamp(Mac.scalar(color,Mac.sel(component)),0.0,1.0)*255.0+0.5).to_u64()))
-        }
-        put(info,ns(c"accentRGB"),rgb)
+    let palette = field(state(),c"BPPalette")
+    put(info,ns(c"palettePending"),boolean(field(state(),c"BPPaletteTask") != 0))
+    if palette != 0 {
+        put(info,ns(c"palette"),palette)
+        put(info,ns(c"accentRGB"),field(palette,c"accent"))
     }
     info
 }
@@ -485,5 +466,5 @@ priv fn automationAction(k:u64) needs { Mac } {
     editorStatus(message)
 }
 priv fn automationTool() -> u64 needs { Mac } {
-    decode(send(ns(c"{\"name\":\"wallpaper_rules\",\"description\":\"List rules and live match state, open editor, request Wi-Fi access, import missing Mirage assignments, set options, save a complete rule by unique name or delete by name. Day and night use wallpaper IDs separated by |. Blank night follows day. Display defaults to *, wifi to any. Options control automatic rules, pause on battery or full screen, phase, static picture mode, sceneFPS and Bloodpane accent targets.\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"action\"],\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"open\",\"request_wifi\",\"import\",\"save\",\"delete\",\"options\"]},\"phase\":{\"type\":\"string\",\"enum\":[\"auto\",\"day\",\"night\"]},\"minutes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1440},\"name\":{\"type\":\"string\"},\"wifi\":{\"type\":\"string\"},\"display\":{\"type\":\"string\"},\"day\":{\"type\":\"string\"},\"night\":{\"type\":\"string\"},\"enabled\":{\"type\":\"boolean\"},\"battery\":{\"type\":\"boolean\"},\"fullscreen\":{\"type\":\"boolean\"},\"accent\":{\"type\":\"boolean\"},\"static\":{\"type\":\"boolean\"},\"sceneFPS\":{\"type\":\"integer\",\"enum\":[30,60]},\"guideAccent\":{\"type\":\"boolean\"},\"pickerAccent\":{\"type\":\"boolean\"},\"overviewAccent\":{\"type\":\"boolean\"}}}}"),c"dataUsingEncoding:",4))
+    decode(send(ns(c"{\"name\":\"wallpaper_rules\",\"description\":\"List rules and live match state, open editor, request Wi-Fi access, import missing Mirage assignments, set options, save a complete rule by unique name or delete by name. Day and night use wallpaper IDs separated by |. Blank night follows day. Display defaults to *, wifi to any. Options control automatic rules, pause on battery or full screen, phase, static picture mode, sceneFPS and Bloodpane accent targets. Enable accent for native palette readback (source, accent, light and dark RGB arrays).\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"action\"],\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"open\",\"request_wifi\",\"import\",\"save\",\"delete\",\"options\"]},\"phase\":{\"type\":\"string\",\"enum\":[\"auto\",\"day\",\"night\"]},\"minutes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1440},\"name\":{\"type\":\"string\"},\"wifi\":{\"type\":\"string\"},\"display\":{\"type\":\"string\"},\"day\":{\"type\":\"string\"},\"night\":{\"type\":\"string\"},\"enabled\":{\"type\":\"boolean\"},\"battery\":{\"type\":\"boolean\"},\"fullscreen\":{\"type\":\"boolean\"},\"accent\":{\"type\":\"boolean\"},\"static\":{\"type\":\"boolean\"},\"sceneFPS\":{\"type\":\"integer\",\"enum\":[30,60]},\"guideAccent\":{\"type\":\"boolean\"},\"pickerAccent\":{\"type\":\"boolean\"},\"overviewAccent\":{\"type\":\"boolean\"}}}}"),c"dataUsingEncoding:",4))
 }
