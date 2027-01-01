@@ -265,7 +265,7 @@ priv fn dispatch(mut d:Desktop,key:u64) needs { Mac } {
     }
 }
 priv fn run(menu:u64) needs { Mac } {
-    let d = Desktop { windows:[],strips:[],screens:[],active:0,front:0,paused:false }
+    let d = Desktop { windows:[],areas:[],strips:[],screens:[],active:0,front:0,paused:false }
     releaseAll(mut d)
     let hud = guide()
     let tap = 0u64
@@ -284,7 +284,7 @@ priv fn run(menu:u64) needs { Mac } {
         defer Mac.drain(pool)
         let now = Mac.time()
         if now>=refresh && motion == 0.0 && g.drag == 0 {
-            refresh = now + if tap == 0 { 1.5 } else { 3.0 }
+            refresh = now + if tap == 0 || d.paused || idle { 1.5 } else { 0.7 }
             if tap == 0 && Mac.trust() {
                 tap = listen()
                 updateMenu(menu,d)
@@ -305,7 +305,7 @@ priv fn run(menu:u64) needs { Mac } {
                     arrange(mut d)
                     motion = Mac.time()
                     updateMenu(menu,d)
-                } else { glass(d,Mac.auto(Mac.list(1,0))) }
+                }
             }
         }
         if hint>0.0 && now>=hint {
@@ -376,9 +376,8 @@ priv fn run(menu:u64) needs { Mac } {
             if fraction == 1.0 {
                 motion = 0.0
                 if activate { raiseWindow(d); activate = false }
-                uncover(d,Mac.auto(Mac.list(1,0)))
                 settle = Mac.time()+0.10
-                refresh = Mac.time()+0.32
+                refresh = Mac.time()+0.15
             }
             glass(d,scene)
         } else if settle>0.0 && now>=settle {

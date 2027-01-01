@@ -6,37 +6,95 @@ priv fn compactPanel(frame:Box,standard:bool,dialog:bool,controls:bool) -> bool 
 
 priv fn rememberPanel(el:u64,role:u64,b:Box,standard:bool) -> bool needs { Mac } {
     let dialog = send(role,c"isEqual:",ns(c"AXDialog")) != 0 || send(role,c"isEqual:",ns(c"AXSystemDialog")) != 0 || send(role,c"isEqual:",ns(c"AXFloatingWindow")) != 0 || send(role,c"isEqual:",ns(c"AXSystemFloatingWindow")) != 0
-    if !compactPanel(b,standard,dialog,false) { return false }
-    let controls = standard && (attr(el,c"AXMinimizeButton") != 0 || attr(el,c"AXZoomButton") != 0 || attr(el,c"AXFullScreenButton") != 0 || attr(el,c"AXToolbar") != 0)
-    compactPanel(b,standard,dialog,controls)
+    let plain = standard || send(role,c"isEqual:",ns(c"AXUnknown")) != 0
+    if !compactPanel(b,plain,dialog,false) { return false }
+    let controls = plain && (attr(el,c"AXMinimizeButton") != 0 || attr(el,c"AXZoomButton") != 0 || attr(el,c"AXFullScreenButton") != 0 || attr(el,c"AXToolbar") != 0)
+    compactPanel(b,plain,dialog,controls)
 }
 
-priv fn uncover(d:Desktop,scene:u64) needs { Mac } {
+@derive(Copy)
+priv struct Obstacle { id:u64, rect:Box }
+
+priv fn overlaps(a:Box,b:Box) -> bool {
+    let intersection = intersect(a,b)
+    intersection.w>0.0 && intersection.h>0.0
+}
+
+priv fn makeRoom(id:u64,normal:Box,areas:[Obstacle],screen:u64,frames:[Box]) -> Box {
+    let f = frames[screen]
+    let visible = intersect(normal,f)
+    if visible.w<=1.0 || visible.h<=1.0 { return normal }
+    let left = normal
+    let right = normal
+    for _round in 0..areas.len() {
+        let changed = false
+        for area in areas {
+            if area.id != id { continue }
+            let b = area.rect
+            if overlaps(left,b) {
+                left.x = b.x-8.0-normal.w
+                changed = true
+            }
+            if overlaps(right,b) {
+                right.x = b.x+b.w+8.0
+                changed = true
+            }
+        }
+        if !changed { break }
+    }
+    if left.x == normal.x { return normal }
+    let l = project(left,screen,frames)
+    let r = project(right,screen,frames)
+    if l.x != left.x && r.x == right.x { return right }
+    if r.x != right.x && l.x == left.x { return left }
+    if normal.x-left.x <= right.x-normal.x { left } else { right }
+}
+
+priv fn obstacles(mut d:Desktop,scene:u64) -> bool needs { Mac } {
     let popups = send(state(),c"objectForKey:",ns(c"BPPopups"))
-    if get(popups,c"count") == 0 || d.paused { return }
-    let tiles = Vec.new<Box>()
-    let pending = Vec.new<u64>()
+    if get(popups,c"count") == 0 && d.areas.is_empty() { return false }
+    d.areas.clear()
+    let tiles = Vec.new<u64>()
     for n in 0..get(scene,c"count") {
         let entry = send(scene,c"objectAtIndex:",n)
         let number = send(entry,c"objectForKey:",ns(c"kCGWindowNumber"))
-        let el = send(popups,c"objectForKey:",number)
         let i = index(d,get(number,c"unsignedLongLongValue"))
-        if el == 0 && (i == d.windows.len() || d.windows[i].floating) { continue }
-        let b = Box { x:0.0,y:0.0,w:0.0,h:0.0 }
-        if !Mac.dictionaryRect(send(entry,c"objectForKey:",ns(c"kCGWindowBounds")),mut b) { continue }
-        if el == 0 { tiles.push(intersect(b,d.screens[d.windows[i].screen])); continue }
-        for tile in tiles {
-            let overlap = intersect(tile,b)
-            if overlap.w>2.0 && overlap.h>2.0 {
-                pending.push(el)
-                break
+        if i<d.windows.len() && !d.windows[i].floating {
+            tiles.push(i)
+        } else if send(popups,c"objectForKey:",number) != 0 {
+            let b = Box { x:0.0,y:0.0,w:0.0,h:0.0 }
+            if !Mac.dictionaryRect(send(entry,c"objectForKey:",ns(c"kCGWindowBounds")),mut b) { continue }
+            for slot in tiles {
+                let w = d.windows[slot]
+                let clip = intersect(b,d.screens[w.screen])
+                if clip.w>2.0 && clip.h>2.0 {
+                    d.areas.push(Obstacle { id:w.id,rect:clip })
+                }
             }
         }
     }
-    for n in 0..pending.len() {
-        let _ = Mac.perform(pending[pending.len()-1-n],ns(c"AXRaise"))
+    for w in d.windows {
+        if !w.floating {
+            let normal = target(d.strips[w.screen],w.id,d.screens[w.screen])
+            if makeRoom(w.id,normal,d.areas,w.screen,d.screens).x != w.target.x { return true }
+        }
     }
+    false
 }
+
+test "only covering tiles move and the strip restores when the panel closes" {
+    let f = Box { x:0.0,y:33.0,w:1512.0,h:949.0 }
+    let b = Box { x:189.0,y:33.0,w:1134.0,h:949.0 }
+    let banner = Obstacle { id:2,rect:Box { x:940.0,y:140.0,w:350.0,h:86.0 } }
+    assert makeRoom(2,b,[banner],0,[f]).x == -202.0
+    assert makeRoom(1,b,[banner],0,[f]).x == 189.0
+    assert makeRoom(2,b,[],0,[f]).x == 189.0
+    let other = Obstacle { id:2,rect:Box { x:905.0,y:245.0,w:360.0,h:90.0 } }
+    assert makeRoom(2,b,[other,banner],0,[f]).x == -237.0
+    let opposite = Obstacle { id:2,rect:Box { x:140.0,y:45.0,w:300.0,h:86.0 } }
+    assert makeRoom(2,b,[opposite],0,[f]).x == 448.0
+}
+
 test "compact transient panels float without matching any window titles" {
     let video = Box { x:1157.0,y:774.0,w:336.0,h:189.0 }
     assert compactPanel(video,false,true,true)

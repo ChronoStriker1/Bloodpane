@@ -52,7 +52,7 @@ Hold Hyper and drag to float and move a window, or right-drag to resize it. Hype
 
 ## Picture in Picture and pop-ups
 
-Bloodpane leaves windows above the normal desktop layer alone. It uses window roles and controls to identify compact floating panels without inspecting titles. If a tile covers a recognized normal-layer pop-up, Bloodpane requests that macOS raise the panel. The owning app controls whether it accepts that request.
+Bloodpane leaves windows above the normal desktop layer alone. It uses window roles and controls to identify compact floating panels without inspecting titles. When a tile covers a compact pop-up on the same layer, Bloodpane shifts the tile to the nearest clear side, leaving an 8-point gap. Closing the pop-up restores the usual layout. The pop-up keeps its own position and Bloodpane leaves keyboard focus alone. On a crowded display, the covering tile may extend past the screen edge temporarily.
 
 ## Menu and appearance
 
@@ -62,4 +62,4 @@ Bloodpane clips a wallpaper layer to visible areas of inactive tiles. Core Anima
 
 ## Development status
 
-The app is a development build. The test suite covers scrolling, stacking, display boundaries, and clipping. Input, animation, and display changes need live testing with macOS access. Window identification uses the private macOS function `_AXUIElementGetWindow`, which could change in future releases.
+The app is a development build. The test suite covers scrolling, stacking, display boundaries, clipping, pop-up clearance, and guide placement. Multi-display behavior still needs testing on physical displays. Window identification uses the private macOS function `_AXUIElementGetWindow`, which could change in future releases.
