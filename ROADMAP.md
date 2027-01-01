@@ -13,8 +13,8 @@ Work runs from top to bottom. The wallpaper engine starts after everything plann
    - [x] Change the key for any action
    - [x] Hyper guide that follows the chosen keys
 3. **Gestures and mouse**
-   - [ ] Gesture settings
-   - [ ] Mouse thumb button as Hyper
+   - [x] Gesture settings
+   - [x] Mouse thumb button as Hyper
 4. **Pairs**
    - [ ] Pair with a window several columns away
    - [ ] Uneven splits such as 60/40

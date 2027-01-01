@@ -45,6 +45,10 @@ priv extern service Mac {
     fn tap(location:u32, placement:u32, opts:u32, mask:u64, callback:u64, ctx:u64) -> u64 = "CGEventTapCreate";
     fn enable(tap:u64, on:bool) = "CGEventTapEnable";
     fn source(a:u64, port:u64, order:i64) -> u64 = "CFMachPortCreateRunLoopSource";
+    fn mouse(source:u64,kind:u32,move point:Point,button:u32) -> u64 = "CGEventCreateMouseEvent";
+    fn mark(event:u64,key:u32,value:i64) = "CGEventSetIntegerValueField";
+    fn retype(event:u64,kind:u32) = "CGEventSetType";
+    fn emit(location:u32,event:u64) = "CGEventPost";
     fn later(obj:u64,sel:u64,action:u64,arg:u64,delay:f64) -> u64 = "objc_msgSend";
     fn keyEvent(source:u64,key:u16,down:bool) -> u64 = "CGEventCreateKeyboardEvent";
     fn setFlags(event:u64,flags:u64) = "CGEventSetFlags";
@@ -117,6 +121,8 @@ pub fn handle(_sender:u64,_action:u64,item:u64) {
             let tag = get(item,c"tag")
             let r = range(tag)
             setPreference(tag,stepped(r,r.low.to_f64()+Mac.scalar(item,Mac.sel(c"doubleValue"))*r.step.to_f64()))
+        } else if get(item,c"tag")>=123 && get(item,c"tag")<=124 {
+            setPreference(get(item,c"tag"),get(item,c"indexOfSelectedItem"))
         } else if get(item,c"tag") == 200 {
             let _ = send(queue(),c"addObject:",get(item,c"representedObject"))
         } else { post(get(item,c"tag")) }
@@ -448,7 +454,14 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 160 || k == 175 || k == 190 { setPreference(105,k-100); continue }
             if k == 108 { openSettings(); continue }
             if k == 132 { toggleLogin(); updateMenu(menu,mut d); continue }
-            if k == 136 { openShortcuts(); continue }
+            if k == 136 { openSettings(); showSection(2); continue }
+            if k == 140 { showSection(get(send(settingsView(),c"viewWithTag:",140),c"selectedSegment")); continue }
+            if k>=141 && k<=143 {
+                toggleGesture(k)
+                syncSettings()
+                publishLayout(d)
+                continue
+            }
             if k == 137 { listenFor(0); continue }
             if k>=400 && k<528 { listenFor(k-400); continue }
             if k == 134 || k == 138 || (k>=30000 && k<30128) {
@@ -460,8 +473,7 @@ priv fn run(menu:u64) needs { Mac } {
             }
             if k == 109 {
                 if recording() != 0 { listenFor(0) }
-                let busy = get(field(state(),c"BPSettingsWindow"),c"isVisible") != 0 || get(field(state(),c"BPShortcutsWindow"),c"isVisible") != 0
-                if get(app(),c"isActive") != 0 && !busy { raiseWindow(d,d.front) }
+                if get(app(),c"isActive") != 0 { raiseWindow(d,d.front) }
                 continue
             }
             if k == 120 || k == 131 {

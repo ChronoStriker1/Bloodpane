@@ -29,7 +29,7 @@ Switching from an ad hoc build to a persistent identity can require a one-time r
 
 Hold **Hyper** (Control + Option + Shift + Command) to see a translucent guide at the bottom center of the active display. Bloodpane leaves your Caps Lock mapping alone. Turn the guide off with **Show Hyper Guide** in the menu.
 
-These are the default keys. To change one, open **Settings**, choose **Change…** beside **Keyboard shortcuts**, click the key and press a new one. Escape cancels. Choosing a key that is already in use swaps the two. The guide shows your keys, and **Reset All** brings back the defaults. Key names follow your keyboard layout.
+These are the default keys. To change one, open the **Shortcuts** tab in **Settings**, click the key and press a new one. Escape cancels. Choosing a key that is already in use swaps the two. The guide shows your keys, and **Reset All** brings back the defaults. Key names follow your keyboard layout.
 
 | Hyper + | Action |
 | --- | --- |
@@ -73,7 +73,11 @@ Thumbnails are drawn by the GPU and need macOS Screen Recording permission. With
 
 ## Pointer and trackpad
 
-Hold Hyper and drag to float and move a window, or right-drag to resize it. Hyper with vertical scrolling follows pixel deltas in the scrolling strip, then settles on the nearest column after 105 ms without input. Notched wheels, pairs and Carousel step by column. Horizontal scrolling reorders them. Hyper with a pinch adjusts the current column's width. Three-finger swipes are experimental and can conflict with system gestures.
+Hold Hyper and drag to float and move a window, or right-drag to resize it. Hyper with vertical scrolling follows pixel deltas in the scrolling strip, then settles on the nearest column after 105 ms without input. Notched wheels, pairs and Carousel step by column. Horizontal scrolling reorders them. Hyper with a pinch adjusts the current column's width. Settings can turn the pinch off and reverse the scrolling.
+
+Three-finger swipes move between windows without Hyper. Choose four fingers, reverse them or turn them off under **Gestures**. Settings tells you when macOS already uses the same swipe. Swipes haven't been tested with real fingers on a trackpad yet.
+
+**Mouse button as Hyper** makes the back or forward button on a mouse act as Hyper while you hold it, so you can drag, scroll and use every shortcut without the keyboard keys. A quick click still does the button's normal job.
 
 ## Picture in Picture and pop-ups
 
@@ -81,14 +85,19 @@ Bloodpane leaves windows above the normal desktop layer alone. It uses window ro
 
 ## Settings
 
-Choose **Settings…** from the menu. Changes apply and save immediately. The preview at the top uses the same layout code as your real windows. Settings floats above the tiles, and Command + W closes it.
+Choose **Settings…** from the menu. Changes apply and save immediately. Tabs group them into Layout, Gestures, Shortcuts, Apps and General. The preview at the top of Layout uses the same layout code as your real windows. Settings floats above the tiles, and Command + W closes it.
 
 | Setting | Range | Standard |
 | --- | --- | --- |
 | New column width | 35% to 95% in steps of 5 | 75% |
 | Carousel | On or off for every display | Off |
 | Animation duration | 0 to 450 ms in steps of 30 | 210 ms |
-| Trackpad scroll sensitivity | 25% to 300% in steps of 25 | 100% |
+| Hyper scroll sensitivity | 25% to 300% in steps of 25 | 100% |
+| Reverse Hyper scrolling | On or off | Off |
+| Hyper pinch resizes the column | On or off | On |
+| Swipe between windows | Off, three or four fingers | Three fingers |
+| Reverse swipes | On or off | Off |
+| Mouse button as Hyper | Off, back or forward button | Off |
 | Inactive window transparency | On or off | On |
 | Inactive window opacity | 0% to 100% in steps of 5 | 75% |
 | Live background | On or off | Off |
@@ -125,11 +134,12 @@ Open Bloodpane, then configure your MCP client to launch the installed executabl
 printf '%s\n' "$HOME/Applications/Bloodpane.app/Contents/MacOS/Bloodpane"
 ```
 
-- **layout** returns app names, window IDs, focus, floating state, display columns, a matching `widths` list of percentages (100 is full width) and layout settings. It includes `undoSteps`, `overview`, `openAtLogin`, `opacity`, `glass`, `liveBackground`, `shortcuts`, `guide`, `paused`, `accessibility`, `floatingApps`, `defaultWidthPercent`, `defaultCarousel`, `animationMilliseconds` and `scrollSensitivityPercent`. Rules for apps without bundle identifiers contain executable paths. It omits window titles and contents.
+- **layout** returns app names, window IDs, focus, floating state, display columns, a matching `widths` list of percentages (100 is full width) and layout settings. It includes `undoSteps`, `overview`, `openAtLogin`, `opacity`, `glass`, `liveBackground`, `shortcuts`, `guide`, `paused`, `accessibility`, `floatingApps`, `defaultWidthPercent`, `defaultCarousel`, `animationMilliseconds`, `scrollSensitivityPercent`, `swipeFingers`, `reverseSwipe`, `reverseScroll`, `pinch` and `mouseHyper`. Rules for apps without bundle identifiers contain executable paths. It omits window titles and contents.
 - **set_opacity** takes an integer `percent` from 0 to 100 in steps of five, including the 60, 75 and 90 presets. It updates the slider and saves the value immediately.
 - **set_column_width** and **set_scroll_sensitivity** take an integer `percent`. **set_animation_duration** takes integer `milliseconds`. Each uses the range and step in the Settings table. To resize the focused column, use the `narrow`, `widen` and `toggle_full` commands.
 - **remove_floating_app** takes an exact `rule` from `floatingApps`, even if that app is closed.
-- **set_shortcut** takes an `action` and a `key`, such as `H`, `F5` or `Space`. `shortcuts` in the layout lists every action and its key. A key already in use swaps with the action's old one. The `reset_shortcuts` command restores the defaults and `open_shortcuts` shows the window.
+- **set_shortcut** takes an `action` and a `key`, such as `H`, `F5` or `Space`. `shortcuts` in the layout lists every action and its key. A key already in use swaps with the action's old one. The `reset_shortcuts` command restores the defaults and `open_shortcuts` shows them in Settings.
+- **set_swipe_gesture** takes `fingers`: `off`, `three` or `four`. **set_mouse_hyper** takes `button`: `off`, `back` or `forward`. The `toggle_pinch`, `toggle_reverse_scroll` and `toggle_reverse_swipe` commands change the other gesture settings.
 - **focus** takes a numeric `window_id` from a tiled column in the layout.
 - **command** takes an `action` from the tool schema. For example, use `move_left`, `stack_below`, `widen` or `toggle_pause`. Menu actions include `toggle_pause`, `restore`, `toggle_float`, `toggle_app_float` (persistent), `toggle_carousel`, `toggle_glass`, `toggle_live_background`, `toggle_guide`, `toggle_default_carousel`, `toggle_open_at_login` and `open_settings`. The `undo` action reverses the last layout change. The `overview` action opens or closes the overview, and `previous_window` returns to the window used before. The `request_accessibility` action asks macOS for access. Only the user can approve permissions. The `quit` action restores windows and exits the manager. Reopen Bloodpane to continue.
 

@@ -127,7 +127,7 @@ priv fn listenFor(code:u64) needs { Mac } {
     syncShortcuts()
 }
 priv fn syncShortcuts() needs { Mac } {
-    let view = field(state(),c"BPShortcutsView")
+    let view = settingsView()
     if view == 0 { return }
     let keys = chosenKeys()
     let active = recording()
@@ -138,31 +138,21 @@ priv fn syncShortcuts() needs { Mac } {
         let _ = send(button,c"setAccessibilityLabel:",actionTitle(i))
     }
 }
-priv fn openShortcuts() needs { Mac } {
-    let window = field(state(),c"BPShortcutsWindow")
-    if window == 0 {
-        let frame = Box { x:0.0,y:0.0,w:620.0,h:520.0 }
-        let view = Mac.auto(Mac.rect(get(Mac.cls(c"NSView"),c"alloc"),Mac.sel(c"initWithFrame:"),frame))
-        for i in 0u64..24 {
-            let x = 28.0+(i/12).to_f64()*292.0
-            let y = 442.0-(i%12).to_f64()*32.0
-            let _ = send(view,c"addSubview:",textLabel(actionTitle(i),Box { x:x,y:y,w:160.0,h:18.0 }))
-            let button = pushButton(ns(c""),400+codes()[i])
-            let _ = Mac.rect(button,Mac.sel(c"setFrame:"),Box { x:x+162.0,y:y-5.0,w:110.0,h:28.0 })
-            let _ = send(view,c"addSubview:",button)
-        }
-        let note = textLabel(ns(c"Hold Hyper with each key. Choosing a key that is in use swaps the two."),Box { x:28.0,y:28.0,w:440.0,h:18.0 })
-        let _ = send(note,c"setTextColor:",get(Mac.cls(c"NSColor"),c"secondaryLabelColor"))
-        let _ = send(view,c"addSubview:",note)
-        let reset = pushButton(ns(c"Reset All"),134)
-        let _ = Mac.rect(reset,Mac.sel(c"setFrame:"),Box { x:482.0,y:22.0,w:110.0,h:28.0 })
-        let _ = send(view,c"addSubview:",reset)
-        window = settingsWindow(ns(c"Keyboard Shortcuts"),view,frame)
-        put(state(),ns(c"BPShortcutsView"),view)
-        put(state(),ns(c"BPShortcutsWindow"),window)
+priv fn shortcutSection() -> u64 needs { Mac } {
+    let view = section()
+    for i in 0u64..24 {
+        let x = 28.0+(i/12).to_f64()*292.0
+        let top = 88.0+(i%12).to_f64()*33.0
+        let _ = send(view,c"addSubview:",textLabel(actionTitle(i),rowBox(top,x,160.0,18.0)))
+        let button = pushButton(ns(c""),400+codes()[i])
+        let _ = Mac.rect(button,Mac.sel(c"setFrame:"),rowBox(top,x+162.0,110.0,28.0))
+        let _ = send(view,c"addSubview:",button)
     }
-    syncShortcuts()
-    present(window)
+    noteRow(view,500.0,ns(c"Hold Hyper with each key. Choosing a key that is in use swaps the two."),0)
+    let reset = pushButton(ns(c"Reset All"),134)
+    let _ = Mac.rect(reset,Mac.sel(c"setFrame:"),rowBox(500.0,482.0,110.0,28.0))
+    let _ = send(view,c"addSubview:",reset)
+    view
 }
 
 test "choosing a used key swaps the two and never leaves a clash" {

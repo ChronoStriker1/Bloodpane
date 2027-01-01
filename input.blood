@@ -2,14 +2,63 @@ namespace bloodpane
 
 priv fn flag(k:std.ffi.CStr) -> bool needs { Mac } { get(send(state(),c"objectForKey:",ns(k)),c"boolValue") != 0 }
 priv fn setFlag(k:std.ffi.CStr,v:bool) needs { Mac } { put(state(),ns(k),num(if v { 1 } else { 0 })) }
+priv fn handleThumb(kind:u32,e:u64) -> u64 needs { Mac } {
+    let held = flag(c"BPThumb")
+    let button = Mac.field(e,3).to_u64()
+    if kind == 27 {
+        let drag = count(state(),c"BPDrag")
+        if drag != 0 {
+            Mac.retype(e,if drag == 3 { 7 } else { 6 })
+            let _ = send(queue(),c"addObject:",send(Mac.cls(c"NSEvent"),c"eventWithCGEvent:",e))
+            return 0
+        }
+        if held && button == count(state(),c"BPThumbButton") { Mac.retype(e,5) }
+        return e
+    }
+    if kind == 25 {
+        let choice = preference(124)
+        if choice == 0 || button != choice+2 || flag(c"BPMapOpen") { return e }
+        setFlag(c"BPThumb",true)
+        setFlag(c"BPThumbUsed",false)
+        setFlag(c"BPHeld",true)
+        put(state(),ns(c"BPThumbButton"),num(button))
+        put(state(),ns(c"BPThumbAt"),Mac.real(Mac.cls(c"NSNumber"),Mac.sel(c"numberWithDouble:"),Mac.time()))
+        post(110)
+        return 0
+    }
+    if !held || button != count(state(),c"BPThumbButton") { return e }
+    setFlag(c"BPThumb",false)
+    setFlag(c"BPHeld",(Mac.flags(e) & 0x1e0000) == 0x1e0000)
+    post(111)
+    if !flag(c"BPThumbUsed") && Mac.time()-Mac.scalar(field(state(),c"BPThumbAt"),Mac.sel(c"doubleValue"))<0.27 {
+        for step in [25u32,26] {
+            let click = Mac.mouse(0,step,Mac.point(e),button.to_u32())
+            if click == 0 { continue }
+            Mac.mark(click,42,0xb100d)
+            Mac.mark(click,1,1)
+            Mac.setFlags(click,Mac.flags(e))
+            Mac.emit(1,click)
+            Mac.release(click)
+        }
+    }
+    0
+}
 priv fn handleInput(kind:u32,e:u64) -> u64 needs { Mac } {
     if kind > 100 {
         let tap = get(send(state(),c"objectForKey:",ns(c"BPTap")),c"unsignedLongLongValue")
         if tap != 0 { Mac.enable(tap,true) }
+        setFlag(c"BPThumb",false)
         return e
     }
-    if flag(c"BPPaused") { return e }
-    let hyper = (Mac.flags(e) & 0x1e0000) == 0x1e0000
+    if Mac.field(e,42) == 0xb100d { return e }
+    if flag(c"BPPaused") {
+        if flag(c"BPThumb") { setFlag(c"BPThumb",false) }
+        return e
+    }
+    if kind>=25 && kind<=27 { return handleThumb(kind,e) }
+    let thumb = flag(c"BPThumb")
+    if thumb && (kind == 1 || kind == 3 || kind == 10 || kind == 22) { setFlag(c"BPThumbUsed",true) }
+    let hyper = thumb || (Mac.flags(e) & 0x1e0000) == 0x1e0000
     if kind == 12 {
         if hyper != flag(c"BPHeld") {
             setFlag(c"BPHeld",hyper)
@@ -46,8 +95,9 @@ priv fn handleInput(kind:u32,e:u64) -> u64 needs { Mac } {
         if kind == 11 && (Mac.flags(e) & 0x100000) != 0 { post(112) }
     }
     if kind == 22 && hyper {
-        let h = Mac.field(e,97)
-        let v = Mac.field(e,96)
+        let way = if disabled(c"ReverseScroll") { -1 } else { 1 }
+        let h = Mac.field(e,97)*way
+        let v = Mac.field(e,96)*way
         if Mac.field(e,88) != 0 && v != 0 && v*v>=h*h {
             post((10000+std.num.clamp(v,-4096,4096)).to_u64())
         } else if Mac.field(e,123) == 0 {
@@ -56,7 +106,7 @@ priv fn handleInput(kind:u32,e:u64) -> u64 needs { Mac } {
         return 0
     }
     if (kind == 1 || kind == 3) && hyper {
-        setFlag(c"BPDrag",true)
+        put(state(),ns(c"BPDrag"),num(kind.to_u64()))
         let _ = send(queue(),c"addObject:",send(Mac.cls(c"NSEvent"),c"eventWithCGEvent:",e))
         return 0
     }
@@ -66,7 +116,7 @@ priv fn handleInput(kind:u32,e:u64) -> u64 needs { Mac } {
         return 0
     }
     if kind == 2 { post(112) }
-    if kind == 29 {
+    if kind == 29 && (hyper || fingers() != 0) {
         let event = send(Mac.cls(c"NSEvent"),c"eventWithCGEvent:",e)
         if event != 0 { let _ = send(queue(),c"addObject:",event) }
     }
@@ -83,7 +133,7 @@ pub fn input(_proxy:u64,kind:u32,e:u64,_context:u64) -> u64 {
     }
 }
 priv fn listen() -> u64 needs { Mac } {
-    let tap = Mac.tap(1,0,0,0x20401cde,Mac.symbol(-2,c"bp_input"),0)
+    let tap = Mac.tap(1,0,0,0x2e401cde,Mac.symbol(-2,c"bp_input"),0)
     if tap != 0 {
         let src = Mac.source(0,tap,0)
         Mac.add(Mac.mainLoop(),src,ns(c"kCFRunLoopDefaultMode"))
@@ -93,12 +143,23 @@ priv fn listen() -> u64 needs { Mac } {
     }
     tap
 }
+priv fn fingers() -> u64 needs { Mac } { [0u64,3,4][preference(123)] }
+priv fn swipe(dx:f64,dy:f64,reverse:bool) -> u64 {
+    if dx*dx>dy*dy { return if (dx<0.0) != reverse { 37 } else { 4 } }
+    if (dy>0.0) != reverse { 38 } else { 40 }
+}
+test "a swipe pulls the row along with the fingers unless reversed" {
+    assert swipe(-0.1,0.02,false) == 37 && swipe(0.1,0.02,false) == 4
+    assert swipe(0.01,0.1,false) == 38 && swipe(0.01,-0.1,false) == 40
+    assert swipe(-0.1,0.02,true) == 4 && swipe(0.01,0.1,true) == 40
+}
 priv struct Gesture {
     drag:u64, origin:Point, frame:Box, touches:bool, pinch:f64, last:f64
 }
 priv fn gesture(mut d:Desktop,mut g:Gesture,event:u64) -> u64 needs { Mac } {
     let kind = get(event,c"type")
-    if kind == 30 && flag(c"BPHeld") {
+    if kind == 30 && flag(c"BPHeld") && !disabled(c"NoPinch") {
+        setFlag(c"BPThumbUsed",true)
         g.pinch += Mac.scalar(event,Mac.sel(c"magnification"))
         if g.pinch>0.08 || g.pinch< -0.08 {
             let grow = g.pinch>0.0
@@ -108,12 +169,13 @@ priv fn gesture(mut d:Desktop,mut g:Gesture,event:u64) -> u64 needs { Mac } {
     }
     if kind >= 18 {
         let touches = get(Mac.pair(event,Mac.sel(c"touchesMatchingPhase:inView:"),7,0),c"allObjects")
-        if get(touches,c"count") != 3 { g.touches = false; return 0 }
+        let need = fingers()
+        if need == 0 || get(touches,c"count") != need { g.touches = false; return 0 }
         let p = Point { x:0.0,y:0.0 }
-        for i in 0u64..3 {
+        for i in 0..need {
             let t = Mac.position(send(touches,c"objectAtIndex:",i),Mac.sel(c"normalizedPosition"))
-            p.x += t.x/3.0
-            p.y += t.y/3.0
+            p.x += t.x/need.to_f64()
+            p.y += t.y/need.to_f64()
         }
         if !g.touches { g.origin = p; g.touches = true }
         let dx = p.x-g.origin.x
@@ -121,8 +183,7 @@ priv fn gesture(mut d:Desktop,mut g:Gesture,event:u64) -> u64 needs { Mac } {
         if (dx*dx+dy*dy)>0.007225 && Mac.time()-g.last>0.28 {
             g.origin = p
             g.last = Mac.time()
-            if dx*dx > dy*dy { return if dx<0.0 { 37 } else { 4 } }
-            return if dy>0.0 { 38 } else { 40 }
+            return swipe(dx,dy,disabled(c"ReverseSwipe"))
         }
         return 0
     }

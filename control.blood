@@ -74,7 +74,7 @@ priv fn actions() -> u64 needs { Mac } {
         [ns(c"toggle_carousel"),8],[ns(c"toggle_float"),9],[ns(c"toggle_app_float"),35],
         [ns(c"previous_display"),33],[ns(c"next_display"),30],[ns(c"send_previous"),43],[ns(c"send_next"),47],
         [ns(c"toggle_live_background"),106],[ns(c"toggle_default_carousel"),131],[ns(c"open_settings"),108],[ns(c"request_accessibility"),103],[ns(c"quit"),104],
-        [ns(c"toggle_glass"),5],[ns(c"toggle_guide"),102],[ns(c"toggle_pause"),100],[ns(c"restore"),53],[ns(c"undo"),51],[ns(c"overview"),49],[ns(c"previous_window"),41],[ns(c"reset_shortcuts"),134],[ns(c"open_shortcuts"),136],[ns(c"toggle_open_at_login"),132]
+        [ns(c"toggle_glass"),5],[ns(c"toggle_guide"),102],[ns(c"toggle_pause"),100],[ns(c"restore"),53],[ns(c"undo"),51],[ns(c"overview"),49],[ns(c"previous_window"),41],[ns(c"reset_shortcuts"),134],[ns(c"open_shortcuts"),136],[ns(c"toggle_pinch"),141],[ns(c"toggle_reverse_scroll"),142],[ns(c"toggle_reverse_swipe"),143],[ns(c"toggle_open_at_login"),132]
     ] { put(keys,pair[0],num(pair[1])) }
     keys
 }
@@ -85,6 +85,16 @@ priv fn preferenceTool(tag:u64) -> u64 needs { Mac } {
     if tag == 121 { return ns(c"set_animation_duration") }
     ns(c"set_scroll_sensitivity")
 }
+priv fn choiceTool(tag:u64) -> u64 needs { Mac } { if tag == 123 { ns(c"set_swipe_gesture") } else { ns(c"set_mouse_hyper") } }
+priv fn choiceArgument(tag:u64) -> u64 needs { Mac } { if tag == 123 { ns(c"fingers") } else { ns(c"button") } }
+priv fn choiceNames(tag:u64) -> u64 needs { Mac } {
+    let names = array()
+    let _ = send(names,c"addObject:",ns(c"off"))
+    let _ = send(names,c"addObject:",if tag == 123 { ns(c"three") } else { ns(c"back") })
+    let _ = send(names,c"addObject:",if tag == 123 { ns(c"four") } else { ns(c"forward") })
+    names
+}
+priv fn choiceName(tag:u64) -> u64 needs { Mac } { send(choiceNames(tag),c"objectAtIndex:",preference(tag)) }
 priv fn preferenceArgument(tag:u64) -> u64 needs { Mac } { if tag == 121 { ns(c"milliseconds") } else { ns(c"percent") } }
 
 priv fn jsonText(info:u64) -> u64 needs { Mac } { Mac.auto(Mac.pair(get(Mac.cls(c"NSString"),c"alloc"),Mac.sel(c"initWithData:encoding:"),encode(info),4)) }
@@ -109,6 +119,11 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         put(info,ns(c"defaultCarousel"),boolean(disabled(c"StartCarousel")))
         put(info,ns(c"animationMilliseconds"),num(preference(121)))
         put(info,ns(c"scrollSensitivityPercent"),num(preference(122)))
+        put(info,ns(c"swipeFingers"),choiceName(123))
+        put(info,ns(c"mouseHyper"),choiceName(124))
+        put(info,ns(c"pinch"),boolean(!disabled(c"NoPinch")))
+        put(info,ns(c"reverseScroll"),boolean(disabled(c"ReverseScroll")))
+        put(info,ns(c"reverseSwipe"),boolean(disabled(c"ReverseSwipe")))
         put(info,ns(c"openAtLogin"),boolean(loginStatus() == 1))
         put(info,ns(c"overview"),boolean(flag(c"BPMapOpen")))
         put(info,ns(c"liveBackground"),boolean(flag(c"BPLive")))
@@ -128,6 +143,13 @@ priv fn control(params:u64) -> u64 needs { Mac } {
             }
         }
         return toolResult(ns(c"Value is outside the range or step in this tool's schema"),true)
+    }
+    for tag in [123u64,124] {
+        if send(choiceTool(tag),c"isEqual:",name) == 0 || get(args,c"count") != 1 { continue }
+        let i = send(choiceNames(tag),c"indexOfObject:",send(args,c"objectForKey:",choiceArgument(tag)))
+        if i>2 { return toolResult(ns(c"Choose one of the values in this tool's schema"),true) }
+        setPreference(tag,i)
+        return toolResult(choiceName(tag),false)
     }
     if equal(name,c"remove_floating_app") && get(args,c"count") == 1 {
         let rule = field(args,c"rule")
@@ -171,7 +193,7 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         if key == 0 { return toolResult(ns(c"Expected a tiled window ID from layout"),true) }
     }
     if key == 0 { return toolResult(ns(c"Unknown tool or invalid arguments"),true) }
-    if key != 100 && key != 5 && key != 102 && key != 103 && key != 104 && key != 106 && key != 108 && key != 131 && key != 132 && key != 53 && key != 134 && key != 136 && (get(field(info,c"paused"),c"boolValue") != 0 || !Mac.trust()) {
+    if key != 100 && key != 5 && key != 102 && key != 103 && key != 104 && key != 106 && key != 108 && key != 131 && key != 132 && key != 53 && key != 134 && key != 136 && !(key>=141 && key<=143) && (get(field(info,c"paused"),c"boolValue") != 0 || !Mac.trust()) {
         return toolResult(ns(c"Bloodpane is paused or lacks Accessibility access"),true)
     }
     post(key)
