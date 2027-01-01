@@ -1,6 +1,7 @@
 namespace bloodpane
 
 priv extern service Mac {
+    fn observe(o:u64,sel:u64,target:u64,action:u64,name:u64,object:u64) = "objc_msgSend";
     fn copy(@ptr mut out:[u64],source:u64,size:u64) -> u64 = "memcpy";
     fn wake(cls:u64,sel:u64,kind:u64,move point:Point,flags:u64,time:f64,number:i64,context:u64,subtype:i16,a:i64,b:i64) -> u64 = "objc_msgSend";
     fn dictionaryRect(dict:u64,mut b:Box) -> bool = "CGRectMakeWithDictionaryRepresentation";
@@ -63,6 +64,18 @@ priv fn put(o:u64,k:u64,v:u64) needs { Mac } { let _ = Mac.pair(o,Mac.sel(c"setO
 priv fn state() -> u64 needs { Mac } { get(get(Mac.cls(c"NSThread"),c"mainThread"),c"threadDictionary") }
 priv fn queue() -> u64 needs { Mac } { send(state(),c"objectForKey:",ns(c"BPQueue")) }
 priv fn post(k:u64) needs { Mac } { let _ = send(queue(),c"addObject:",num(k)) }
+
+priv fn wake() needs { Mac } {
+    let _ = Mac.pair(app(),Mac.sel(c"postEvent:atStart:"),send(state(),c"objectForKey:",ns(c"BPWake")),0)
+}
+
+@export("bp_change")
+pub fn changed(_sender:u64,_action:u64,_note:u64) {
+    provide { Mac } {
+        post(112)
+        wake()
+    }
+}
 
 @export("bp_handle")
 pub fn handle(_sender:u64,_action:u64,item:u64) {
@@ -136,6 +149,12 @@ pub fn main() -> i32 {
         let _ = get(application,c"finishLaunching")
         let wake = Mac.wake(Mac.cls(c"NSEvent"),Mac.sel(c"otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),15,Point { x:0.0,y:0.0 },0,0.0,0,0,0,0,0)
         put(state(),ns(c"BPWake"),wake)
+        let action = Mac.sel(c"bloodpaneChanged:")
+        assert Mac.method(Mac.cls(c"NSApplication"),action,Mac.symbol(-2,c"bp_change"),c"v@:@")
+        let center = get(workspace(),c"notificationCenter")
+        for name in [ns(c"NSWorkspaceDidActivateApplicationNotification"),ns(c"NSWorkspaceActiveSpaceDidChangeNotification"),ns(c"NSWorkspaceDidTerminateApplicationNotification")] {
+            Mac.observe(center,Mac.sel(c"addObserver:selector:name:object:"),application,action,name,0)
+        }
         if !Mac.trust() { request() }
         run(menu)
         Mac.drain(pool)
@@ -244,6 +263,7 @@ priv fn run(menu:u64) needs { Mac } {
                 }
                 if changed { releaseAll(mut d) }
                 if scan(mut d) {
+                    hideFrom(0)
                     arrange(mut d)
                     motion = Mac.time()
                     updateMenu(menu,d)
@@ -290,7 +310,15 @@ priv fn run(menu:u64) needs { Mac } {
                 k = if k == 114 { 4 } else if k == 115 { 37 } else if k == 116 { 16 } else { 31 }
             }
             if idle { idle = false; let _ = scan(mut d) }
+            if motion>0.0 {
+                let progress = std.num.clamp((Mac.time()-motion)/0.21,0.0,1.0)
+                for n in 0..d.windows.len() {
+                    let b = interpolated(d.windows[n].start,d.windows[n].target,progress)
+                    d.windows[n].target = b
+                }
+            }
             dispatch(mut d,k)
+            hideFrom(0)
             arrange(mut d)
             motion = Mac.time()
             activate = k != 9 && k != 35 && k<119

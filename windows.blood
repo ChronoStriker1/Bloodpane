@@ -1,6 +1,5 @@
 namespace bloodpane
 
-@derive(Copy)
 priv struct Window {
     id:u64, ax:u64, owner:u64, app:u64, screen:u64, original:Box, start:Box, target:Box, floating:bool
 }
@@ -95,10 +94,13 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
             let _ = send(ids,c"addObject:",send(item,c"objectForKey:",ns(c"kCGWindowNumber")))
         }
     }
+    let previous = send(state(),c"objectForKey:",ns(c"BPWindowSet"))
+    if !d.windows.is_empty() && focused == d.front && send(ids,c"isEqual:",previous) != 0 { return false }
+    put(state(),ns(c"BPWindowSet"),ids)
     let kept = Vec.new<Window>()
     for w in d.windows {
         if send(ids,c"containsObject:",num(w.id)) != 0 {
-            kept.push(w)
+            kept.push(w.clone())
         } else {
             remove(mut d.strips[w.screen],w.id)
             Mac.release(w.ax)
@@ -180,13 +182,14 @@ priv fn arrange(mut d:Desktop) {
         }
     }
 }
-priv fn paint(d:Desktop,t:f64) needs { Mac } {
+priv fn interpolated(start:Box,end:Box,t:f64) -> Box {
     let a = t*t*(3.0-2.0*t)
+    Box { x:start.x+(end.x-start.x)*a,y:start.y+(end.y-start.y)*a,w:end.w,h:end.h }
+}
+priv fn paint(d:Desktop,t:f64) needs { Mac } {
     for w in d.windows {
         if w.floating { continue }
-        let b = w.target
-        b.x = w.start.x+(b.x-w.start.x)*a
-        b.y = w.start.y+(b.y-w.start.y)*a
+        let b = interpolated(w.start,w.target,t)
         let p = project(b,w.screen,d.screens)
         let q = project(w.start,w.screen,d.screens)
         if t == 1.0 || p.x != q.x || p.y != q.y {
@@ -256,4 +259,13 @@ test "no spill across an extended display" {
     let b = Box { x:-750.0,y:0.0,w:900.0,h:800.0 }
     assert project(b,1,[left,right]).x == 0.0
     assert project(b,0,[left,right]).x == -900.0
+}
+
+test "reverse direction from the current position" {
+    let start = Box { x:150.0,y:33.0,w:900.0,h:800.0 }
+    let end = Box { x:-750.0,y:33.0,w:900.0,h:800.0 }
+    let halfway = interpolated(start,end,0.5)
+    assert halfway.x == -300.0
+    assert interpolated(halfway,start,0.0).x == -300.0
+    assert interpolated(halfway,start,1.0).x == 150.0
 }

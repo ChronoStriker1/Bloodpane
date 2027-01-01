@@ -60,7 +60,7 @@ pub fn input(_proxy:u64,kind:u32,e:u64,_context:u64) -> u64 {
     provide { Mac } {
         let result = handleInput(kind,e)
         if get(queue(),c"count") == 1 {
-            let _ = Mac.pair(app(),Mac.sel(c"postEvent:atStart:"),send(state(),c"objectForKey:",ns(c"BPWake")),0)
+            wake()
         }
         result
     }
