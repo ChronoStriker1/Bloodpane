@@ -556,7 +556,7 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 136 { openSettings(); showSection(2); continue }
             if k == 140 { showSection(get(send(settingsView(),c"viewWithTag:",140),c"selectedSegment")); continue }
             if k>=900 && k<=905 { assistantAction(k); continue }
-            if k>=860 && k<=872 { targetAction(k); continue }
+            if k>=860 && k<=875 { targetAction(k); continue }
             if k>=830 && k<=839 { themeAction(k); continue }
             if (k>=840 && k<=849) || k == 855 { pictureAction(k); continue }
             if k>=799 && k<=809 { automationAction(k); continue }

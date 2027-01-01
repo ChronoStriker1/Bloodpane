@@ -54,7 +54,7 @@ pub fn cardView(sender:u64,_action:u64) {
 priv fn badgeText(item:u64) -> u64 needs { Mac } {
     let text = ns(c"")
     if send(favorites(),c"containsObject:",field(item,c"id")) != 0 { text = ns(c" ★ ") }
-    if equal(field(item,c"state"),c"scene") { text = send(text,c"stringByAppendingString:",if field(item,c"approximateEffects") != 0 { ns(c" Metal · effects approximated ") } else if field(item,c"approximateFire") != 0 { ns(c" Metal · fire approximated ") } else { ns(c" Metal scene ") }) }
+    if equal(field(item,c"state"),c"scene") { text = send(text,c"stringByAppendingString:",if field(item,c"movie") != 0 { ns(c" Video layer only ") } else if field(item,c"partialScene") != 0 { ns(c" Metal · partial scene ") } else if field(item,c"approximateEffects") != 0 { ns(c" Metal · effects approximated ") } else if field(item,c"approximateFire") != 0 { ns(c" Metal · fire approximated ") } else { ns(c" Metal scene ") }) }
     if equal(field(item,c"state"),c"unsupported") { text = send(text,c"stringByAppendingString:",send(send(ns(c" "),c"stringByAppendingString:",get(field(item,c"type"),c"capitalizedString")),c"stringByAppendingString:",ns(c", not playable yet "))) }
     if equal(field(item,c"state"),c"convert") && !exists(convertedPath(item)) { text = send(text,c"stringByAppendingString:",ns(c" Converts first ")) }
     text

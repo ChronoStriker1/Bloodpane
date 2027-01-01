@@ -195,7 +195,7 @@ priv fn choose(item:u64,display:u64) -> u64 needs { Mac } {
     clear(state(),c"BPTrouble")
     if item == 0 { return ns(c"Choose a wallpaper from list_wallpapers") }
     if equal(field(item,c"state"),c"unsupported") { return ns(c"This project uses an unsupported wallpaper format or effect.") }
-    let file = field(item,c"file")
+    let file = playbackFile(item)
     if !exists(file) { return ns(c"The wallpaper is no longer available. Refresh the wallpaper list.") }
     if equal(field(item,c"state"),c"scene") || (equal(field(item,c"state"),c"ready") && playable(file)) { hang(item,display,file); return 0 }
     let out = convertedPath(item)
@@ -299,7 +299,8 @@ priv fn wallpaperInfo() -> u64 needs { Mac } {
 priv fn brief(item:u64) -> u64 needs { Mac } {
     let entry = dict()
     for k in [c"id",c"title",c"type",c"rating",c"tags"] { put(entry,ns(k),field(item,k)) }
-    if equal(field(item,c"state"),c"scene") { put(entry,ns(c"renderer"),ns(c"metal")) }
+    if equal(field(item,c"state"),c"scene") { put(entry,ns(c"renderer"),ns(if field(item,c"movie") != 0 { c"avfoundation" } else { c"metal" })) }
+    if field(item,c"partialScene") != 0 { put(entry,ns(c"partialScene"),boolean(true)) }
     if field(item,c"approximateEffects") != 0 { put(entry,ns(c"approximateEffects"),boolean(true)) }
     if field(item,c"approximateFire") != 0 { put(entry,ns(c"approximateFire"),boolean(true)) }
     put(entry,ns(c"playable"),boolean(!equal(field(item,c"state"),c"unsupported")))

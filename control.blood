@@ -164,7 +164,7 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         let action = read(field(args,c"action"))
         if action == "open" { post(799); wake() }
         if action == "open_themes" { post(860); wake() }
-        if action == "reapply" { targetAction(872) }
+        if action == "reapply" { targetAction(875) }
         if action == "request_wifi" { post(809); wake() }
         let query = action == "list" || action == "open" || action == "request_wifi" || action == "open_themes" || action == "reapply"
         let message = if query { "" } else { editPaperRule(args) }

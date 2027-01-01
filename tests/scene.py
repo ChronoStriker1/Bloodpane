@@ -1,6 +1,7 @@
 import io
 import json
 import random
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -25,7 +26,7 @@ def tex(kind, data, codec=2):
             int(bool(kind)), size if kind else 0, len(data)) + data)
 
 
-def package(effect="shake", png=False, legacy=False, composite=False):
+def package(effect="shake", png=False, legacy=False, composite=False, movie=None):
     image = Image.new("RGB", (320, 180))
     image.putdata([(26, 75, 150) if (x // 20 + y // 20) % 2 else (255, 188, 45)
                    for y in range(180) for x in range(320)])
@@ -71,6 +72,12 @@ def package(effect="shake", png=False, legacy=False, composite=False):
     if effect == "variants":
         files["scene.json"]["objects"].insert(0, {"visible": {"value": False}})
         layer["file"] = "effects/shake/effect.json"
+    if movie is not None:
+        files["materials/board.tex"] = tex(0, movie)
+    if effect == "snow" or movie is not None:
+        files["scene.json"] = {"general": {"orthogonalprojection": {"width": 320, "height": 180}},
+                               "objects": [{"image": "model.json", "origin": "160 90 0", "size": "320 180"},
+                                           {"particle": "particles/presets/snowperspective.json"}]}
     if legacy:
         files["material.json"]["passes"][0]["shader"] = "genericimage2"
         for key in ["materials/board.tex", "materials/mask.tex"]:
@@ -122,10 +129,19 @@ if __name__ == "__main__":
         (sample / "scene.pkg").write_bytes(package("moving", png=True, composite=True))
         motion = subprocess.check_output([binary, "--scene-check", sample / "scene.pkg"], timeout=15)
         assert motion[:921600] != motion[921600:] and motion[665600:665604] == motion[1587200:1587204]
-        for effect in ("clouds", "glitter", "variants", "fluidsimulation", "waterripple"):
+        for effect in ("snow", "clouds", "glitter", "variants", "fluidsimulation", "waterripple"):
             (sample / "scene.pkg").write_bytes(package(effect, png=True, composite=effect == "waterripple"))
             rendered = subprocess.check_output([binary, "--scene-check", sample / "scene.pkg"], timeout=15)
             assert len(rendered) == 1843200 and rendered[:921600] != rendered[921600:], effect
+        if shutil.which("ffmpeg"):
+            video = root / "bars.mp4"
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10",
+                            "-t", "2", "-c:v", "libx264", video], check=True, timeout=15)
+            archive = package("video", movie=video.read_bytes())
+            (sample / "scene.pkg").write_bytes(archive)
+            frames = subprocess.check_output([binary, "--scene-check", sample / "scene.pkg"], timeout=15)
+            assert len(frames) == 1843200 and frames[:921600] != frames[921600:]
+            assert (sample / "scene.pkg").read_bytes() == archive
         data = package(legacy=True)
         rng = random.Random(61082)
         for n in range(160):

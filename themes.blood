@@ -1,13 +1,13 @@
 namespace bloodpane
 
 priv fn themeKey(i:u64) -> std.ffi.CStr {
-    [c"macOSAccent",c"ardiaTheme",c"terminalTheme",c"zellijTheme",c"sharedPalette",c"t3Theme",c"hermesTheme",c"tmuxTheme",c"legcordTheme",c"braveTheme",c"chromiumTheme"][i]
+    [c"macOSAccent",c"ardiaTheme",c"terminalTheme",c"zellijTheme",c"sharedPalette",c"t3Theme",c"hermesTheme",c"tmuxTheme",c"legcordTheme",c"braveTheme",c"chromiumTheme",c"zedTheme",c"sketchyTheme",c"paneruTheme"][i]
 }
 priv fn themeLabel(i:u64) -> std.ffi.CStr {
-    [c"macOS accent and highlight",c"Ardia · default profile",c"Ghostty and cmux",c"Zellij",c"Shared wal palette",c"T3 Code",c"Hermes CLI",c"tmux",c"Legcord",c"Brave · policy helper",c"Helium and Brave manifests"][i]
+    [c"macOS accent and highlight",c"Ardia · default profile",c"Ghostty and cmux",c"Zellij",c"Shared wal palette",c"T3 Code",c"Hermes CLI",c"tmux",c"Legcord",c"Brave · policy helper",c"Helium and Brave manifests",c"Zed",c"SketchyBar",c"Paneru active border"][i]
 }
 priv fn usesPalette() -> bool needs { Mac } {
-    for i in 0..11 { if disabled(themeKey(i)) { return true } }
+    for i in 0..14 { if disabled(themeKey(i)) { return true } }
     disabled(c"WallpaperAccent")
 }
 priv fn hexColor(rgb:u64) -> str needs { Mac } {
@@ -66,7 +66,7 @@ priv fn publishPalette(colors:u64) -> str needs { Mac } {
     if send(wal,c"isEqual:",previous) == 0 {
         if Mac.pair(encode(wal),Mac.sel(c"writeToFile:atomically:"),file,1)%256 == 0 { return "Palette write failed" }
     }
-    if !shellColors(entries,special) { return "JSON saved · check colors.sh" }
+    if !shellColors(entries,special) || !shellExports(colors) { return "JSON saved · check colors.sh" }
     "Published 16 colors"
 }
 priv fn terminalTheme(colors:u64,zellij:bool) -> str needs { Mac } {
@@ -114,10 +114,10 @@ priv fn terminalTheme(colors:u64,zellij:bool) -> str needs { Mac } {
 priv fn syncTargets() needs { Mac } {
     let view = field(state(),c"BPTargetView")
     if view == 0 { return }
-    for i in 0..11 {
+    for i in 0..14 {
         let _ = send(send(view,c"viewWithTag:",861+i),c"setState:",if disabled(themeKey(i)) { 1 } else { 0 })
         let status = field(field(state(),c"BPThemeStatus"),themeKey(i))
-        let _ = send(send(view,c"viewWithTag:",891+i),c"setStringValue:",if !disabled(themeKey(i)) { ns(c"Off") } else if status == 0 { ns(c"Waiting for a palette") } else { status })
+        let _ = send(send(view,c"viewWithTag:",930+i),c"setStringValue:",if !disabled(themeKey(i)) { ns(c"Off") } else if status == 0 { ns(c"Waiting for a palette") } else { status })
     }
 }
 priv fn applyTargets() needs { Mac } {
@@ -126,7 +126,7 @@ priv fn applyTargets() needs { Mac } {
     let status = dict()
     let prior = field(state(),c"BPThemeStatus")
     if colors != 0 {
-        for i in 0..11 {
+        for i in 0..14 {
             let key = themeKey(i)
             if !disabled(key) { continue }
             if (i<2 || i>=5) && field(prior,key) != 0 && field(state(),c"BPThemeColors") == colors {
@@ -174,15 +174,15 @@ priv fn targetAction(k:u64) needs { Mac } {
             let view = section()
             put(state(),ns(c"BPTargetView"),view)
             noteRow(view,44.0,ns(c"Follow the primary wallpaper. Turning a target off leaves its last colors in place."),0)
-            for i in 0..11 {
-                let top = 72.0+i.to_f64()*37.0
+            for i in 0..14 {
+                let top = 72.0+i.to_f64()*30.0
                 switchRow(view,top,ns(themeLabel(i)),861+i)
                 let status = textLabel(ns(c""),rowBox(top,244.0,285.0,18.0))
-                let _ = send(status,c"setTag:",891+i)
+                let _ = send(status,c"setTag:",930+i)
                 let _ = send(view,c"addSubview:",status)
             }
             editorButton(view,900,ns(c"Ask AI or Scan Apps…"),495.0,28.0,199.0)
-            editorButton(view,872,ns(c"Apply Again"),495.0,425.0,165.0)
+            editorButton(view,875,ns(c"Apply Again"),495.0,425.0,165.0)
             window = settingsWindow(ns(c"Wallpaper Themes"),view,Box { x:0.0,y:0.0,w:settingsWidth(),h:settingsHeight() })
             put(state(),ns(c"BPTargetWindow"),window)
         }
@@ -190,7 +190,7 @@ priv fn targetAction(k:u64) needs { Mac } {
         present(window)
         return
     }
-    if k == 872 { clear(state(),c"BPThemeColors"); clear(state(),c"BPAccentID") }
+    if k == 875 { clear(state(),c"BPThemeColors"); clear(state(),c"BPAccentID") }
     else { toggle(themeKey(k-861)) }
     updatePapers()
 }

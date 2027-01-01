@@ -114,6 +114,11 @@ priv fn axis(values:u64,i:u64) -> f64 needs { Mac } {
 priv fn sceneProject(path:u64) -> u64 needs { Mac } {
     let archive = sceneFiles(path)
     let scene = decode(assetData(archive,ns(c"scene.json"),1048576))
+    let standard = standardScene(archive,scene)
+    if standard != 0 { return standard }
+    partialScene(archive,scene)
+}
+priv fn standardScene(archive:u64,scene:u64) -> u64 needs { Mac } {
     let source = listOrEmpty(field(scene,c"objects"))
     let objects = array()
     for i in 0..get(source,c"count") {
@@ -341,16 +346,21 @@ priv fn planeMap(tex:u64) -> u64 needs { Mac } {
 priv fn prepareScene(path:u64) -> u64 needs { Mac } {
     let project = sceneProject(path)
     if project == 0 || graphics() == 0 { return 0 }
+    if field(project,c"movie") != 0 { return 0 }
     let image = planeMap(field(project,c"image"))
     if image == 0 { return 0 }
     let reel = dict()
+    if field(project,c"canvas") != 0 {
+        put(reel,ns(c"canvas"),field(project,c"canvas"))
+        put(reel,ns(c"animated"),boolean(true))
+    }
     let layers = field(project,c"layers")
     let maps = array()
     let args = array()
     for i in 0..get(layers,c"count") {
         let layer = send(layers,c"objectAtIndex:",i)
         if field(layer,c"overlay") != 0 {
-            let overlay = planeMap(field(layer,c"overlay"))
+            let overlay = if field(layer,c"overlay") == field(project,c"image") { image } else { planeMap(field(layer,c"overlay")) }
             if overlay == 0 { return 0 }
             let _ = send(maps,c"addObject:",overlay)
             let _ = send(args,c"addObjectsFromArray:",field(layer,c"params"))
@@ -404,6 +414,7 @@ priv fn drawScene(reel:u64,output:u64,fit:u64,time:u64) -> u64 needs { Mac } {
     let args = [0u64;82]
     args[0] = time
     args[1] = if equal(fit,c"fit") { 1 } else if equal(fit,c"stretch") { 2 } else { 0 }
+    args[1] += count(reel,c"canvas")*4
     let values = field(reel,c"args")
     for i in 0..get(values,c"count") { args[i+2] = get(send(values,c"objectAtIndex:",i),c"unsignedLongLongValue") }
     Mac.params(encoder,Mac.sel(c"setBytes:length:atIndex:"),args,656,0)
@@ -413,7 +424,11 @@ priv fn drawScene(reel:u64,output:u64,fit:u64,time:u64) -> u64 needs { Mac } {
 }
 priv fn checkScene(path:u64) -> i32 needs { Mac } {
     let reel = prepareScene(path)
-    if reel == 0 { return 2 }
+    if reel == 0 {
+        let key = field(sceneProject(path),c"movie")
+        if key != 0 { return checkMovie(path,key) }
+        return 2
+    }
     let output = gpuTexture(640,360,80)
     if output == 0 { return 3 }
     let pixels = send(Mac.cls(c"NSMutableData"),c"dataWithLength:",921600)

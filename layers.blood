@@ -1,0 +1,136 @@
+namespace bloodpane
+
+priv fn partialScene(archive:u64,scene:u64) -> u64 needs { Mac } {
+    let projection = field(field(scene,c"general"),c"orthogonalprojection")
+    for k in [c"width",c"height"] { if send(field(projection,k),c"isKindOfClass:",Mac.cls(c"NSNumber")) == 0 { return 0 } }
+    let w = count(projection,c"width")
+    let h = count(projection,c"height")
+    let objects = listOrEmpty(field(scene,c"objects"))
+    if w == 0 || h == 0 || w>8192 || h>8192 || get(objects,c"count")>128 { return 0 }
+    let result = dict()
+    let layers = array()
+    let pixels = 0u64
+    let particles = 0u64
+    let recognized = false
+    for i in 0..get(objects,c"count") {
+        let obj = send(objects,c"objectAtIndex:",i)
+        let visible = field(obj,c"visible")
+        if field(visible,c"value") != 0 { visible = field(visible,c"value") }
+        if send(visible,c"isEqual:",boolean(false)) != 0 { continue }
+        let particle = read(field(obj,c"particle"))
+        if particle != "" {
+            if std.text.contains(particle,"snow") { particles = 1 }
+            else if std.text.contains(particle,"fog") { particles = 2 }
+            else if std.text.contains(particle,"magic") { particles = 3 }
+            else if std.text.contains(particle,"workshop") { particles = 4 }
+            continue
+        }
+        if field(obj,c"parent") != 0 || setting(obj,c"alpha",1000) == 0 { continue }
+        let model = decode(assetData(archive,textIn(obj,c"image"),65536))
+        let mat = decode(assetData(archive,textIn(model,c"material"),65536))
+        let pass = get(listOrEmpty(field(mat,c"passes")),c"firstObject")
+        let stem = read(get(listOrEmpty(field(pass,c"textures")),c"firstObject"))
+        if stem == "" { continue }
+        let key = words("materials/$stem.tex")
+        let data = assetData(archive,key,134217728)
+        let at = mipStart(data)
+        let size = wordAt(data,at+16)
+        if size>32 && at+20+size<=get(data,c"length") && equal(partText(data,at+24,4),c"ftyp") {
+            put(result,ns(c"movie"),key)
+            put(result,ns(c"partial"),boolean(true))
+            return result
+        }
+        let origin = vectorPair(field(obj,c"origin"))
+        let bounds = vectorPair(field(obj,c"size"))
+        if origin == 0 || bounds == 0 || get(layers,c"count")>=16 { continue }
+        let scale = vectorPair(field(obj,c"scale"))
+        let x = axis(origin,0)/w.to_f64()
+        let y = 1.0-axis(origin,1)/h.to_f64()
+        let width = axis(bounds,0)*(if scale == 0 { 1.0 } else { axis(scale,0) })/w.to_f64()
+        let height = axis(bounds,1)*(if scale == 0 { 1.0 } else { axis(scale,1) })/h.to_f64()
+        if width<0.001 || height<0.001 || width>50.0 || height>50.0 || x< -50.0 || x>50.0 || y< -50.0 || y>50.0 { continue }
+        let tex = planeTexture(archive,obj)
+        if tex == 0 { continue }
+        pixels += wordAt(tex,mipStart(tex))*wordAt(tex,mipStart(tex)+4)
+        if pixels>100000000 { return 0 }
+        let effects = listOrEmpty(field(obj,c"effects"))
+        let flags = 0u64
+        for j in 0..get(effects,c"count") {
+            let effect = send(effects,c"objectAtIndex:",j)
+            if send(field(effect,c"visible"),c"isEqual:",boolean(false)) != 0 { continue }
+            let file = read(field(effect,c"file"))
+            for name in ["shake","spin","pulse","twirl","blur","iris","foliagesway","lightshafts","swing","filmgrain","vhs","shine","waterripple","opacity"] {
+                if file == "effects/$name/effect.json" {
+                    recognized = true
+                    if name == "spin" { flags = flags|2 }
+                    else if name == "pulse" || name == "opacity" { flags = flags|4 }
+                    else if name == "twirl" { flags = flags|8 }
+                    else if name == "blur" { flags = flags|16 }
+                    else if name == "lightshafts" || name == "shine" { flags = flags|32 }
+                    else if name == "filmgrain" || name == "vhs" { flags = flags|64 }
+                    else if name == "waterripple" { flags = flags|128 }
+                    else { flags = flags|1 }
+                }
+            }
+        }
+        let layer = dict()
+        let params = array()
+        let alpha = std.num.min(setting(obj,c"alpha",1000),1000)
+        let _ = send(params,c"addObject:",num(2000+alpha+flags*1024))
+        for value in [x+100.0,y+100.0,width,height] { let _ = send(params,c"addObject:",num((value*1000000.0+0.5).to_u64())) }
+        put(layer,ns(c"params"),params)
+        put(layer,ns(c"overlay"),tex)
+        let _ = send(layers,c"addObject:",layer)
+    }
+    if get(layers,c"count") == 0 || (!recognized && particles == 0) { return 0 }
+    put(result,ns(c"partial"),boolean(true))
+    put(result,ns(c"canvas"),num(w+h*10000+particles*100000000))
+    put(result,ns(c"layers"),layers)
+    put(result,ns(c"image"),field(get(layers,c"firstObject"),c"overlay"))
+    result
+}
+priv fn playbackFile(item:u64) -> u64 needs { Mac } {
+    let key = field(item,c"movie")
+    let path = field(item,c"file")
+    if key == 0 { return path }
+    let folder = support(c"Bloodpane/Converted")
+    let out = convertedPath(item)
+    if out == 0 { return 0 }
+    let facts = Mac.pair(files(),Mac.sel(c"attributesOfItemAtPath:error:"),path,0)
+    let cached = Mac.pair(files(),Mac.sel(c"attributesOfItemAtPath:error:"),out,0)
+    if facts == 0 { return 0 }
+    if cached != 0 && send(field(cached,c"NSFileModificationDate"),c"compare:",field(facts,c"NSFileModificationDate")) != 0xffffffffffffffff && playable(out) { return out }
+    let movie = movieData(path,key)
+    let _ = Mac.four(files(),Mac.sel(c"createDirectoryAtPath:withIntermediateDirectories:attributes:error:"),folder,1,0,0)
+    if Mac.pair(movie,Mac.sel(c"writeToFile:atomically:"),out,1)%256 == 0 || !playable(out) { return 0 }
+    out
+}
+priv fn movieData(path:u64,key:u64) -> u64 needs { Mac } {
+    let data = assetData(sceneFiles(path),key,134217728)
+    let at = mipStart(data)
+    if !equal(partText(data,at+24,4),c"ftyp") { return 0 }
+    sectionData(data,at+20,wordAt(data,at+16))
+}
+priv fn checkMovie(path:u64,key:u64) -> i32 needs { Mac } {
+    let tmp = get(get(files(),c"temporaryDirectory"),c"path")
+    let out = joined(tmp,send(get(get(Mac.cls(c"NSUUID"),c"UUID"),c"UUIDString"),c"stringByAppendingString:",ns(c".mp4")))
+    if Mac.pair(movieData(path,key),Mac.sel(c"writeToFile:atomically:"),out,1)%256 == 0 { return 2 }
+    defer Mac.pair(files(),Mac.sel(c"removeItemAtPath:error:"),out,0)
+    if !playable(out) { return 3 }
+    let asset = send(Mac.cls(c"AVURLAsset"),c"assetWithURL:",send(Mac.cls(c"NSURL"),c"fileURLWithPath:",out))
+    let maker = send(Mac.cls(c"AVAssetImageGenerator"),c"assetImageGeneratorWithAsset:",asset)
+    for selector in [c"setRequestedTimeToleranceBefore:",c"setRequestedTimeToleranceAfter:"] { Mac.interval(maker,Mac.sel(selector),Moment { value:0,scale:1,flags:1,epoch:0 }) }
+    let pixels = send(Mac.cls(c"NSMutableData"),c"dataWithLength:",921600)
+    let space = get(get(Mac.cls(c"NSColorSpace"),c"sRGBColorSpace"),c"CGColorSpace")
+    let ctx = Mac.bitmap(get(pixels,c"mutableBytes"),640,360,8,2560,space,8194)
+    if ctx == 0 { return 3 }
+    defer Mac.release(ctx)
+    for n in [0i64,1] {
+        let image = Mac.grab(maker,Mac.sel(c"copyCGImageAtTime:actualTime:error:"),Moment { value:n,scale:1,flags:1,epoch:0 },0,0)
+        if image == 0 { return 4 }
+        Mac.drawImage(ctx,Box { x:0.0,y:0.0,w:640.0,h:360.0 },image)
+        Mac.release(image)
+        let _ = send(get(Mac.cls(c"NSFileHandle"),c"fileHandleWithStandardOutput"),c"writeData:",pixels)
+    }
+    0
+}

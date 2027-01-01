@@ -6,7 +6,7 @@ import FoundationModels
 enum Setting {
     case opacity, columnWidth, animationMilliseconds, scrollSensitivity, wallpaperVolume
     case macOSAccent, ardiaTheme, terminalTheme, zellijTheme, sharedPalette, t3CodeTheme
-    case hermesTheme, tmuxTheme, legcordTheme, braveTheme, chromiumTheme
+    case hermesTheme, tmuxTheme, legcordTheme, braveTheme, chromiumTheme, zedTheme, sketchyTheme, paneruTheme
     case battery, fullscreen, accent, sceneFPS, guideAccent, pickerAccent, overviewAccent
 }
 
@@ -40,7 +40,7 @@ struct Assistant {
         """)
         do {
             let request = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
-            let apps = ["t3 code":"t3Theme", "ghostty":"terminalTheme", "cmux":"terminalTheme", "tmux":"tmuxTheme", "legcord":"legcordTheme", "brave":"braveTheme", "ardia":"ardiaTheme", "zellij":"zellijTheme", "hermes":"hermesTheme", "helium":"chromiumTheme", "vs code":"sharedPalette", "visual studio code":"sharedPalette", "macos":"macOSAccent"]
+            let apps = ["zed":"zedTheme", "sketchybar":"sketchyTheme", "paneru":"paneruTheme", "t3 code":"t3Theme", "ghostty":"terminalTheme", "cmux":"terminalTheme", "tmux":"tmuxTheme", "legcord":"legcordTheme", "brave":"braveTheme", "ardia":"ardiaTheme", "zellij":"zellijTheme", "hermes":"hermesTheme", "helium":"chromiumTheme", "vs code":"sharedPalette", "visual studio code":"sharedPalette", "macos":"macOSAccent"]
             let named = Set(apps.compactMap { request.localizedCaseInsensitiveContains($0.key) ? $0.value : nil })
             let reply = try await session.respond(to: request, generating: Proposal.self, options: .init(samplingMode: .greedy))
             var result: [String: Int] = [:]

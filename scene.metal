@@ -28,12 +28,54 @@ kernel void wallpaper(texture2d<float> image [[texture(0)]],
     constexpr sampler linearFilter(coord::normalized, address::clamp_to_edge, filter::linear);
     float2 size(output.get_width(), output.get_height());
     float2 uv = (float2(p) + 0.5f) / size - 0.5f;
-    float2 scale = size / float2(image.get_width(), image.get_height());
-    if (args[1] == 0) uv *= scale / max(scale.x,scale.y);
-    if (args[1] == 1) uv *= scale / min(scale.x,scale.y);
+    ulong canvas = args[1]/4;
+    float2 scale = size / (canvas ? float2(canvas%10000,canvas/10000%10000) : float2(image.get_width(), image.get_height()));
+    if (args[1]%4 == 0) uv *= scale / max(scale.x,scale.y);
+    if (args[1]%4 == 1) uv *= scale / min(scale.x,scale.y);
     uv += 0.5f;
     if (any(uv < 0) || any(uv > 1)) {
         output.write(float4(0,0,0,1),p);
+        return;
+    }
+    if (canvas) {
+        float t = float(args[0])*0.001f;
+        float3 rgb = 0;
+        for (int i=0; i<16; i++) {
+            constant ulong *layer = args+2+5*i;
+            if (!layer[0]) break;
+            uint flags = uint(layer[0]-2000)/1024;
+            float alpha = float((layer[0]-2000)%1024)*0.001f;
+            float2 center = float2(layer[1],layer[2])*1e-6f-100.f;
+            float2 q = (uv-center)/(float2(layer[3],layer[4])*1e-6f);
+            if (flags&1) q.x += 0.003f*sin(2.f*t+q.y*6.f+i)*smoothstep(-0.5f,0.45f,-q.y);
+            if (flags&10) {
+                float angle = (flags&2) ? t*0.12f : sin(t+i)*0.023f*exp(-dot(q,q)*12.f);
+                q = float2x2(cos(angle),sin(angle),-sin(angle),cos(angle))*q;
+            }
+            if (flags&4) alpha *= 0.8f+0.2f*cos(t*1.9f);
+            if (flags&128) q.y += 0.002f*sin(q.y*192.f+2.f*t+smoke(uv*24.f+t*0.5f)*5.f);
+            q += 0.5f;
+            if (any(q<0) || any(q>1)) continue;
+            float4 color = masks[i].sample(linearFilter,q);
+            if (flags&16) {
+                for (int k=0;k<4;k++) color += masks[i].sample(linearFilter,q+float2(cos(k*1.571f),sin(k*1.571f))*0.002f);
+                color *= 0.2f;
+            }
+            if (flags&32) color.rgb += 0.13f*pow(saturate(sin(uv.x*12.f+uv.y*5.f+t)),8.f);
+            if (flags&64) color.rgb += (grain(float2(p)+floor(t*24.f))-0.5f)*0.075f+0.018f*sin(uv.y*950.f-t);
+            rgb = mix(rgb,color.rgb,color.a*alpha);
+        }
+        uint kind = uint(canvas/100000000);
+        if (kind == 2) rgb += 0.1f*smoke(uv*6.f+float2(t*0.15f,0));
+        else if (kind) {
+            for (int s=0;s<2;s++) {
+                float2 pos = uv*float2(23,14)*(1.f+s*0.65f)+float2(t*0.1f,t*(kind==1 ? -0.55f : 0.28f))*(s+1.f);
+                float seed = grain(floor(pos));
+                float d = length(fract(pos)-0.2f-0.6f*float2(seed,fract(seed*73.f)));
+                rgb += exp(-d*d*600.f)*smoothstep(0.55f,1.f,seed)*(0.5f+0.35f*sin(seed*50.f+t*2.f));
+            }
+        }
+        output.write(float4(rgb,1),p);
         return;
     }
     if (args[2] >= 100 || args[2] == 8) {

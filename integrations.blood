@@ -7,7 +7,7 @@ priv fn themeJob(index:u64,tool:u64,args:[u64]) -> str needs { Mac } {
     "Applying…"
 }
 priv fn themeEnded(task:u64) -> bool needs { Mac } {
-    for i in 5..8 {
+    for i in [5u64,6,7,12] {
         let key = words("BPThemeJob$i")
         if send(state(),c"objectForKey:",key) != task { continue }
         let _ = send(state(),c"removeObjectForKey:",key)
@@ -24,15 +24,35 @@ priv fn themeEnded(task:u64) -> bool needs { Mac } {
 priv fn themeColor(colors:u64,index:u64) -> u64 needs { Mac } {
     words(hexColor(send(colors,c"objectAtIndex:",index)))
 }
+priv fn labChannels(color:u64) -> [i64;3] needs { Mac } {
+    let rgb = [0.0f64;3]
+    for i in 0..3 {
+        let v = Mac.scalar(color,Mac.sel([c"redComponent",c"greenComponent",c"blueComponent"][i]))
+        rgb[i] = if v<=0.04045 { v/12.92 } else { Mac.exponent((v+0.055)/1.055,2.4) }
+    }
+    let l = Mac.exponent(rgb[0]*0.41222147+rgb[1]*0.53633254+rgb[2]*0.05144599,1.0/3.0)
+    let m = Mac.exponent(rgb[0]*0.21190350+rgb[1]*0.68069955+rgb[2]*0.10739695,1.0/3.0)
+    let s = Mac.exponent(rgb[0]*0.08830246+rgb[1]*0.28171884+rgb[2]*0.62997870,1.0/3.0)
+    [((0.21045426*l+0.79361779*m-0.00407205*s)*100000.0).to_i64(),((1.97799850*l-2.42859221*m+0.45059371*s)*100000.0).to_i64(),((0.02590404*l+0.78277177*m-0.80867577*s)*100000.0).to_i64()]
+}
 priv fn legcordTheme(colors:u64) -> str needs { Mac } {
     let path = support(c"legcord/quickCss.css")
     let old = Mac.triple(Mac.cls(c"NSString"),Mac.sel(c"stringWithContentsOfFile:encoding:error:"),path,4,0)
     if !std.text.starts_with(read(old),"/**\n * Legcord pywal theme.") && !std.text.starts_with(read(old),":root { --bloodpane-wallpaper:") { return "Custom CSS preserved" }
     let bg = read(themeColor(colors,0))
     let fg = read(themeColor(colors,7))
-    let accent = read(themeColor(colors,1))
-    let link = read(themeColor(colors,4))
-    let muted = read(themeColor(colors,2))
+    let light = !environmentNight()
+    let index = if light { 1u64 } else { 9u64 }
+    let accent = read(themeColor(colors,index))
+    let link = read(themeColor(colors,index+3))
+    let button = contrastTint(swatchColor(send(colors,c"objectAtIndex:",index)),true,false)
+    let fill = hexColor(rgbValues(button))
+    let foreground = swatchColor(send(colors,c"objectAtIndex:",7))
+    let background = swatchColor(send(colors,c"objectAtIndex:",0))
+    let muted = hexColor(rgbValues(contrastTint(shade(foreground,light,0.45),light,false)))
+    let front = labChannels(foreground)
+    let back = labChannels(background)
+    let brand = labChannels(button)
     let css = get(Mac.cls(c"NSMutableString"),c"string")
     let _ = send(css,c"appendString:",words(":root { --bloodpane-wallpaper: $bg; --pywal-background: $bg; --pywal-foreground: $fg;\n"))
     for i in 0..16 {
@@ -40,21 +60,74 @@ priv fn legcordTheme(colors:u64) -> str needs { Mac } {
         let _ = send(css,c"appendString:",words("--pywal-color$i: $value;\n"))
     }
     let _ = send(css,c"appendString:",ns(c"}\n"))
+    let mix = [0.0f64;3]
+    for i in 0..3 {
+        let component = Mac.sel([c"redComponent",c"greenComponent",c"blueComponent"][i])
+        mix[i] = (Mac.scalar(background,component)+Mac.scalar(foreground,component))*0.5
+    }
+    let overlay = rgbColor(mix[0],mix[1],mix[2])
+    let hueAngle = (Mac.scalar(overlay,Mac.sel(c"hueComponent"))*360.0+0.5).to_u64()
+    let value = Mac.scalar(overlay,Mac.sel(c"brightnessComponent"))
+    let chroma = Mac.scalar(overlay,Mac.sel(c"saturationComponent"))*value
+    let lightness = value-chroma*0.5
+    let divisor = 2.0*(if lightness<0.5 { lightness } else { 1.0-lightness })
+    let saturation = if divisor>0.0 { (100.0*chroma/divisor+0.5).to_u64() } else { 0u64 }
+    let percent = (100.0*lightness+0.5).to_u64()
+    let _ = send(css,c"appendString:",ns(c":root,.theme-dark,.theme-light {\n"))
+    for i in 1..100 {
+        if i == 1 || i%4 == 0 { let _ = send(css,c"appendString:",words("--opacity-$i-hsl:$hueAngle $saturation% $percent%!important;\n")) }
+    }
+    let _ = send(css,c"appendString:",ns(c"}\n"))
     for dark in [true,false] {
         let mode = if dark { "dark" } else { "light" }
         let _ = send(css,c"appendString:",words(".theme-$mode {\n"))
-        for i in 1..101 {
-            let weight = if dark { std.num.clamp((64.0-i.to_f64())/60.0,0.0,1.0) } else { std.num.clamp((i.to_f64()-1.0)/71.0,0.0,1.0) }
-            let amount = (weight*100.0).to_u64()
-            let _ = send(css,c"appendString:",words("--neutral-$i:color-mix(in oklab,$fg $amount%,$bg)!important;--blurple-$i:color-mix(in oklab,$accent $amount%,$bg)!important;\n"))
+        let textLevel = if dark { 96443i64 } else { 30358i64 }
+        let surface = if dark { 35019i64 } else { 100000i64 }
+        let range = textLevel-surface
+        let nearText = textLevel-57744
+        let nearSurface = surface-57744
+        let toText = "clamp(0,(l * 100000 - 57744) / $nearText,1)"
+        let toSurface = "clamp(0,(l * 100000 - 57744) / $nearSurface,1)"
+        let neutral = ""
+        for k in 0..3 {
+            let start = back[k]
+            let diff = front[k]-start
+            neutral = "$neutral calc(($start + clamp(-0.35,(l * 100000 - $surface) / $range,1.1) * $diff) / 100000)"
         }
-        for i in [100u64,130,160,200,230,260,300,330,345,360,400,430,460,500,530,560,600,630,645,660,700,730,760,800,830,860,900] {
-            let amount = if dark { (900-i)/8 } else { (i-100)/8 }
-            let _ = send(css,c"appendString:",words("--primary-$i:color-mix(in oklab,$fg $amount%,$bg)!important;--brand-$i:color-mix(in oklab,$accent $amount%,$bg)!important;\n"))
+        let level = brand[0]
+        let a = brand[1]
+        let b = brand[2]
+        let high = front[0]-level
+        let low = back[0]-level
+        let raised = front[0]-textLevel
+        let lowered = back[0]-surface
+        let tint = "calc(($level + $toText * $high + $toSurface * $low) / 100000) calc($a / 100000) calc($b / 100000)"
+        let hue = "calc(l + ($toText * $raised + $toSurface * $lowered) / 100000) c h"
+        for i in 1..901 {
+            if i>100 {
+                let valid = false
+                for step in [130u64,160,200,230,260,300,330,345,360,400,430,460,500,530,560,600,630,645,660,700,730,760,800,830,860,900] { if i == step { valid = true } }
+                if !valid { continue }
+            }
+            for ramp in ["neutral","blurple","red-new","green-new","yellow-new","blue-new","teal-new","orange-new","pink","primary","brand","red","yellow","green","teal"] {
+                let modern = ramp == "neutral" || ramp == "blurple" || ramp == "pink" || std.text.contains(ramp,"-new")
+                if (modern && i>100) || (!modern && i<100) || (i == 645 && ramp != "primary") { continue }
+                let gray = ramp == "neutral" || ramp == "primary"
+                let branded = ramp == "blurple" || ramp == "brand"
+                let space = if gray || branded { "oklab" } else { "oklch" }
+                let channels = if gray { neutral } else if branded { tint } else { hue }
+                let _ = send(css,c"appendString:",words("--$ramp-$i:$space(from hsl(var(--$ramp-$i-hsl)) $channels)!important;\n"))
+            }
         }
-        let _ = send(css,c"appendString:",words("--text-default:$fg!important;--text-muted:$muted!important;--channels-default:$muted!important;--text-link:$link!important;--chat-background-default:$bg!important;--text-brand:$accent!important;--mention-foreground:$accent!important;--brand-500:$accent!important;--blurple-50:$accent!important;--button-filled-brand-background:$accent!important;--button-filled-brand-text:$bg!important;\n"))
+        let _ = send(css,c"appendString:",words("--text-default:$fg!important;--text-muted:$muted!important;--channels-default:$muted!important;--text-link:$link!important;--chat-background-default:$bg!important;--text-brand:$accent!important;--mention-foreground:$accent!important;--control-brand-foreground:$accent!important;--control-brand-foreground-new:$accent!important;--border-focus:$accent!important;--brand-500:$fill!important;--blurple-50:$fill!important;--button-filled-brand-background:$fill!important;--button-filled-brand-text:#ffffff!important;\n"))
+        let _ = send(css,c"appendString:",words("--profile-gradient-button-color:$accent!important;--mention-background:rgb(from $accent r g b / 0.18)!important;\n"))
+        for name in ["message-mentioned-background","background-mentioned"] {
+            let suffix = if name == "background-mentioned" { "" } else { "-default" }
+            let _ = send(css,c"appendString:",words("--$name$suffix:rgb(from $accent r g b / 0.12)!important;--$name-hover:rgb(from $accent r g b / 0.18)!important;\n"))
+        }
         for suffix in ["default","hover","active"] {
-            let _ = send(css,c"appendString:",words("--control-primary-background-$suffix:$accent!important;--control-primary-text-$suffix:$bg!important;--control-primary-icon-$suffix:$bg!important;\n"))
+            let tone = hexColor(rgbValues(shade(button,false,if suffix == "default" { 0.0 } else if suffix == "hover" { 0.1 } else { 0.2 })))
+            let _ = send(css,c"appendString:",words("--button-filled-brand-background-$suffix:$tone!important;--control-primary-background-$suffix:$tone!important;--control-primary-text-$suffix:#ffffff!important;--control-primary-icon-$suffix:#ffffff!important;\n"))
         }
         let _ = send(css,c"appendString:",ns(c"}\n"))
     }
@@ -96,6 +169,13 @@ priv fn extraTheme(i:u64,colors:u64) -> str needs { Mac } {
     if i == 7 {
         return themeJob(i,ns(c"/opt/homebrew/bin/tmux"),[ns(c"set-option"),ns(c"-gq"),ns(c"@wal_bg"),bg,ns(c";"),ns(c"set-option"),ns(c"-gq"),ns(c"@wal_fg"),fg,ns(c";"),ns(c"set-option"),ns(c"-gq"),ns(c"@wal_accent"),accent,ns(c";"),ns(c"set-option"),ns(c"-gq"),ns(c"@wal_dim"),themeColor(colors,2)])
     }
+    if i == 11 { return zedPalette(colors) }
+    if i == 12 {
+        if !disabled(c"sharedPalette") { return "Enable Shared wal palette" }
+        if !exists(ns(c"/opt/homebrew/bin/sketchybar")) { return "SketchyBar not installed" }
+        return themeJob(i,ns(c"/opt/homebrew/bin/sketchybar"),[ns(c"--reload")])
+    }
+    if i == 13 { return borderPalette(colors) }
     if i == 10 { return browserManifests(colors) }
     if i == 8 { return legcordTheme(colors) }
     let path = picturePath(ns(c"~/.cache/themesAndColors/brave-policy-request.env"))
@@ -162,4 +242,95 @@ priv fn shellColors(entries:u64,special:u64) -> bool needs { Mac } {
     let next = send(lines,c"componentsJoinedByString:",ns(c"\n"))
     if send(next,c"isEqual:",old) != 0 { return true }
     Mac.pair(send(next,c"dataUsingEncoding:",4),Mac.sel(c"writeToFile:atomically:"),path,1)%256 != 0
+}
+priv fn zedPalette(colors:u64) -> str needs { Mac } {
+    let folder = picturePath(ns(c"~/.config/zed/themes"))
+    if !exists(get(folder,c"stringByDeletingLastPathComponent")) { return "Zed configuration not found" }
+    let _ = Mac.four(files(),Mac.sel(c"createDirectoryAtPath:withIntermediateDirectories:attributes:error:"),folder,1,0,0)
+    let path = joined(folder,ns(c"bloodpane.json"))
+    let theme = dict()
+    let style = dict()
+    let syntax = dict()
+    let names = [c"black",c"red",c"green",c"yellow",c"blue",c"magenta",c"cyan",c"white"]
+    for i in 0..8 {
+        let label = read(ns(names[i]))
+        put(style,words("terminal.ansi.$label"),themeColor(colors,i))
+        put(style,words("terminal.ansi.bright_$label"),themeColor(colors,i+8))
+        let token = dict()
+        put(token,ns(c"color"),themeColor(colors,if i == 0 { 2 } else { i }))
+        put(syntax,ns([c"comment",c"keyword",c"string",c"number",c"function",c"type",c"constant",c"variable"][i]),token)
+    }
+    for k in [c"background",c"editor.background",c"panel.background",c"terminal.background",c"title_bar.background",c"tab.active_background"] { put(style,ns(k),themeColor(colors,0)) }
+    for k in [c"text",c"editor.foreground",c"terminal.foreground",c"icon"] { put(style,ns(k),themeColor(colors,7)) }
+    for k in [c"text.accent",c"border.focused",c"icon.accent"] { put(style,ns(k),themeColor(colors,1)) }
+    put(style,ns(c"syntax"),syntax)
+    put(theme,ns(c"style"),style)
+    put(theme,ns(c"name"),ns(c"Bloodpane"))
+    put(theme,ns(c"appearance"),ns(if environmentNight() { c"dark" } else { c"light" }))
+    let family = dict()
+    put(family,ns(c"name"),ns(c"Bloodpane"))
+    put(family,ns(c"author"),ns(c"Bloodpane"))
+    put(family,ns(c"themes"),send(Mac.cls(c"NSArray"),c"arrayWithObject:",theme))
+    if Mac.pair(encode(family),Mac.sel(c"writeToFile:atomically:"),path,1)%256 == 0 { return "Cannot save Zed theme" }
+    "Saved · select Bloodpane in Zed"
+}
+priv fn borderPalette(colors:u64) -> str needs { Mac } {
+    let path = get(picturePath(ns(c"~/.paneru.toml")),c"stringByResolvingSymlinksInPath")
+    if !exists(path) { return "Paneru configuration not found" }
+    let old = Mac.triple(Mac.cls(c"NSString"),Mac.sel(c"stringWithContentsOfFile:encoding:error:"),path,4,0)
+    let lines = array()
+    let active = false
+    let countKeys = 0u64
+    for line in std.text.split(read(old),"\n") {
+        let clean = std.text.trim(line)
+        if std.text.starts_with(clean,"[") { active = clean == "[decorations.active.border]" }
+        let out = words(line)
+        if active && std.text.starts_with(clean,"color") {
+            let parts = std.text.split(line,"=")
+            if parts.len() == 2 && std.text.trim(parts[0]) == "color" {
+                let oldValue = std.text.trim(parts[1])
+                if oldValue.len() != 9 || !std.text.starts_with(oldValue,"\"#") { return "Custom border value preserved" }
+                let hex = read(themeColor(colors,7))
+                out = Mac.pair(out,Mac.sel(c"stringByReplacingOccurrencesOfString:withString:"),words(oldValue),words("\"$hex\""))
+                countKeys += 1
+            }
+        }
+        let _ = send(lines,c"addObject:",out)
+    }
+    if countKeys != 1 { return "No unique active border" }
+    let next = send(lines,c"componentsJoinedByString:",ns(c"\n"))
+    if send(next,c"isEqual:",old) == 0 && Mac.pair(send(next,c"dataUsingEncoding:",4),Mac.sel(c"writeToFile:atomically:"),path,1)%256 == 0 { return "Border write failed" }
+    "Saved active border"
+}
+priv fn shellExports(colors:u64) -> bool needs { Mac } {
+    let entries = array()
+    let rgb = array()
+    for i in 0..16 {
+        let value = themeColor(colors,i)
+        let _ = send(entries,c"addObject:",value)
+        let _ = send(rgb,c"addObject:",send(value,c"substringFromIndex:",1))
+    }
+    let file = picturePath(ns(c"~/.cache/wal/colors-oomox"))
+    if exists(file) {
+        let old = Mac.triple(Mac.cls(c"NSString"),Mac.sel(c"stringWithContentsOfFile:encoding:error:"),file,4,0)
+        let lines = array()
+        for line in std.text.split(read(old),"\n") {
+            let out = words(line)
+            for i in 0..12 {
+                let key = ["BG","FG","MENU_BG","MENU_FG","SEL_BG","SEL_FG","TXT_BG","TXT_FG","BTN_BG","BTN_FG","HDR_BTN_BG","HDR_BTN_FG"][i]
+                if std.text.starts_with(line,"$key=") {
+                    let value = read(send(rgb,c"objectAtIndex:",[0u64,15,0,15,1,0,0,15,2,15,3,15][i]))
+                    out = words("$key=$value")
+                }
+            }
+            let _ = send(lines,c"addObject:",out)
+        }
+        let next = send(lines,c"componentsJoinedByString:",ns(c"\n"))
+        if send(next,c"isEqual:",old) == 0 && Mac.pair(send(next,c"dataUsingEncoding:",4),Mac.sel(c"writeToFile:atomically:"),file,1)%256 == 0 { return false }
+    }
+    let list = picturePath(ns(c"~/.cache/wal/colors"))
+    let text = send(send(entries,c"componentsJoinedByString:",ns(c"\n")),c"stringByAppendingString:",ns(c"\n"))
+    let data = send(text,c"dataUsingEncoding:",4)
+    if exists(list) && send(data,c"isEqual:",send(Mac.cls(c"NSData"),c"dataWithContentsOfFile:",list)) == 0 { return Mac.pair(data,Mac.sel(c"writeToFile:atomically:"),list,1)%256 != 0 }
+    true
 }

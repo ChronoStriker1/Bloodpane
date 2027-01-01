@@ -66,6 +66,8 @@ priv fn inspect(folder:u64,source:u64) -> u64 needs { Mac } {
         let packagePath = joined(folder,ns(c"scene.pkg"))
         let project = sceneProject(packagePath)
         if project != 0 {
+            if field(project,c"partial") != 0 { put(item,ns(c"partialScene"),boolean(true)) }
+            if field(project,c"movie") != 0 { put(item,ns(c"movie"),field(project,c"movie")) }
             if field(project,c"approxEffects") != 0 { put(item,ns(c"approximateEffects"),boolean(true)) }
             if field(project,c"approximate") != 0 { put(item,ns(c"approximateFire"),boolean(true)) }
             put(item,ns(c"file"),packagePath)
