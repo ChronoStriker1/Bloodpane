@@ -38,6 +38,10 @@ assert schemas["set_app_rule"]["properties"] == {"app": {"type": "string"}, "wid
 assert schemas["rename_activity"]["required"] == ["name", "new_name"]
 assert schemas["send_to_activity"]["required"] == ["name", "window_id"]
 assert schemas["switch_activity"]["properties"] == {"name": {"type": "string"}}
+assert schemas["set_wallpaper"]["required"] == ["id"]
+assert schemas["set_wallpaper"]["properties"]["id"]["type"] == ["string", "null"]
+assert schemas["set_wallpaper_options"]["properties"]["volume"] == {"type": "integer", "minimum": 0, "maximum": 100, "multipleOf": 5}
+assert schemas["list_wallpapers"]["properties"]["type"]["enum"] == ["ready", "all", "video", "scene", "web"]
 assert unknown["error"]["code"] == -32601
 assert missing["error"]["code"] == -32602
 assert [p["id"] for p in pings] == ids

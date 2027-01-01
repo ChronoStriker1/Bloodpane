@@ -169,6 +169,7 @@ priv fn playable(path:u64) -> bool needs { Mac } {
 }
 priv fn convertedPath(item:u64) -> u64 needs { Mac } {
     let facts = Mac.pair(files(),Mac.sel(c"attributesOfItemAtPath:error:"),field(item,c"file"),0)
+    if facts == 0 { return 0 }
     let size = get(send(facts,c"objectForKey:",ns(c"NSFileSize")),c"stringValue")
     let name = send(send(field(item,c"id"),c"stringByAppendingString:",ns(c"-")),c"stringByAppendingString:",size)
     joined(support(c"Bloodpane/Converted"),send(name,c"stringByAppendingString:",ns(c".mp4")))
@@ -191,18 +192,26 @@ priv fn launched(tool:u64,args:[u64],input:u64) -> u64 needs { Mac } {
     if send(task,c"launchAndReturnError:",0)%256 == 0 { return 0 }
     task
 }
+priv fn cancelConversion() needs { Mac } {
+    let job = keep(field(state(),c"BPConverting"))
+    if job == 0 { return }
+    clear(state(),c"BPConverting")
+    let task = field(job,c"task")
+    if get(task,c"isRunning")%256 != 0 { let _ = get(task,c"terminate") }
+    let _ = Mac.pair(files(),Mac.sel(c"removeItemAtPath:error:"),field(job,c"draft"),0)
+}
 priv fn convert(item:u64,display:u64) -> bool needs { Mac } {
     let tool = converter()
     if tool == 0 { return false }
     let old = keep(field(state(),c"BPConverting"))
     if old != 0 {
         if send(field(old,c"id"),c"isEqual:",field(item,c"id")) != 0 { put(old,ns(c"display"),display); return true }
-        clear(state(),c"BPConverting")
-        let _ = get(field(old,c"task"),c"terminate")
+        cancelConversion()
     }
     let out = convertedPath(item)
+    if out == 0 { return false }
     let _ = Mac.four(files(),Mac.sel(c"createDirectoryAtPath:withIntermediateDirectories:attributes:error:"),get(out,c"stringByDeletingLastPathComponent"),1,0,0)
-    let draft = send(get(out,c"stringByDeletingPathExtension"),c"stringByAppendingString:",ns(c".part.mp4"))
+    let draft = joined(get(out,c"stringByDeletingLastPathComponent"),send(get(get(Mac.cls(c"NSUUID"),c"UUID"),c"UUIDString"),c"stringByAppendingString:",ns(c".part.mp4")))
     let args = [ns(c"-nostdin"),ns(c"-y"),ns(c"-i"),field(item,c"file"),ns(c"-map"),ns(c"0:v:0"),ns(c"-map"),ns(c"0:a:0?"),ns(c"-vf"),ns(c"scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p"),ns(c"-c:v"),ns(c"hevc_videotoolbox"),ns(c"-q:v"),ns(c"70"),ns(c"-tag:v"),ns(c"hvc1"),ns(c"-c:a"),ns(c"aac"),ns(c"-movflags"),ns(c"+faststart"),draft]
     let task = launched(tool,args,0)
     if task == 0 { return false }
@@ -230,16 +239,22 @@ priv fn stillFrame(path:u64,out:u64) needs { Mac } {
 }
 priv fn addVideo(path:u64) -> u64 needs { Mac } {
     let file = get(path,c"lastPathComponent")
-    if !exists(path) || readiness("video",read(file)) == "unsupported" { return 0 }
+    if get(path,c"isAbsolutePath")%256 == 0 || !equal(field(Mac.pair(files(),Mac.sel(c"attributesOfItemAtPath:error:"),path,0),c"NSFileType"),c"NSFileTypeRegular") || readiness("video",read(file)) == "unsupported" { return 0 }
     let title = get(file,c"stringByDeletingPathExtension")
+    if !confined(read(title)) || equal(title,c".") { return 0 }
+    let ids = send(library(0.0),c"valueForKey:",ns(c"id"))
     let folder = joined(ownFolder(),title)
     for n in 2u64..1000 {
-        if !exists(folder) { break }
+        if !exists(folder) && send(ids,c"containsObject:",get(folder,c"lastPathComponent")) == 0 { break }
         folder = joined(ownFolder(),send(send(title,c"stringByAppendingString:",ns(c" ")),c"stringByAppendingString:",get(num(n),c"stringValue")))
     }
-    let _ = Mac.four(files(),Mac.sel(c"createDirectoryAtPath:withIntermediateDirectories:attributes:error:"),folder,1,0,0)
+    if exists(folder) || send(ids,c"containsObject:",get(folder,c"lastPathComponent")) != 0 { return 0 }
+    if Mac.four(files(),Mac.sel(c"createDirectoryAtPath:withIntermediateDirectories:attributes:error:"),folder,1,0,0)%256 == 0 { return 0 }
     let copy = joined(folder,file)
-    if Mac.triple(files(),Mac.sel(c"copyItemAtPath:toPath:error:"),path,copy,0)%256 == 0 { return 0 }
+    if Mac.triple(files(),Mac.sel(c"copyItemAtPath:toPath:error:"),path,copy,0)%256 == 0 {
+        let _ = Mac.pair(files(),Mac.sel(c"removeItemAtPath:error:"),folder,0)
+        return 0
+    }
     let preview = joined(folder,ns(c"preview.jpg"))
     if readiness("video",read(file)) == "ready" { stillFrame(copy,preview) } else if converter() != 0 {
         let _ = get(launched(converter(),[ns(c"-nostdin"),ns(c"-i"),copy,ns(c"-frames:v"),ns(c"1"),ns(c"-vf"),ns(c"scale=640:-2"),preview],0),c"waitUntilExit")
@@ -249,7 +264,10 @@ priv fn addVideo(path:u64) -> u64 needs { Mac } {
     put(info,ns(c"type"),ns(c"video"))
     put(info,ns(c"file"),file)
     put(info,ns(c"preview"),ns(c"preview.jpg"))
-    let _ = Mac.pair(encode(info),Mac.sel(c"writeToFile:atomically:"),joined(folder,ns(c"project.json")),1)
+    if Mac.pair(encode(info),Mac.sel(c"writeToFile:atomically:"),joined(folder,ns(c"project.json")),1)%256 == 0 {
+        let _ = Mac.pair(files(),Mac.sel(c"removeItemAtPath:error:"),folder,0)
+        return 0
+    }
     let _ = library(0.0)
     itemNamed(get(folder,c"lastPathComponent"))
 }

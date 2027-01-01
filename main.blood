@@ -487,7 +487,7 @@ priv fn run(menu:u64) needs { Mac } {
                 closeMap(mut map)
                 if k == 49 { continue }
             }
-            if k == 104 { releaseAll(mut d); save(d); stopPlayer(); return }
+            if k == 104 { releaseAll(mut d); save(d); cancelConversion(); stopPlayer(); return }
             if k == 103 { request(); continue }
             if k == 106 || k == 133 {
                 let on = k == 106 && !flag(c"BPLive") && (Mac.canCapture() || Mac.requestCapture())

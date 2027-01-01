@@ -23,16 +23,16 @@ Work runs from top to bottom. The wallpaper engine starts after everything plann
 6. **Activities**
    - [x] Saved groups of windows, each with its own order, widths, stacks and displays
 
-## Then: wallpaper engine
+## Wallpaper engine
 
 Covers most of what Mirage does, written fresh in Blood for Bloodpane. Mirage is GPL-3.0, so its code is a reference for behavior and is not copied.
 
 1. **Player and picker**
-   - [ ] Video wallpapers decoded on the GPU, with the same frames on the desktop and behind dimmed tiles
-   - [ ] Separate player process, so a bad wallpaper cannot stop window management
-   - [ ] Pause based on what is actually visible
-   - [ ] Picker with search, sorting, filters and favorites, including the existing Mirage library
-   - [ ] One-time conversion for video formats macOS cannot play
+   - [x] Video wallpapers decoded on the GPU, with the same frames on the desktop and behind dimmed tiles
+   - [x] Separate player process, so a bad wallpaper cannot stop window management
+   - [x] Pause based on what is actually visible
+   - [x] Picker with search, sorting, filters and favorites, including the existing Mirage library
+   - [x] One-time conversion for video formats macOS cannot play
 2. **Wallpaper rules manager**
    - [ ] Day and night, per display, Wi-Fi, playlists, battery and full screen
    - [ ] Import of the current Mirage automation and playlists

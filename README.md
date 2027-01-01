@@ -106,7 +106,7 @@ Bloodpane leaves windows above the normal desktop layer alone. It uses window ro
 
 ## Settings
 
-Choose **Settings…** from the menu. Changes apply and save immediately. Tabs group them into Layout, Gestures, Shortcuts, Apps, Activities and General. The preview at the top of Layout uses the same layout code as your real windows. Settings floats above the tiles, and Command + W closes it.
+Choose **Settings…** from the menu. Changes apply and save immediately. Tabs group them into Layout, Gestures, Shortcuts, Apps, Activities, Wallpaper and General. The preview at the top of Layout uses the same layout code as your real windows. Settings floats above the tiles, and Command + W closes it.
 
 | Setting | Range | Standard |
 | --- | --- | --- |
@@ -123,7 +123,7 @@ Choose **Settings…** from the menu. Changes apply and save immediately. Tabs g
 | Inactive window opacity | 0% to 100% in steps of 5 | 75% |
 | Live background | On or off | Off |
 | Hyper guide | On or off | On |
-| Keyboard shortcuts | Any key for each of the 24 actions | See [the table](#keyboard) |
+| Keyboard shortcuts | Any key for each of the 27 actions | See [the table](#keyboard) |
 | Open at login | On or off | Off |
 | App rules | Float, width, opacity and display for each app | iPhone Mirroring floats |
 
@@ -140,13 +140,23 @@ Changes also apply to the app's open windows and clear the undo history. A windo
 
 Carousel applies to every display. Hyper + C changes only the current display. The preview follows a slider while you drag it.
 
+## Video wallpapers
+
+Open **Wallpaper** in Settings and click **Choose Wallpaper…**. Search titles, tags or IDs, filter by type, rating or favorites, and sort by title, date added or recent use. Select a display or leave **All displays** selected. Click a card to select it, then click **Set Wallpaper** or double-click the card. Setting all displays replaces individual assignments.
+
+The picker reads local Mirage and Steam Workshop folders in place. Favorites belong to Bloodpane. The default list includes videos that can be converted. **All types** also shows unsupported entries such as scenes and web pages. **Add Video…** copies files into `~/Library/Application Support/Bloodpane/Wallpapers`. **Remove** moves only Bloodpane imports to the Trash. Originals stay in place.
+
+The separate player uses AVFoundation and Core Animation to share playback between displays and dimmed tiles. Supported codecs use hardware decoding. For other video formats Bloodpane looks for FFmpeg in Homebrew or MacPorts and converts on first selection using the VideoToolbox HEVC encoder. Copies are cached in `~/Library/Application Support/Bloodpane/Converted`. Selecting another wallpaper on the same display cancels a pending conversion.
+
+Size, volume and manual pause apply across displays. The defaults are fill, muted and automatic pause when covered. A video stays active while visible through dimmed tiles or on another display. **Use macOS Wallpaper** stops Bloodpane playback without changing the system wallpaper. Other wallpaper apps can continue running underneath.
+
 ## Menu and appearance
 
 **Floating Apps** can remove a rule even when the app is closed. iPhone Mirroring floats by default. Under **Inactive Window Opacity**, drag the slider from 0% to 100% in five-point steps or choose 60%, 75%, or 90%. The effect updates as you drag and Bloodpane remembers the value. At 0% an inactive tile can still receive clicks even when it looks invisible.
 
-Inactive windows share one still sheet per display. Bloodpane keeps it directly beneath the focused window, and the other tiles slide under it. Because the sheet doesn't follow window edges, resizing and switching columns don't leave ghosts. Floating windows above the tiles stay clear. The sheet ignores clicks and leaves the original windows opaque.
+Inactive windows share one sheet per display. Bloodpane keeps it directly beneath the focused window, and the other tiles slide under it. Because the sheet doesn't follow window edges, resizing and switching columns don't leave ghosts. Floating windows above the tiles stay clear. The sheet ignores clicks and leaves the original windows opaque.
 
-By default the sheet shows your wallpaper picture. Enable **Live Background** to show what is really behind the tiles, including video wallpapers. This needs macOS Screen Recording permission. After granting access, reopen Bloodpane if prompted and check the menu item.
+Bloodpane's own video plays on the sheet without screen capture. Otherwise the sheet starts with the system wallpaper picture. Enable **Live Background** to show what is really behind the tiles, including video wallpapers. This needs macOS Screen Recording permission. After granting access, reopen Bloodpane if prompted and check the menu item.
 
 Live Background uses ScreenCaptureKit to stream each window behind the tiles, such as the desktop picture, a video wallpaper or an untiled window. Frames stay in graphics memory and go straight to the sheet, so a moving wallpaper plays at its own frame rate, up to 60 frames per second. A background that has not changed for a second is checked twice a second until it moves again. Streams stop when nothing shows through. No audio is captured and no frames are saved or transmitted. macOS shows its screen sharing badge in the menu bar while a stream runs, and stopping the capture there turns Live Background off. Protected content may be absent. Turn off Live Background to return to wallpaper only.
 
@@ -165,6 +175,9 @@ printf '%s\n' "$HOME/Applications/Bloodpane.app/Contents/MacOS/Bloodpane"
 ```
 
 - **layout** returns app names, window IDs, focus, floating state, display columns, a matching `widths` list of percentages (100 is full width), `pairs` with their splits, `activities` with their window IDs and layout settings. It includes `undoSteps`, `overview`, `openAtLogin`, `opacity`, `glass`, `liveBackground`, `shortcuts`, `guide`, `paused`, `accessibility`, `floatingApps`, `defaultWidthPercent`, `defaultCarousel`, `animationMilliseconds`, `scrollSensitivityPercent`, `swipeFingers`, `reverseSwipe`, `reverseScroll`, `pinch` and `mouseHyper`. Rules for apps without bundle identifiers contain executable paths. It omits window titles and contents.
+- **list_wallpapers** returns a total and a page of items. It accepts `search`, `type` (ready, video, scene, web or all), `rating`, `favorites`, `sort` (title, newest or used), `offset` and `limit` (1–100).
+- **set_wallpaper** takes an `id` from the list or `null` to stop, plus an optional `display` ID. **set_wallpaper_options** accepts `fit` (fill, fit or stretch), `volume` (0–100 in steps of five), `paused` and `pause_when_hidden`. Read `layout.wallpaper` for assignments, visibility, settings, player state, conversions and errors.
+- **add_wallpaper** takes an absolute `path`. **remove_wallpaper** takes an imported `id`. **set_wallpaper_favorite** takes `id` and a boolean `favorite`. The command actions `choose_wallpaper` and `toggle_wallpaper` open the picker and toggle playback.
 - **set_opacity** takes an integer `percent` from 0 to 100 in steps of five, including the 60, 75 and 90 presets. It updates the slider and saves the value immediately.
 - **set_column_width** and **set_scroll_sensitivity** take an integer `percent`. **set_animation_duration** takes integer `milliseconds`. Each uses the range and step in the Settings table. To resize the focused column, use the `narrow`, `widen` and `toggle_full` commands.
 - **pair_with** takes a `window_id` and pairs that window with the focused one. **set_pair_split** takes the focused half's `percent`, from 20 to 80 in steps of five.

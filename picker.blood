@@ -55,7 +55,7 @@ priv fn badgeText(item:u64) -> u64 needs { Mac } {
     let text = ns(c"")
     if send(favorites(),c"containsObject:",field(item,c"id")) != 0 { text = ns(c" ★ ") }
     if equal(field(item,c"state"),c"unsupported") { text = send(text,c"stringByAppendingString:",send(send(ns(c" "),c"stringByAppendingString:",get(field(item,c"type"),c"capitalizedString")),c"stringByAppendingString:",ns(c", not playable yet "))) }
-    if equal(field(item,c"state"),c"convert") { text = send(text,c"stringByAppendingString:",ns(c" Converts first ")) }
+    if equal(field(item,c"state"),c"convert") && !exists(convertedPath(item)) { text = send(text,c"stringByAppendingString:",ns(c" Converts first ")) }
     text
 }
 priv fn dress(card:u64,paper:u64) needs { Mac } {
@@ -304,7 +304,7 @@ priv fn syncPicker() needs { Mac } {
     let _ = send(part(725),c"setStringValue:",title)
     let job = field(state(),c"BPConverting")
     let text = currentTitles()
-    if job != 0 { text = send(send(ns(c"Converting "),c"stringByAppendingString:",field(job,c"title")),c"stringByAppendingString:",ns(c"…")) } else if trouble() != 0 { text = trouble() } else if playing() && mirage() != 0 { text = ns(c"Mirage is also playing a wallpaper underneath.") }
+    if job != 0 { text = send(send(ns(c"Converting "),c"stringByAppendingString:",field(job,c"title")),c"stringByAppendingString:",ns(c"…")) } else if trouble() != 0 { text = trouble() } else if playing() && mirage() != 0 { text = ns(c"Mirage is also running.") }
     let _ = send(part(726),c"setStringValue:",text)
     let _ = send(part(726),c"setToolTip:",text)
     let ready = paper != 0 && !equal(field(paper,c"state"),c"unsupported")

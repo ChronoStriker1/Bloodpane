@@ -133,7 +133,17 @@ priv fn converted(job:u64,good:bool) needs { Mac } {
     if item == 0 { return }
     if good && playable(out) { hang(item,field(job,c"display"),out) } else { put(state(),ns(c"BPTrouble"),send(ns(c"Couldn't convert "),c"stringByAppendingString:",field(job,c"title"))) }
 }
+priv fn supersedes(display:str,pending:str) -> bool {
+    display == "*" || pending == "*" || display == pending
+}
+test "a new wallpaper replaces a pending selection on overlapping displays" {
+    assert supersedes("left","left") && supersedes("*","right")
+    assert supersedes("left","*") && supersedes("*","*")
+    assert !supersedes("left","right")
+}
 priv fn hang(item:u64,display:u64,path:u64) needs { Mac } {
+    let pending = field(field(state(),c"BPConverting"),c"display")
+    if pending != 0 && supersedes(read(display),read(pending)) { cancelConversion() }
     let entry = dict()
     put(entry,ns(c"id"),if item == 0 { ns(c"") } else { field(item,c"id") })
     put(entry,ns(c"title"),if item == 0 { ns(c"") } else { field(item,c"title") })
@@ -159,6 +169,7 @@ priv fn choose(item:u64,display:u64) -> u64 needs { Mac } {
     if item == 0 { return ns(c"Choose a wallpaper from list_wallpapers") }
     if equal(field(item,c"state"),c"unsupported") { return ns(c"Bloodpane can only play video wallpapers so far") }
     let file = field(item,c"file")
+    if !exists(file) { return ns(c"The video is no longer available. Refresh the wallpaper list.") }
     if equal(field(item,c"state"),c"ready") && playable(file) { hang(item,display,file); return 0 }
     let out = convertedPath(item)
     if exists(out) && playable(out) { hang(item,display,out); return 0 }
@@ -364,8 +375,10 @@ priv fn removeWallpaper(item:u64) -> bool needs { Mac } {
         let entry = send(all,c"objectForKey:",key)
         if send(field(entry,c"id"),c"isEqual:",id) == 0 { put(kept,key,entry) }
     }
-    let out = if equal(field(item,c"state"),c"convert") { convertedPath(item) } else { 0 }
+    let out = convertedPath(item)
+    let converting = send(id,c"isEqual:",field(field(state(),c"BPConverting"),c"id")) != 0
     if !discardItem(item) { return false }
+    if converting { cancelConversion() }
     if out != 0 { let _ = Mac.pair(files(),Mac.sel(c"removeItemAtPath:error:"),out,0) }
     put(defaults(),ns(c"Wallpapers"),kept)
     showWallpapers(false)
