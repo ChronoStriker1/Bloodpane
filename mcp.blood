@@ -8,9 +8,9 @@ priv fn either(kind:std.ffi.CStr) -> u64 needs { Mac } {
 }
 priv fn toolsList() -> u64 needs { Mac } {
     let tools = array()
-    let names = [ns(c"layout"),ns(c"focus"),ns(c"command"),ns(c"set_opacity"),ns(c"remove_floating_app"),preferenceTool(120),preferenceTool(121),preferenceTool(122),ns(c"set_shortcut"),choiceTool(123),choiceTool(124),ns(c"pair_with"),ns(c"set_pair_split"),ns(c"set_app_rule")]
+    let names = [ns(c"layout"),ns(c"focus"),ns(c"command"),ns(c"set_opacity"),ns(c"remove_floating_app"),preferenceTool(120),preferenceTool(121),preferenceTool(122),ns(c"set_shortcut"),choiceTool(123),choiceTool(124),ns(c"pair_with"),ns(c"set_pair_split"),ns(c"set_app_rule"),ns(c"create_activity"),ns(c"switch_activity"),ns(c"rename_activity"),ns(c"delete_activity"),ns(c"send_to_activity")]
     let descriptions = [
-        ns(c"Read Bloodpane state including opacity, default column width, default Carousel, animation duration, scroll sensitivity, swipeFingers, mouseHyper, pinch, reverseScroll, reverseSwipe, openAtLogin, liveBackground, floatingApps, appRules, shortcuts and accessibility. undoSteps counts layout changes the undo command can reverse. Displays are zero-based. Columns list tiled IDs top to bottom, with each column's percentage in widths. 100 means full width. No window titles or contents."),
+        ns(c"Read Bloodpane state including opacity, default column width, default Carousel, animation duration, scroll sensitivity, swipeFingers, mouseHyper, pinch, reverseScroll, reverseSwipe, openAtLogin, liveBackground, floatingApps, appRules, activities, shortcuts and accessibility. undoSteps counts layout changes the undo command can reverse. Displays are zero-based. Columns list tiled IDs top to bottom, with each column's percentage in widths. 100 means full width. No window titles or contents."),
         ns(c"Focus a tiled window by ID from layout, switching displays if needed."),
         ns(c"Queue a Bloodpane action on the active strip or focused window. narrow, widen and toggle_full resize only the focused column. Stack actions repeat to detach. toggle_app_float changes a persistent rule. toggle_carousel changes the active display. toggle_default_carousel saves the default and applies it to every display. open_settings shows the Settings window and open_shortcuts its Shortcuts tab. toggle_pinch turns Hyper pinch resizing on or off. toggle_reverse_scroll and toggle_reverse_swipe flip the direction of Hyper scrolling and trackpad swipes. reset_shortcuts restores the default keys. undo reverses the last layout change. restore releases frames until the next layout command, which brings the layout back. toggle_open_at_login starts or stops opening Bloodpane when the user logs in. quit restores windows and exits Bloodpane. request_accessibility opens the system prompt if needed. Verify with layout."),
         ns(c"Set inactive window opacity from 0 to 100 percent in steps of 5. Persists even with transparency disabled."),
@@ -23,7 +23,12 @@ priv fn toolsList() -> u64 needs { Mac } {
         ns(c"Choose a mouse thumb button that acts as Hyper while held, or off. A quick click still does the button's normal job."),
         ns(c"Pair the focused window with another tiled window by ID, bringing it over from anywhere in the row or from another display. The two fill the display side by side. The toggle_pair command ends the pair."),
         ns(c"Set the focused window's share of its pair, from 20 to 80 percent in steps of 5. The other half takes the rest. layout.displays.pairs shows each split."),
-        ns(c"Change the rules for one app, by appID from layout.windows or a key in layout.appRules. width is the percentage its columns start with. opacity is how solid its windows look while inactive. display is the id of the display it opens on. floating keeps it out of the row. Changes also apply to its open windows. Leave a field out to keep it, or pass null to return to the standard.")
+        ns(c"Change the rules for one app, by appID from layout.windows or a key in layout.appRules. width is the percentage its columns start with. opacity is how solid its windows look while inactive. display is the id of the display it opens on. floating keeps it out of the row. Changes also apply to its open windows. Leave a field out to keep it, or pass null to return to the standard."),
+        ns(c"Create an activity, a separate row of windows for every display. It starts empty and is not opened. layout.activities lists them."),
+        ns(c"Switch to an activity by name. The windows of the others wait out of sight."),
+        ns(c"Rename an activity."),
+        ns(c"Delete an activity. Its windows join the current one, or the one beside it when the current activity is deleted."),
+        ns(c"Send a window by ID to an activity by name. Sending to the current activity brings the window here.")
     ]
     for i in 0..names.len() {
         let tool = dict()
@@ -34,8 +39,8 @@ priv fn toolsList() -> u64 needs { Mac } {
         put(schema,ns(c"additionalProperties"),boolean(false))
         let props = dict()
         if i != 0 {
-            let tag = [0u64,0,0,105,0,120,121,122,0,0,0,0,0,0][i]
-            let key = if tag != 0 { preferenceArgument(tag) } else if i == 8 { ns(c"action") } else if i == 11 { ns(c"window_id") } else if i == 12 { ns(c"percent") } else if i == 13 { ns(c"app") } else if i>8 { choiceArgument(114+i) } else { [0u64,ns(c"window_id"),ns(c"action"),0,ns(c"rule")][i] }
+            let tag = [0u64,0,0,105,0,120,121,122,0,0,0,0,0,0,0,0,0,0,0][i]
+            let key = if tag != 0 { preferenceArgument(tag) } else if i == 8 { ns(c"action") } else if i == 11 { ns(c"window_id") } else if i == 12 { ns(c"percent") } else if i>13 { ns(c"name") } else if i == 13 { ns(c"app") } else if i>8 { choiceArgument(114+i) } else { [0u64,ns(c"window_id"),ns(c"action"),0,ns(c"rule")][i] }
             let spec = dict()
             put(spec,ns(c"type"),if i == 1 || i == 11 || i == 12 || tag != 0 { ns(c"integer") } else { ns(c"string") })
             if i == 2 { put(spec,ns(c"enum"),send(get(actions(),c"allKeys"),c"sortedArrayUsingSelector:",Mac.sel(c"compare:"))) }
@@ -62,6 +67,13 @@ priv fn toolsList() -> u64 needs { Mac } {
                 put(text,ns(c"type"),ns(c"string"))
                 put(props,ns(c"key"),text)
                 let _ = send(required,c"addObject:",ns(c"key"))
+            }
+            if i == 16 || i == 18 {
+                let extra = if i == 16 { ns(c"new_name") } else { ns(c"window_id") }
+                let part = dict()
+                put(part,ns(c"type"),if i == 16 { ns(c"string") } else { ns(c"integer") })
+                put(props,extra,part)
+                let _ = send(required,c"addObject:",extra)
             }
             if i == 13 {
                 let percents = [105u64,120]

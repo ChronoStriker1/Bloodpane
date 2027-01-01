@@ -4,11 +4,11 @@ namespace bloodpane
 priv struct Cell { top:u64, bottom:u64, w:f64, h:f64, group:u64 }
 @derive(Copy)
 priv struct Spot { id:u64, rect:Box, group:u64 }
-priv struct Map { open:bool, screen:u64, front:u64, pick:u64, spots:Vec<Spot>, held:u64, from:Point, moving:bool, onto:u64, after:bool }
+priv struct Map { open:bool, screen:u64, front:u64, pick:u64, spots:Vec<Spot>, held:u64, from:Point, moving:bool, onto:u64, after:bool, chips:Vec<Box> }
 priv struct Recent { ids:Vec<u64>, current:u64, since:f64 }
 
 priv fn closedMap() -> Map {
-    Map { open:false,screen:0,front:0,pick:0,spots:[],held:0,from:Point { x:0.0,y:0.0 },moving:false,onto:0,after:false }
+    Map { open:false,screen:0,front:0,pick:0,spots:[],held:0,from:Point { x:0.0,y:0.0 },moving:false,onto:0,after:false,chips:[] }
 }
 priv fn floatingGroup() -> u64 { 1000 }
 priv fn captionHeight() -> f64 { 26.0 }
@@ -175,13 +175,12 @@ priv fn caption(view:u64,text:u64,frame:Box,bold:bool) -> u64 needs { Mac } {
 }
 
 priv fn hintText() -> u64 needs { Mac } {
-    send(send(ns(c"Return or a number opens a window. Hyper + "),c"stringByAppendingString:",keyOf(36)),c"stringByAppendingString:",ns(c" pairs it with the current one. Drag to reorder. Escape closes."))
+    send(send(ns(c"Return or a number opens a window. Hyper + "),c"stringByAppendingString:",keyOf(36)),c"stringByAppendingString:",ns(c" pairs it with the current one. Drag to reorder or onto an activity. Escape closes."))
 }
 priv fn drawMap(d:Desktop,mut m:Map) needs { Mac } {
     let chosen = if m.pick<m.spots.len() { m.spots[m.pick].id } else { m.front }
     let area = d.screens[m.screen]
-    m.spots = flow(cells(d),area)
-    if m.spots.is_empty() { closeMap(mut m); return }
+    m.spots = flow(cells(d),Box { x:area.x,y:area.y+34.0,w:area.w,h:area.h-34.0 })
     m.pick = 0
     for i in 0..m.spots.len() { if m.spots[i].id == chosen { m.pick = i } }
     let transaction = Mac.cls(c"CATransaction")
@@ -259,6 +258,7 @@ priv fn drawMap(d:Desktop,mut m:Map) needs { Mac } {
     let _ = send(root,c"addSublayer:",mark)
     let _ = Mac.real(mark,Mac.sel(c"setZPosition:"),20.0)
     put(state(),ns(c"BPMark"),mark)
+    drawChips(d,mut m,view,root,area)
     let hint = caption(view,hintText(),Box { x:0.0,y:16.0,w:area.w,h:18.0 },false)
     let _ = send(hint,c"setAlignment:",1)
     showPick(m,area)
@@ -266,7 +266,44 @@ priv fn drawMap(d:Desktop,mut m:Map) needs { Mac } {
     let _ = get(transaction,c"commit")
     streamMap(m)
 }
+priv fn chipAt(chips:[Box],p:Point) -> u64 {
+    for i in 0..chips.len() {
+        let b = chips[i]
+        if p.x>=b.x && p.x<b.x+b.w && p.y>=b.y && p.y<b.y+b.h { return i }
+    }
+    chips.len()
+}
+priv fn drawChips(d:Desktop,mut m:Map,view:u64,root:u64,area:Box) needs { Mac } {
+    m.chips.clear()
+    let labels = Vec.new<u64>()
+    let widths = Vec.new<f64>()
+    let total = -10.0
+    for i in 0..d.activities.len()+1 {
+        if i == d.activities.len() && i>=mostActivities() { break }
+        let label = caption(view,if i<d.activities.len() { words(d.activities[i].name) } else { ns(c"+") },Box { x:0.0,y:0.0,w:10.0,h:18.0 },i<d.activities.len() && d.activities[i].id == d.activity)
+        let w = std.num.min(Mac.position(label,Mac.sel(c"fittingSize")).x,170.0)
+        labels.push(label)
+        widths.push(w)
+        total += w+38.0
+    }
+    let x = area.x+(area.w-total)/2.0
+    for i in 0..labels.len() {
+        let b = Box { x:x,y:area.y+18.0,w:widths[i]+28.0,h:30.0 }
+        m.chips.push(b)
+        let pill = plainLayer()
+        let _ = Mac.rect(pill,Mac.sel(c"setFrame:"),inside(b,area))
+        let _ = Mac.real(pill,Mac.sel(c"setCornerRadius:"),15.0)
+        let _ = send(pill,c"setBackgroundColor:",if i<d.activities.len() && d.activities[i].id == d.activity { cgColor(c"systemRedColor") } else { gray(1.0,0.14) })
+        let _ = Mac.real(pill,Mac.sel(c"setZPosition:"),-1.0)
+        let _ = send(root,c"addSublayer:",pill)
+        let text = inside(Box { x:b.x+14.0,y:b.y+6.0,w:widths[i],h:18.0 },area)
+        let _ = Mac.rect(labels[i],Mac.sel(c"setFrame:"),text)
+        x += b.w+10.0
+    }
+}
 priv fn showPick(m:Map,area:Box) needs { Mac } {
+    let _ = send(field(state(),c"BPRing"),c"setHidden:",if m.spots.is_empty() { 1 } else { 0 })
+    if m.spots.is_empty() { return }
     let _ = Mac.rect(field(state(),c"BPRing"),Mac.sel(c"setFrame:"),inside(around(m.spots[m.pick].rect,7.0),area))
 }
 priv fn streamMap(m:Map) needs { Mac } {
@@ -301,6 +338,8 @@ priv fn mapKey(d:Desktop,mut m:Map,key:u64) -> u64 needs { Mac } {
     let code = actionFor(key)
     let direction = if code == 4 || code == 37 || code == 38 || code == 40 { code } else { key }
     if key == 53 { closeMap(mut m); return 0 }
+    if code == 39 || code == 44 { return code }
+    if m.spots.is_empty() { return 0 }
     if key == 36 || key == 76 || key == 49 || (n>0 && n<=m.spots.len()) {
         let id = m.spots[if n>0 { n-1 } else { m.pick }].id
         closeMap(mut m)
@@ -319,6 +358,8 @@ priv fn mapPointer(d:Desktop,mut m:Map,event:u64) -> u64 needs { Mac } {
     let p = Mac.point(get(event,c"CGEvent"))
     let area = d.screens[m.screen]
     if kind == 1 {
+        let chip = chipAt(m.chips,p)
+        if chip<m.chips.len() { return if chip+1 == m.chips.len() && m.chips.len()>d.activities.len() { 44 } else { 610+chip } }
         let i = under(m.spots,p)
         if i == m.spots.len() { closeMap(mut m); return 0 }
         m.pick = i
@@ -361,6 +402,8 @@ priv fn mapPointer(d:Desktop,mut m:Map,event:u64) -> u64 needs { Mac } {
     }
     if kind == 2 {
         if m.moving {
+            let chip = chipAt(m.chips,p)
+            if chip<d.activities.len() { return 630+chip }
             if m.onto != 0 { return 135 }
             m.held = 0
             drawMap(d,mut m)

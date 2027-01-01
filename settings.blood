@@ -301,7 +301,7 @@ priv fn generalSection() -> u64 needs { Mac } {
 priv fn settingsContent() -> u64 needs { Mac } {
     let view = section()
     let tabs = Mac.auto(get(Mac.cls(c"NSSegmentedControl"),c"new"))
-    let names = [ns(c"Layout"),ns(c"Gestures"),ns(c"Shortcuts"),ns(c"Apps"),ns(c"General")]
+    let names = [ns(c"Layout"),ns(c"Gestures"),ns(c"Shortcuts"),ns(c"Apps"),ns(c"Activities"),ns(c"General")]
     let _ = send(tabs,c"setSegmentCount:",names.len())
     for i in 0..names.len() { let _ = Mac.pair(tabs,Mac.sel(c"setLabel:forSegment:"),names[i],i) }
     let _ = send(tabs,c"setTag:",140)
@@ -311,7 +311,7 @@ priv fn settingsContent() -> u64 needs { Mac } {
     let size = Mac.position(tabs,Mac.sel(c"fittingSize"))
     let _ = Mac.rect(tabs,Mac.sel(c"setFrame:"),rowBox(43.0,(settingsWidth()-size.x)/2.0,size.x,size.y))
     let sections = array()
-    for part in [layoutSection(),gestureSection(),shortcutSection(),appSection(),generalSection()] {
+    for part in [layoutSection(),gestureSection(),shortcutSection(),appSection(),activitySection(),generalSection()] {
         let _ = send(sections,c"addObject:",part)
         let _ = send(view,c"addSubview:",part)
     }
@@ -356,6 +356,7 @@ priv fn syncSettings() needs { Mac } {
     syncShortcuts()
     for pair in on { let _ = send(send(view,c"viewWithTag:",pair[0]),c"setState:",pair[1]) }
     syncRules()
+    syncActivities()
     drawPreview(false)
 }
 priv fn loginItem() -> u64 needs { Mac } { get(Mac.cls(c"SMAppService"),c"mainAppService") }

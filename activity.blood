@@ -1,0 +1,476 @@
+namespace bloodpane
+
+@derive(std.Json)
+priv struct Activity { id:u64, name:str, shown:u64, front:u64, homes:Vec<Home> }
+
+priv fn mostActivities() -> u64 { 9 }
+priv fn freshActivity(id:u64,name:str) -> Activity { Activity { id:id,name:name.clone(),shown:0,front:0,homes:[] } }
+priv fn activityAt(list:[Activity],id:u64) -> u64 {
+    for i in 0..list.len() { if list[i].id == id { return i } }
+    list.len()
+}
+priv fn named(list:[Activity],name:str) -> u64 {
+    for i in 0..list.len() { if list[i].name == name { return i } }
+    list.len()
+}
+priv fn freeName(list:[Activity],wanted:str) -> str {
+    if wanted != "" && wanted.len()<=60 && named(list,wanted) == list.len() { return wanted.clone() }
+    for n in 1u64..1000 {
+        let name = "Activity $n"
+        if n>list.len() && named(list,name) == list.len() { return name }
+    }
+    "Activity"
+}
+priv fn freeID(list:[Activity]) -> u64 {
+    let top = 0u64
+    for a in list { top = std.num.max(top,a.id) }
+    top+1
+}
+priv fn soundActivities(list:[Activity],current:u64) -> Vec<Activity> {
+    let result = Vec.new<Activity>()
+    for a in list {
+        if result.len() == mostActivities() || a.id == 0 || a.id>=0x100000000 || activityAt(result,a.id)<result.len() { continue }
+        let name = if a.name == "" || a.name.len()>60 || named(result,a.name)<result.len() { freeName(result,"") } else { a.name.clone() }
+        result.push(Activity { id:a.id,name:name,shown:std.num.min(a.shown,16),front:if a.front<0x100000000 { a.front } else { 0 },homes:if a.id == current { [] } else { a.homes.clone() } })
+    }
+    if result.is_empty() { result.push(freshActivity(1,"Main")) }
+    result
+}
+priv fn corner(b:Box,screens:[Box]) -> Box {
+    let best = b
+    let cost:f64 = -1.0
+    for f in screens {
+        for x in [f.x+f.w-1.0,f.x+1.0-b.w] {
+            let spot = Box { x:x,y:f.y+f.h-1.0,w:b.w,h:b.h }
+            let seen:f64 = 0.0
+            for g in screens {
+                let part = intersect(spot,g)
+                if part.w>0.0 && part.h>0.0 { seen += part.w*part.h }
+            }
+            if cost<0.0 || seen<cost { best = spot; cost = seen }
+        }
+    }
+    best
+}
+priv fn settleIn(mut homes:Vec<Home>,key:str,c:Column) {
+    for i in 0..homes.len() { if homes[i].key == key { homes[i].columns.push(c); return } }
+    homes.push(Home { key:key.clone(),carousel:false,columns:[c] })
+}
+
+priv fn blend(mut homes:Vec<Home>,old:[Home],shown:u64) {
+    for h in old {
+        let slot = 0u64
+        while slot<homes.len() && homes[slot].key != h.key { slot += 1 }
+        if slot == homes.len() { homes.push(Home { key:h.key.clone(),carousel:h.carousel,columns:[] }) }
+        let fresh = without(members(h.columns),members(homes[slot].columns))
+        for i in 0..std.num.min(shown,homes.len()) { if slot<shown { fresh = without(fresh,members(homes[i].columns)) } }
+        for c in visible(h.columns,fresh) { homes[slot].columns.push(c) }
+    }
+}
+
+priv fn parkedAt(d:Desktop,id:u64) -> u64 {
+    for i in 0..d.parked.len() { if d.parked[i].id == id { return i } }
+    d.parked.len()
+}
+priv fn hide(d:Desktop,w:Window) needs { Mac } { place(w.ax,corner(bounds(w.ax),d.screens),false) }
+priv fn shelve(mut d:Desktop,i:u64) needs { Mac } {
+    let w = d.windows[i].clone()
+    if w.floating { w.original = bounds(w.ax) }
+    hide(d,w)
+    d.parked.push(w.clone())
+    let _ = d.windows.remove(i) ?? w
+}
+priv fn unshelve(mut d:Desktop,activity:u64) -> Vec<u64> {
+    let ids = Vec.new<u64>()
+    let kept = Vec.new<Window>()
+    for w in d.parked {
+        let next = w.clone()
+        if w.activity == activity {
+            next.activity = d.activity
+            ids.push(w.id)
+            d.windows.push(next)
+        } else { kept.push(next) }
+    }
+    d.parked = kept
+    ids
+}
+priv fn seat(mut d:Desktop,ids:[u64]) needs { Mac } {
+    for id in ids {
+        let i = index(d,id)
+        if i == d.windows.len() { continue }
+        let w = d.windows[i]
+        let b = if w.floating { onscreen(w.original,d.screens) } else { target(d.strips[w.screen],id,d.screens[w.screen]) }
+        d.windows[i].start = b
+        d.windows[i].target = b
+        if w.floating { putBack(w.ax,b); continue }
+        let p = project(b,w.screen,d.screens)
+        place(w.ax,p,true)
+        resized(mut d,i,p)
+    }
+}
+priv fn freshStrips(mut d:Desktop) needs { Mac } {
+    d.strips.clear()
+    for i in 0..d.screens.len() {
+        let s = freshStrip()
+        s.carousel = d.homes[i].carousel
+        d.strips.push(s)
+    }
+}
+priv fn land(mut d:Desktop,wanted:u64) {
+    let i = index(d,wanted)
+    d.front = 0
+    if i<d.windows.len() {
+        d.front = wanted
+        d.active = d.windows[i].screen
+        if !d.windows[i].floating { focus(mut d.strips[d.active],wanted) }
+        return
+    }
+    if d.active>=d.strips.len() || d.strips[d.active].columns.is_empty() {
+        d.active = 0
+        for n in 0..d.strips.len() { if d.strips[d.active].columns.is_empty() { d.active = n } }
+    }
+    d.front = selected(d.strips[d.active])
+}
+priv fn summon(d:Desktop) needs { Mac } {
+    if d.front != 0 { raiseWindow(d,d.front) } else { let _ = send(app(),c"activateIgnoringOtherApps:",1) }
+}
+priv fn enter(mut d:Desktop,id:u64,wanted:u64) -> bool needs { Mac } {
+    let to = activityAt(d.activities,id)
+    if id == d.activity || to == d.activities.len() { return false }
+    let here = activityAt(d.activities,d.activity)
+    remember(mut d)
+    d.activities[here].homes = d.homes.clone()
+    d.activities[here].shown = d.strips.len()
+    d.activities[here].front = d.front
+    d.ignored = d.front
+    let i = 0u64
+    while i<d.windows.len() {
+        if d.windows[i].floating && alwaysFloats(d.windows[i].app) {
+            d.windows[i].activity = id
+            i += 1
+        } else { shelve(mut d,i) }
+    }
+    d.activity = id
+    d.past.clear()
+    d.homes = homeKeys(d.activities[to].homes,d.activities[to].shown,displayKeys(),disabled(c"StartCarousel"))
+    d.activities[to].homes = []
+    let ids = unshelve(mut d,id)
+    freshStrips(mut d)
+    rebuild(mut d)
+    adopt(mut d)
+    remember(mut d)
+    land(mut d,if wanted != 0 { wanted } else { d.activities[to].front })
+    seat(mut d,ids)
+    true
+}
+priv fn create(mut d:Desktop,name:str) -> u64 {
+    if d.activities.len()>=mostActivities() { return 0 }
+    let id = freeID(d.activities)
+    let fresh = freshActivity(id,freeName(d.activities,name))
+    d.activities.push(fresh)
+    id
+}
+priv fn sendAway(mut d:Desktop,window:u64,id:u64) needs { Mac } {
+    let to = activityAt(d.activities,id)
+    let i = index(d,window)
+    if to == d.activities.len() || id == d.activity {
+        let p = parkedAt(d,window)
+        if id != d.activity || p == d.parked.len() { return }
+        fetch(mut d,p)
+        return
+    }
+    if i == d.windows.len() {
+        let p = parkedAt(d,window)
+        if p<d.parked.len() && d.parked[p].activity != id { fetch(mut d,p); sendAway(mut d,window,id) }
+        return
+    }
+    let w = d.windows[i]
+    if w.floating && alwaysFloats(w.app) { return }
+    if !w.floating {
+        tidyHomes(mut d)
+        let c = d.strips[w.screen].columns[locate(d.strips[w.screen],window)]
+        settleIn(mut d.activities[to].homes,d.homes[w.screen].key,Column { top:window,bottom:0,lower:false,width:c.width,full:c.full })
+        remove(mut d.strips[w.screen],window)
+    }
+    d.windows[i].activity = id
+    d.activities[to].front = window
+    shelve(mut d,i)
+    remember(mut d)
+    d.past.clear()
+    if d.front == window {
+        d.ignored = window
+        land(mut d,0)
+        summon(d)
+    }
+}
+priv fn fetch(mut d:Desktop,p:u64) needs { Mac } {
+    let w = d.parked[p].clone()
+    w.activity = d.activity
+    w.screen = std.num.min(d.active,d.strips.len()-1)
+    let _ = d.parked.remove(p) ?? w
+    d.windows.push(w.clone())
+    if !w.floating { attach(mut d,w.id,w.screen) }
+    tidyHomes(mut d)
+    remember(mut d)
+    d.past.clear()
+    seat(mut d,[w.id])
+}
+priv fn discard(mut d:Desktop,id:u64) needs { Mac } {
+    let at = activityAt(d.activities,id)
+    if at == d.activities.len() || d.activities.len()<2 { return }
+    if id == d.activity {
+        let _ = enter(mut d,d.activities[if at == 0 { 1 } else { at-1 }].id,0)
+        summon(d)
+    }
+    let old = d.activities[at].clone()
+    let _ = d.activities.remove(at) ?? old
+    for i in 0..d.away.len() { if d.away[i].activity == id { d.away[i].activity = d.activity } }
+    remember(mut d)
+    blend(mut d.homes,homeKeys(old.homes,old.shown,displayKeys(),false),d.strips.len())
+    let ids = unshelve(mut d,id)
+    let front = d.front
+    rebuild(mut d)
+    adopt(mut d)
+    remember(mut d)
+    d.past.clear()
+    land(mut d,front)
+    seat(mut d,ids)
+}
+priv fn tidyHomes(mut d:Desktop) {
+    for n in 0..d.activities.len() {
+        let id = d.activities[n].id
+        if id == d.activity { continue }
+        let known = Vec.new<u64>()
+        for w in d.parked { if w.activity == id && !w.floating { known.push(w.id) } }
+        for a in d.away { if a.activity == id && !a.floating { known.push(a.id) } }
+        for h in 0..d.activities[n].homes.len() {
+            let next = visible(d.activities[n].homes[h].columns,known)
+            d.activities[n].homes[h].columns = next
+        }
+    }
+}
+priv fn nextActivity(d:Desktop) -> u64 { d.activities[(activityAt(d.activities,d.activity)+1)%d.activities.len()].id }
+
+priv fn queueActivity(what:std.ffi.CStr,name:u64,other:u64,window:u64) needs { Mac } {
+    let change = dict()
+    put(change,ns(c"do"),ns(what))
+    put(change,ns(c"name"),name)
+    if other != 0 { put(change,ns(c"to"),other) }
+    put(change,ns(c"window"),num(window))
+    let _ = send(field(state(),c"BPActivityQueue"),c"addObject:",change)
+    post(157)
+}
+priv fn runActivities(mut d:Desktop) needs { Mac } {
+    let list = field(state(),c"BPActivityQueue")
+    while get(list,c"count")>0 {
+        let change = Mac.auto(Mac.retain(get(list,c"firstObject")))
+        let _ = send(list,c"removeObjectAtIndex:",0)
+        let what = field(change,c"do")
+        let name = read(field(change,c"name"))
+        let at = named(d.activities,name)
+        if equal(what,c"create") { let _ = create(mut d,name); continue }
+        if at == d.activities.len() { continue }
+        let id = d.activities[at].id
+        if equal(what,c"switch") && enter(mut d,id,0) { summon(d); banner(d) }
+        if equal(what,c"rename") { renameActivity(mut d,at,read(field(change,c"to"))) }
+        if equal(what,c"delete") { discard(mut d,id) }
+        if equal(what,c"send") { sendAway(mut d,get(field(change,c"window"),c"unsignedLongLongValue"),id) }
+    }
+}
+priv fn renameActivity(mut d:Desktop,at:u64,name:str) {
+    if name == "" || name.len()>60 || named(d.activities,name)<d.activities.len() { return }
+    d.activities[at].name = name.clone()
+}
+priv fn activityKey(mut d:Desktop,key:u64,held:u64) needs { Mac } {
+    let count = d.activities.len()
+    if key == 39 && enter(mut d,nextActivity(d),0) { summon(d) }
+    if key == 42 && index(d,d.front)<d.windows.len() {
+        let to = if count == 1 { create(mut d,"") } else { nextActivity(d) }
+        sendAway(mut d,d.front,to)
+    }
+    if key == 44 {
+        let id = create(mut d,"")
+        if id != 0 && enter(mut d,id,0) { summon(d) }
+    }
+    if key>=610 && key<619 && key-610<count && enter(mut d,d.activities[key-610].id,0) { summon(d) }
+    if key>=630 && key<639 && key-630<count { sendAway(mut d,held,d.activities[key-630].id) }
+    if key>=640 && key<649 && key-640<count { discard(mut d,d.activities[key-640].id) }
+    if key<630 { banner(d) }
+}
+priv fn activityCode(k:u64) -> bool { k == 39 || k == 42 || k == 44 || k == 157 || (k>=610 && k<650) }
+
+priv fn banner(d:Desktop) needs { Mac } {
+    let panel = field(state(),c"BPBanner")
+    if panel == 0 {
+        panel = Mac.panel(get(Mac.cls(c"NSPanel"),c"alloc"),Mac.sel(c"initWithContentRect:styleMask:backing:defer:"),Box { x:0.0,y:0.0,w:100.0,h:44.0 },128,2,false)
+        let _ = send(panel,c"setLevel:",25)
+        let _ = send(panel,c"setIgnoresMouseEvents:",1)
+        let _ = send(panel,c"setHidesOnDeactivate:",0)
+        let _ = send(panel,c"setOpaque:",0)
+        let _ = send(panel,c"setCollectionBehavior:",72)
+        let _ = send(panel,c"setBackgroundColor:",get(Mac.cls(c"NSColor"),c"clearColor"))
+        let view = get(panel,c"contentView")
+        let _ = send(view,c"setWantsLayer:",1)
+        let _ = Mac.real(get(view,c"layer"),Mac.sel(c"setCornerRadius:"),14.0)
+        let _ = send(get(view,c"layer"),c"setBackgroundColor:",gray(0.065,0.78))
+        put(state(),ns(c"BPBanner"),panel)
+        Mac.release(panel)
+    }
+    let view = get(panel,c"contentView")
+    let _ = send(view,c"setSubviews:",array())
+    let label = caption(view,words(d.activities[activityAt(d.activities,d.activity)].name),Box { x:0.0,y:0.0,w:10.0,h:20.0 },true)
+    let wide = std.num.min(Mac.position(label,Mac.sel(c"fittingSize")).x,480.0)
+    let f = d.screens[std.num.min(d.active,d.screens.len()-1)]
+    let height = Mac.frame(get(get(Mac.cls(c"NSScreen"),c"screens"),c"firstObject"),Mac.sel(c"frame")).h
+    Mac.windowFrame(panel,Mac.sel(c"setFrame:display:"),Box { x:f.x+(f.w-wide)/2.0-24.0,y:height-f.y-f.h+222.0,w:wide+48.0,h:44.0 },true)
+    let _ = Mac.rect(label,Mac.sel(c"setFrame:"),Box { x:24.0,y:13.0,w:wide,h:18.0 })
+    let _ = get(panel,c"orderFrontRegardless")
+    let close = Mac.sel(c"orderOut:")
+    let _ = Mac.triple(Mac.cls(c"NSObject"),Mac.sel(c"cancelPreviousPerformRequestsWithTarget:selector:object:"),panel,close,0)
+    let _ = Mac.later(panel,Mac.sel(c"performSelector:withObject:afterDelay:"),close,0,1.1)
+}
+priv fn activityInfo(d:Desktop) -> u64 needs { Mac } {
+    let list = array()
+    for a in d.activities {
+        let entry = dict()
+        let ids = array()
+        for w in d.windows { if w.activity == a.id { let _ = send(ids,c"addObject:",num(w.id)) } }
+        for w in d.parked { if w.activity == a.id { let _ = send(ids,c"addObject:",num(w.id)) } }
+        put(entry,ns(c"name"),words(a.name))
+        put(entry,ns(c"active"),boolean(a.id == d.activity))
+        put(entry,ns(c"windows"),ids)
+        let _ = send(list,c"addObject:",entry)
+    }
+    list
+}
+priv fn activityMenu(menu:u64,d:Desktop) needs { Mac } {
+    let sub = Mac.auto(get(Mac.cls(c"NSMenu"),c"new"))
+    for i in 0..d.activities.len() {
+        let entry = menuItem(sub,c"Activity",610+i)
+        let _ = send(entry,c"setTitle:",words(d.activities[i].name))
+        let _ = send(entry,c"setState:",if d.activities[i].id == d.activity { 1 } else { 0 })
+    }
+    let _ = send(sub,c"addItem:",get(Mac.cls(c"NSMenuItem"),c"separatorItem"))
+    let _ = menuItem(sub,c"New Activity",44)
+    let _ = menuItem(sub,c"Send Window to Next Activity",42)
+    let _ = menuItem(sub,c"Edit Activities…",158)
+    let _ = send(item(menu,158),c"setSubmenu:",sub)
+}
+priv fn activitySection() -> u64 needs { Mac } {
+    let view = section()
+    for i in 0..mostActivities() {
+        let top = 92.0+i.to_f64()*34.0
+        let name = Mac.auto(Mac.rect(get(Mac.cls(c"NSTextField"),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(top,28.0,230.0,24.0)))
+        let _ = send(name,c"setTag:",600+i)
+        let _ = send(name,c"setTarget:",app())
+        let _ = send(name,c"setAction:",Mac.sel(c"bloodpane:"))
+        let _ = send(get(name,c"cell"),c"setSendsActionOnEndEditing:",1)
+        let _ = send(name,c"setAccessibilityLabel:",ns(c"Activity name"))
+        let _ = send(view,c"addSubview:",name)
+        let count = textLabel(ns(c""),rowBox(top,276.0,110.0,18.0))
+        let _ = send(count,c"setTag:",660+i)
+        let _ = send(count,c"setTextColor:",get(Mac.cls(c"NSColor"),c"secondaryLabelColor"))
+        let _ = send(view,c"addSubview:",count)
+        let open = pushButton(ns(c"Switch"),610+i)
+        let _ = Mac.rect(open,Mac.sel(c"setFrame:"),rowBox(top,392.0,92.0,28.0))
+        let _ = send(view,c"addSubview:",open)
+        let drop = pushButton(ns(c"Delete"),640+i)
+        let _ = Mac.rect(drop,Mac.sel(c"setFrame:"),rowBox(top,500.0,92.0,28.0))
+        let _ = send(view,c"addSubview:",drop)
+    }
+    noteRow(view,420.0,ns(c"Each activity has its own row of windows. Deleting one keeps its windows open."),0)
+    trailing(view,454.0,pushButton(ns(c"New Activity"),159))
+    view
+}
+priv fn syncActivities() needs { Mac } {
+    let view = settingsView()
+    if view == 0 { return }
+    let list = field(field(state(),c"BPLayout"),c"activities")
+    let count = get(list,c"count")
+    for i in 0..mostActivities() {
+        let entry = if i<count { send(list,c"objectAtIndex:",i) } else { 0 }
+        for tag in [600u64,610,640,660] { let _ = send(send(view,c"viewWithTag:",tag+i),c"setHidden:",if entry == 0 { 1 } else { 0 }) }
+        if entry == 0 { continue }
+        let name = send(view,c"viewWithTag:",600+i)
+        if get(name,c"currentEditor") == 0 { let _ = send(name,c"setStringValue:",field(entry,c"name")) }
+        let n = get(field(entry,c"windows"),c"count")
+        let _ = send(send(view,c"viewWithTag:",660+i),c"setStringValue:",send(get(num(n),c"stringValue"),c"stringByAppendingString:",if n == 1 { ns(c" window") } else { ns(c" windows") }))
+        let active = get(field(entry,c"active"),c"boolValue") != 0
+        let _ = send(send(view,c"viewWithTag:",610+i),c"setEnabled:",if active { 0 } else { 1 })
+        let _ = send(send(view,c"viewWithTag:",610+i),c"setTitle:",if active { ns(c"Current") } else { ns(c"Switch") })
+        let _ = send(send(view,c"viewWithTag:",640+i),c"setEnabled:",if count>1 { 1 } else { 0 })
+    }
+    let _ = send(send(view,c"viewWithTag:",159),c"setEnabled:",if count<mostActivities() { 1 } else { 0 })
+}
+
+test "activity names stay unique and there is always one" {
+    let none = soundActivities([],0)
+    assert none.len() == 1 && none[0].name == "Main" && none[0].id == 1
+    let list = Vec.new<Activity>()
+    for name in ["Work","","Work","Play"] { list.push(freshActivity(list.len()+1,name)) }
+    list.push(freshActivity(2,"Twin"))
+    let good = soundActivities(list,1)
+    assert good.len() == 4 && good[0].name == "Work" && good[3].name == "Play"
+    for i in 0..4 { assert good[i].name != "" && named(good,good[i].name) == i }
+    assert freeID(good) == 5 && freeName(good,"Home") == "Home" && freeName(good,"Play") != "Play"
+}
+test "waiting windows sit in the emptiest corner with one pixel showing" {
+    let mac = Box { x:0.0,y:39.0,w:1800.0,h:1130.0 }
+    let pad = Box { x:1800.0,y:39.0,w:1200.0,h:800.0 }
+    let w = Box { x:200.0,y:39.0,w:1350.0,h:1130.0 }
+    let alone = corner(w,[mac])
+    assert alone.x == 1799.0 && alone.y == 1168.0 && alone.w == 1350.0
+    let both = corner(w,[mac,pad])
+    let seen = intersect(both,mac)
+    let other = intersect(both,pad)
+    assert (seen.w<=1.0 || seen.h<=1.0) && (other.w<=1.0 || other.h<=1.0)
+}
+test "a window sent to another activity lands on the same display there" {
+    let homes = Vec.new<Home>()
+    homes.push(sampleHome("mac",[col(1,0,75)]))
+    settleIn(mut homes,"mac",col(2,0,60))
+    settleIn(mut homes,"pad",col(3,0,50))
+    assert layout(homes[0].columns) == "1:75 2:60 " && homes[1].key == "pad" && layout(homes[1].columns) == "3:50 "
+}
+test "deleting an activity never shows a window twice" {
+    let homes = Vec.new<Home>()
+    homes.push(sampleHome("mac",[col(1,0,75)]))
+    homes.push(sampleHome("pad",[col(1,0,60)]))
+    let old = homeKeys([sampleHome("mac",[col(2,0,75)]),sampleHome("pad",[col(3,4,60)]),sampleHome("mac",[col(2,0,75)])],1,["mac"],false)
+    blend(mut homes,old,1)
+    assert layout(homes[0].columns) == "1:75 2:75 "
+    assert layout(homes[1].columns) == "1:60 3/4:60 "
+    let seed = 9127u64
+    let names = ["mac","pad","tv"]
+    for _n in 0..500 {
+        let sides = Vec.new<Vec<Home>>()
+        for side in 0u64..2 {
+            let list = Vec.new<Home>()
+            for name in names {
+                let home = sampleHome(name,[])
+                for id in 1u64..7 {
+                    seed = (seed*48271)%2147483647
+                    if seed%3 == 0 { home.columns.push(col(id+side*(seed/7%2)*10,0,60)) }
+                }
+                list.push(home)
+            }
+            sides.push(list)
+        }
+        seed = (seed*48271)%2147483647
+        let shown = 1+seed%3
+        let mixed = Vec.new<Home>()
+        for name in names { mixed.push(sampleHome(name,[])) }
+        blend(mut mixed,sides[0],shown)
+        blend(mut mixed,sides[1],shown)
+        let seen = Vec.new<u64>()
+        for i in 0..mixed.len() {
+            let own = Vec.new<u64>()
+            for id in members(mixed[i].columns) {
+                assert !has(own,id) && (i>=shown || !has(seen,id))
+                own.push(id)
+                if i<shown { seen.push(id) }
+            }
+        }
+        for side in sides { for h in 0..shown { for id in members(side[h].columns) { assert has(seen,id) } } }
+    }
+}

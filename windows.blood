@@ -1,11 +1,12 @@
 namespace bloodpane
 
 priv struct Window {
-    id:u64, ax:u64, owner:u64, app:u64, screen:u64, original:Box, start:Box, target:Box, size:Point, checks:u64, seen:f64, floating:bool, animated:bool, opacity:u64
+    id:u64, ax:u64, owner:u64, app:u64, screen:u64, original:Box, start:Box, target:Box, size:Point, checks:u64, seen:f64, floating:bool, animated:bool, opacity:u64, activity:u64
 }
 priv struct Desktop {
     windows:Vec<Window>, areas:Vec<Obstacle>, strips:Vec<Strip>, screens:Vec<Box>, active:u64, front:u64, paused:bool,
-    homes:Vec<Home>, away:Vec<Away>, past:Vec<Shot>, session:str
+    homes:Vec<Home>, away:Vec<Away>, past:Vec<Shot>, session:str,
+    parked:Vec<Window>, activities:Vec<Activity>, activity:u64, ignored:u64
 }
 
 priv fn attr(el:u64,k:std.ffi.CStr) -> u64 needs { Mac } {
@@ -141,7 +142,19 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
             dirty = true
         }
     }
+    let lost = d.front != 0 && kept.len()<d.windows.len()
+    for w in kept { if w.id == d.front { lost = false } }
     d.windows = kept
+    let waiting = Vec.new<Window>()
+    for w in d.parked {
+        if send(ids,c"containsObject:",num(w.id)) != 0 { waiting.push(w.clone()); continue }
+        d.away.push(farewell(w,w.original))
+        Mac.release(w.ax)
+        Mac.release(w.owner)
+        Mac.release(w.app)
+        dirty = true
+    }
+    d.parked = waiting
     expire(mut d)
     let fresh = Vec.new<u64>()
     let popups = get(Mac.cls(c"NSMutableDictionary"),c"dictionary")
@@ -157,7 +170,7 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
         for j in 0..get(list,c"count") {
             let el = send(list,c"objectAtIndex:",j)
             let id = identify(el)
-            if id == 0 || index(d,id)<d.windows.len() || send(ids,c"containsObject:",num(id)) == 0 { continue }
+            if id == 0 || index(d,id)<d.windows.len() || parkedAt(d,id)<d.parked.len() || send(ids,c"containsObject:",num(id)) == 0 { continue }
             if get(attr(el,c"AXFullScreen"),c"boolValue") != 0 { continue }
             let role = attr(el,c"AXSubrole")
             let standard = send(role,c"isEqual:",ns(c"AXStandardWindow")) != 0
@@ -169,17 +182,20 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
             if !standard || get(a,c"activationPolicy") != 0 || get(attr(el,c"AXModal"),c"boolValue") != 0 || b.w<140.0 || b.h<100.0 { continue }
             let screen = screenFor(d.screens,b)
             let floating = alwaysFloats(a)
+            let home = d.activity
             let original = b
             let r = ruleFor(appKey(a))
             if recall(mut d,id,read(appKey(a)),pidOf(a)) is .Some(past) {
                 floating = past.floating
+                if past.activity != 0 && activityAt(d.activities,past.activity)<d.activities.len() && !alwaysFloats(a) { home = past.activity }
                 if past.original.w>0.0 { original = past.original }
             } else if !floating {
                 let to = displayAt(homeNames(d),r.display)
                 if to<d.strips.len() { screen = to }
                 if r.width != unset() { fresh.push(id) }
             }
-            d.windows.push(Window { id:id,ax:Mac.retain(el),owner:Mac.retain(owner),app:Mac.retain(a),screen:screen,original:original,start:b,target:b,size:Point { x:b.w,y:b.h },checks:0,seen:0.0,floating:floating,animated:false,opacity:r.opacity })
+            let next = Window { id:id,ax:Mac.retain(el),owner:Mac.retain(owner),app:Mac.retain(a),screen:screen,original:original,start:b,target:b,size:Point { x:b.w,y:b.h },checks:0,seen:0.0,floating:floating,animated:false,opacity:r.opacity,activity:home }
+            if home != d.activity { hide(d,next); d.parked.push(next) } else { d.windows.push(next) }
             dirty = true
         }
     }
@@ -191,9 +207,20 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
             widen(mut d.strips[w.screen],id,ruleFor(appKey(w.app)).width)
         }
         forget(mut d)
+        tidyHomes(mut d)
     }
     if obstacles(mut d,visible) { dirty = true }
     let slot = index(d,focused)
+    let other = parkedAt(d,focused)
+    if focused != d.ignored { d.ignored = 0 }
+    if other<d.parked.len() && focused != d.ignored {
+        if lost {
+            d.ignored = focused
+            land(mut d,0)
+            summon(d)
+        } else if enter(mut d,d.parked[other].activity,focused) { banner(d) }
+        return true
+    }
     if slot < d.windows.len() && (focused != d.front || dirty) {
         d.front = focused
         d.active = d.windows[slot].screen
@@ -459,6 +486,14 @@ priv fn releaseAll(mut d:Desktop) needs { Mac } {
         Mac.release(w.owner)
         Mac.release(w.app)
     }
+    for w in d.parked {
+        putBack(w.ax,onscreen(w.original,d.screens))
+        d.away.push(farewell(w,if w.floating { w.original } else { noBox() }))
+        Mac.release(w.ax)
+        Mac.release(w.owner)
+        Mac.release(w.app)
+    }
+    d.parked.clear()
     d.windows.clear()
     reconnect(mut d)
 }
@@ -485,6 +520,8 @@ priv fn toggleRule(mut d:Desktop,name:u64) needs { Mac } {
     let on = send(list,c"containsObject:",name) == 0
     if on { let _ = send(list,c"addObject:",name) } else { let _ = send(list,c"removeObject:",name) }
     put(defaults(),ns(c"Floating"),list)
+    let n = 0u64
+    while on && n<d.parked.len() { if send(appKey(d.parked[n].app),c"isEqual:",name) != 0 { fetch(mut d,n) } else { n += 1 } }
     for i in 0..d.windows.len() {
         if send(appKey(d.windows[i].app),c"isEqual:",name) != 0 { floatWindow(mut d,i,on) }
     }

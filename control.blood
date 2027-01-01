@@ -69,6 +69,7 @@ priv fn publishLayout(d:Desktop) needs { Mac } {
         let _ = send(windows,c"addObject:",entry)
     }
     put(info,ns(c"windows"),windows)
+    put(info,ns(c"activities"),activityInfo(d))
     put(state(),ns(c"BPLayout"),info)
 }
 
@@ -92,7 +93,7 @@ priv fn actions() -> u64 needs { Mac } {
         [ns(c"toggle_carousel"),8],[ns(c"toggle_float"),9],[ns(c"toggle_app_float"),35],
         [ns(c"previous_display"),33],[ns(c"next_display"),30],[ns(c"send_previous"),43],[ns(c"send_next"),47],
         [ns(c"toggle_live_background"),106],[ns(c"toggle_default_carousel"),131],[ns(c"open_settings"),108],[ns(c"request_accessibility"),103],[ns(c"quit"),104],
-        [ns(c"toggle_glass"),5],[ns(c"toggle_guide"),102],[ns(c"toggle_pause"),100],[ns(c"restore"),53],[ns(c"undo"),51],[ns(c"overview"),49],[ns(c"previous_window"),41],[ns(c"reset_shortcuts"),134],[ns(c"open_shortcuts"),136],[ns(c"toggle_pinch"),141],[ns(c"toggle_reverse_scroll"),142],[ns(c"toggle_reverse_swipe"),143],[ns(c"toggle_open_at_login"),132]
+        [ns(c"toggle_glass"),5],[ns(c"toggle_guide"),102],[ns(c"toggle_pause"),100],[ns(c"restore"),53],[ns(c"undo"),51],[ns(c"overview"),49],[ns(c"previous_window"),41],[ns(c"next_activity"),39],[ns(c"send_next_activity"),42],[ns(c"new_activity"),44],[ns(c"reset_shortcuts"),134],[ns(c"open_shortcuts"),136],[ns(c"toggle_pinch"),141],[ns(c"toggle_reverse_scroll"),142],[ns(c"toggle_reverse_swipe"),143],[ns(c"toggle_open_at_login"),132]
     ] { put(keys,pair[0],num(pair[1])) }
     keys
 }
@@ -178,6 +179,40 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         let _ = send(queue(),c"addObject:",rule)
         wake()
         return toolResult(ns(c"Queued rule removal. Verify with layout."),false)
+    }
+    if equal(name,c"create_activity") || equal(name,c"switch_activity") || equal(name,c"rename_activity") || equal(name,c"delete_activity") || equal(name,c"send_to_activity") {
+        let who = field(args,c"name")
+        let fresh = field(args,c"new_name")
+        let text = Mac.cls(c"NSString")
+        let making = equal(name,c"create_activity")
+        let naming = equal(name,c"rename_activity")
+        let sending = equal(name,c"send_to_activity")
+        if get(args,c"count") != (if naming || sending { 2 } else { 1 }) || send(who,c"isKindOfClass:",text) == 0 || (naming && send(fresh,c"isKindOfClass:",text) == 0) { return toolResult(ns(c"Expected the names in this tool's schema"),true) }
+        if get(field(info,c"paused"),c"boolValue") != 0 || !Mac.trust() { return toolResult(ns(c"Bloodpane is paused or lacks Accessibility access"),true) }
+        let list = field(info,c"activities")
+        let known = false
+        let taken = false
+        for i in 0..get(list,c"count") {
+            let other = field(send(list,c"objectAtIndex:",i),c"name")
+            if send(other,c"isEqual:",who) != 0 { known = true }
+            if naming && send(other,c"isEqual:",fresh) != 0 { taken = true }
+        }
+        let wanted = read(if naming { fresh } else { who })
+        if making == known || taken { return toolResult(if known || taken { ns(c"An activity already has that name") } else { ns(c"Choose a name from layout.activities") },true) }
+        if wanted == "" || wanted.len()>60 { return toolResult(ns(c"Use a name of 1 to 60 bytes"),true) }
+        if making && get(list,c"count")>=mostActivities() { return toolResult(ns(c"There can be nine activities"),true) }
+        if equal(name,c"delete_activity") && get(list,c"count")<2 { return toolResult(ns(c"The last activity cannot be deleted"),true) }
+        let window = get(field(args,c"window_id"),c"unsignedLongLongValue")
+        if sending {
+            let found = false
+            for i in 0..get(list,c"count") {
+                if send(field(send(list,c"objectAtIndex:",i),c"windows"),c"containsObject:",num(window)) != 0 { found = true }
+            }
+            if !found { return toolResult(ns(c"Expected a window ID from layout.activities"),true) }
+        }
+        queueActivity(if making { c"create" } else if naming { c"rename" } else if sending { c"send" } else if equal(name,c"delete_activity") { c"delete" } else { c"switch" },who,fresh,window)
+        wake()
+        return toolResult(ns(c"Queued. Read layout to verify the result."),false)
     }
     if equal(name,c"set_app_rule") {
         let id = field(args,c"app")

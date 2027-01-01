@@ -56,6 +56,17 @@ priv fn widen(mut s:Strip,id:u64,width:u64) {
 priv fn applyRule(mut d:Desktop,name:u64) needs { Mac } {
     let r = ruleFor(name)
     let to = displayAt(homeNames(d),r.display)
+    for i in 0..d.parked.len() {
+        let w = d.parked[i]
+        if send(appKey(w.app),c"isEqual:",name) == 0 { continue }
+        d.parked[i].opacity = r.opacity
+        let at = activityAt(d.activities,w.activity)
+        if r.width == unset() { continue }
+        for h in 0..d.activities[at].homes.len() {
+            let n = find(d.activities[at].homes[h].columns,w.id)
+            if n<d.activities[at].homes[h].columns.len() { d.activities[at].homes[h].columns[n].width = r.width.to_i64() }
+        }
+    }
     for i in 0..d.windows.len() {
         let w = d.windows[i]
         if send(appKey(w.app),c"isEqual:",name) == 0 { continue }

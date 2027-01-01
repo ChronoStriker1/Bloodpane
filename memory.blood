@@ -3,9 +3,9 @@ namespace bloodpane
 @derive(std.Json)
 priv struct Home { key:str, carousel:bool, columns:Vec<Column> }
 @derive(std.Json)
-priv struct Away { id:u64, app:str, pid:i64, floating:bool, original:Box, until:f64 }
+priv struct Away { id:u64, app:str, pid:i64, floating:bool, original:Box, until:f64, @std.json.Attrs(default: true) activity:u64 = 0 }
 @derive(std.Json)
-priv struct Saved { session:str, windows:Vec<Away>, displays:Vec<Home> }
+priv struct Saved { session:str, windows:Vec<Away>, displays:Vec<Home>, @std.json.Attrs(default: true) activities:Vec<Activity> = [], @std.json.Attrs(default: true) activity:u64 = 0 }
 
 priv fn noBox() -> Box { Box { x:0.0,y:0.0,w:0.0,h:0.0 } }
 priv fn find(columns:[Column],id:u64) -> u64 {
@@ -151,7 +151,9 @@ priv fn onscreen(b:Box,frames:[Box]) -> Box {
 
 priv fn finite(v:f64) -> bool { v>= -100000.0 && v<=100000.0 }
 priv fn sound(saved:Saved,session:str,now:f64) -> Saved {
-    let result = Saved { session:session.clone(),windows:[],displays:[] }
+    let activities = soundActivities(saved.activities,saved.activity)
+    let current = if activityAt(activities,saved.activity)<activities.len() { saved.activity } else { activities[0].id }
+    let result = Saved { session:session.clone(),windows:[],displays:[],activities:[],activity:current }
     let same = saved.session == session
     let known = Vec.new<u64>()
     for w in saved.windows {
@@ -161,14 +163,28 @@ priv fn sound(saved:Saved,session:str,now:f64) -> Saved {
         let usable = finite(b.x) && finite(b.y) && finite(b.w) && finite(b.h) && b.w>0.0 && b.h>0.0
         result.windows.push(Away {
             id:if same { w.id } else { w.id+0x10000000000 },app:w.app.clone(),pid:if same { w.pid } else { 0 },floating:w.floating,
-            original:if usable && same { b } else { noBox() },until:if same { 0.0 } else { now+300.0 }
+            original:if usable && same { b } else { noBox() },until:if same { 0.0 } else { now+300.0 },activity:if activityAt(activities,w.activity)<activities.len() { w.activity } else { current }
         })
     }
-    let tiled = Vec.new<u64>()
-    for w in result.windows { if !w.floating { tiled.push(w.id) } }
-    for h in saved.displays {
+    result.displays = soundHomes(saved.displays,tiledIn(result.windows,current),same)
+    for a in activities {
+        let next = a.clone()
+        next.homes = soundHomes(a.homes,tiledIn(result.windows,a.id),same)
+        if !same && a.front != 0 { next.front = a.front+0x10000000000 }
+        result.activities.push(next)
+    }
+    result
+}
+priv fn tiledIn(windows:[Away],activity:u64) -> Vec<u64> {
+    let ids = Vec.new<u64>()
+    for w in windows { if !w.floating && w.activity == activity { ids.push(w.id) } }
+    ids
+}
+priv fn soundHomes(homes:[Home],tiled:[u64],same:bool) -> Vec<Home> {
+    let result = Vec.new<Home>()
+    for h in homes {
         let home = Home { key:h.key.clone(),carousel:h.carousel,columns:[] }
-        let open = tiled.clone()
+        let open = without(tiled,[])
         for c in h.columns {
             let shift = if same { 0u64 } else { 0x10000000000 }
             if c.top>=0x100000000 || c.bottom>=0x100000000 { continue }
@@ -178,12 +194,12 @@ priv fn sound(saved:Saved,session:str,now:f64) -> Saved {
                 open = without(open,members([kept]))
             }
         }
-        result.displays.push(home)
+        result.push(home)
     }
     result
 }
 priv fn restored(text:str,session:str,now:f64) -> Saved {
-    let empty = Saved { session:"",windows:[],displays:[] }
+    let empty = Saved { session:"",windows:[],displays:[],activities:[],activity:0 }
     sound(std.json.decode<Saved>(text) ?? empty,session,now)
 }
 
@@ -219,11 +235,11 @@ priv fn displayKeys() -> Vec<str> needs { Mac } {
 }
 priv fn pidOf(a:u64) -> i64 needs { Mac } { Mac.pid(a,Mac.sel(c"processIdentifier")).to_i64() }
 priv fn farewell(w:Window,original:Box) -> Away needs { Mac } {
-    Away { id:w.id,app:read(appKey(w.app)),pid:pidOf(w.app),floating:w.floating,original:original,until:0.0 }
+    Away { id:w.id,app:read(appKey(w.app)),pid:pidOf(w.app),floating:w.floating,original:original,until:0.0,activity:w.activity }
 }
 priv fn hiddenTiles(d:Desktop) -> Vec<u64> {
     let ids = Vec.new<u64>()
-    for a in d.away { if !a.floating { ids.push(a.id) } }
+    for a in d.away { if !a.floating && a.activity == d.activity { ids.push(a.id) } }
     ids
 }
 priv fn shownTiles(d:Desktop) -> Vec<u64> {
@@ -278,6 +294,13 @@ priv fn recall(mut d:Desktop,id:u64,app:str,pid:i64) -> Option<Away> needs { Mac
             let next = renamed(d.homes[h].columns,record.id,id)
             d.homes[h].columns = next
         }
+        for n in 0..d.activities.len() {
+            if d.activities[n].front == record.id { d.activities[n].front = id }
+            for h in 0..d.activities[n].homes.len() {
+                let next = renamed(d.activities[n].homes[h].columns,record.id,id)
+                d.activities[n].homes[h].columns = next
+            }
+        }
     }
     .Some(record)
 }
@@ -325,12 +348,8 @@ priv fn reconnect(mut d:Desktop) needs { Mac } {
     if moved { d.past.clear() }
     d.screens = screens()
     d.areas.clear()
-    d.strips.clear()
-    for i in 0..d.screens.len() {
-        let s = freshStrip()
-        s.carousel = d.homes[i].carousel
-        d.strips.push(s)
-    }
+    freshStrips(mut d)
+    for w in d.parked { hide(d,w) }
     rebuild(mut d)
     for i in 0..d.windows.len() {
         if d.windows[i].floating { d.windows[i].screen = screenFor(d.screens,bounds(d.windows[i].ax)) }
@@ -341,7 +360,8 @@ priv fn reconnect(mut d:Desktop) needs { Mac } {
     d.front = 0
 }
 priv fn save(d:Desktop) needs { Mac } {
-    let saved = Saved { session:d.session.clone(),windows:[],displays:[] }
+    let saved = Saved { session:d.session.clone(),windows:[],displays:[],activities:d.activities.clone(),activity:d.activity }
+    for w in d.parked { saved.windows.push(farewell(w,w.original)) }
     for a in d.away { saved.windows.push(a.clone()) }
     for w in d.windows { saved.windows.push(farewell(w,w.original)) }
     for h in d.homes { saved.displays.push(h.clone()) }
@@ -353,6 +373,8 @@ priv fn load(mut d:Desktop) needs { Mac } {
     let saved = restored(read(send(defaults(),c"objectForKey:",ns(c"Layout"))),d.session,Mac.time())
     d.away = saved.windows.clone()
     d.homes = saved.displays.clone()
+    d.activities = saved.activities.clone()
+    d.activity = saved.activity
 }
 
 priv fn col(top:u64,bottom:u64,width:i64) -> Column { Column { top:top,bottom:bottom,lower:false,width:width,full:false } }
@@ -444,9 +466,10 @@ test "a layout saved before pairs had their own windows still loads" {
     let now = restored(old,"a",1.0)
     assert now.displays.len() == 1 && now.displays[0].carousel && layout(now.displays[0].columns) == "5:60 "
     assert now.displays[0].columns[0].mate == 0 && now.displays[0].columns[0].share == 50
+    assert now.activities.len() == 1 && now.activities[0].name == "Main" && now.activity == now.activities[0].id && now.windows[0].activity == now.activity
 }
 priv fn sampleAway(id:u64,app:str,pid:i64,until:f64) -> Away {
-    Away { id:id,app:app.clone(),pid:pid,floating:false,original:noBox(),until:until }
+    Away { id:id,app:app.clone(),pid:pid,floating:false,original:noBox(),until:until,activity:0 }
 }
 test "only a relaunched app can claim the place of a closed window" {
     let away = [sampleAway(5,"cmux",100,0.0),sampleAway(6,"cmux",100,500.0),sampleAway(7,"ardia",200,500.0)]
@@ -471,7 +494,7 @@ test "original frames from a missing display come back on screen" {
     assert lost.x == 0.0 && lost.y == 33.0 && lost.w == 1800.0 && lost.h == 700.0
 }
 test "a new login matches by app and the same login matches by window" {
-    let saved = Saved { session:"a",windows:[sampleAway(5,"cmux",100,9.0),sampleAway(6,"ardia",200,0.0)],displays:[sampleHome("mac",[col(5,6,60)])] }
+    let saved = Saved { session:"a",windows:[sampleAway(5,"cmux",100,9.0),sampleAway(6,"ardia",200,0.0)],displays:[sampleHome("mac",[col(5,6,60)])],activities:[],activity:0 }
     saved.windows[0].original = Box { x:10.0,y:40.0,w:800.0,h:600.0 }
     let text = std.json.encode(saved)
     let same = restored(text,"a",1000.0)
@@ -483,16 +506,33 @@ test "a new login matches by app and the same login matches by window" {
     assert layout(renamed(fresh.displays[0].columns,fresh.windows[1].id,41)) == "1099511627781/41:60 "
     assert claimable(fresh.windows,"ardia",77,1301.0) == 2
 }
+test "each activity keeps its own row through a restart and a new login" {
+    let saved = Saved { session:"s",windows:[],displays:[sampleHome("mac",[col(5,0,75),col(7,0,60)])],activities:[freshActivity(1,"Work"),freshActivity(3,"Play")],activity:1 }
+    for id in [5u64,7] {
+        let w = sampleAway(id,"cmux",100,0.0)
+        w.activity = if id == 5 { 1 } else { 3 }
+        saved.windows.push(w)
+    }
+    saved.activities[1].homes = [sampleHome("mac",[col(5,0,75),col(7,0,60)])]
+    saved.activities[1].front = 7
+    let text = std.json.encode(saved)
+    let same = restored(text,"s",10.0)
+    assert layout(same.displays[0].columns) == "5:75 " && layout(same.activities[1].homes[0].columns) == "7:60 " && same.activities[1].front == 7
+    let later = restored(text,"t",10.0)
+    assert later.activities[1].homes[0].columns[0].top == 7+0x10000000000 && later.activities[1].front == 7+0x10000000000 && later.activity == 1
+}
 test "saved layouts round trip and damaged ones load safely" {
     let seed = 77231u64
     for _round in 0..400 {
-        let saved = Saved { session:"s",windows:[],displays:[] }
+        let saved = Saved { session:"s",windows:[],displays:[],activities:[],activity:1 }
+        for n in 1u64..1+seed%4+1 { saved.activities.push(freshActivity(n,"Name ø $n")) }
         seed = (seed*48271)%2147483647
         let count = seed%9
         for id in 1..count+1 {
             seed = (seed*48271)%2147483647
             let w = sampleAway(id,["com.a","/Apps/ø \"x\"\\y","日本"][seed%3],(seed%90000).to_i64(),0.0)
             w.floating = seed%5 == 0
+            w.activity = 1+seed%saved.activities.len()
             w.original = Box { x:(seed%4000).to_f64()-2000.0,y:(seed%900).to_f64()+0.5,w:(seed%1700).to_f64()+1.0,h:640.0 }
             saved.windows.push(w)
         }
@@ -505,7 +545,7 @@ test "saved layouts round trip and damaged ones load safely" {
             c.full = seed%4 == 0
             c.mate = seed%9
             c.share = (20+seed%13*5).to_i64()
-            h.columns.push(c)
+            if w.activity == 1 { h.columns.push(c) } else { settleIn(mut saved.activities[w.activity-1].homes,"37D8832A",c) }
         }
         saved.displays.push(h)
         let text = std.json.encode(saved)
@@ -521,7 +561,17 @@ test "saved layouts round trip and damaged ones load safely" {
             let safe = restored(damaged,session,5.0)
             let ids = Vec.new<u64>()
             for w in safe.windows { assert w.id != 0 && !has(ids,w.id); ids.push(w.id) }
-            for place in safe.displays {
+            assert !safe.activities.is_empty() && activityAt(safe.activities,safe.activity)<safe.activities.len()
+            let places = safe.displays.clone()
+            for n in 0..safe.activities.len() {
+                let a = safe.activities[n]
+                assert a.name != "" && activityAt(safe.activities,a.id) == n && named(safe.activities,a.name) == n
+                for home in a.homes {
+                    for id in members(home.columns) { for p in safe.displays { assert find(p.columns,id) == p.columns.len() } }
+                    places.push(home.clone())
+                }
+            }
+            for place in places {
                 let seen = Vec.new<u64>()
                 for id in members(place.columns) { assert has(ids,id) && !has(seen,id); seen.push(id) }
                 for c in place.columns { assert c.top != 0 && c.width>=35 && c.width<=95 && c.width%5 == 0 && c.share>=20 && c.share<=80 && c.share%5 == 0 && (!c.lower || c.bottom != 0) }

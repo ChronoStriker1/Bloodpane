@@ -21,7 +21,7 @@ Work runs from top to bottom. The wallpaper engine starts after everything plann
 5. **Per-app rules**
    - [x] Width, transparency and display for each app, beside the existing always-float rule
 6. **Activities**
-   - [ ] Saved groups of windows, each with its own order, widths, stacks and displays
+   - [x] Saved groups of windows, each with its own order, widths, stacks and displays
 
 ## Then: wallpaper engine
 

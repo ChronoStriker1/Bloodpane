@@ -47,6 +47,9 @@ These are the default keys. To change one, open the **Shortcuts** tab in **Setti
 | , / . | Send the window to the previous or next display |
 | G | Toggle the inactive-window effect |
 | Space | Open or close the window overview |
+| ' | Open the next activity |
+| \\ | Send the current window to the next activity |
+| / | Start a new activity |
 | ; | Return to the previous window. Repeat to switch back |
 | Delete | Undo the last layout change |
 | Escape | Restore frames until the next layout command |
@@ -68,6 +71,16 @@ After you log in again, windows have new identities, so Bloodpane matches them b
 **Hyper + Delete** undoes the last layout change, up to 50 steps. It covers moving, stacking, pairing, resizing, filling, Carousel, floating, Hyper-dragging a tile out of the strip and sending a window to another display. Quick presses of N or M count as one step. Undo leaves open windows open and doesn't change which one is focused. Changing a floating-app rule, the default Carousel setting or the connected displays clears the history.
 
 The layout is saved in Bloodpane's preferences on this Mac. It contains app identifiers, window numbers, frames and display identifiers, and no window titles or contents.
+
+## Activities
+
+An activity is a saved group of windows, such as Work or Art. Each one keeps its own order, widths, stacks, pairs and displays. You start with one called Main and can have up to nine.
+
+**Hyper + /** starts an empty activity and opens it. New windows open in the current activity. **Hyper + '** moves to the next activity, and its name shows briefly at the bottom of the screen. **Hyper + \\** sends the current window to the next activity without leaving this one. Windows in other activities stay open just out of sight. Switching to one of them with Command + Tab or the Dock opens its activity.
+
+Apps set to always float stay visible in every activity. The overview lists your activities along the top. Click one to open it, click **+** to add one, or drag a window onto one to send it there. Rename and delete them in the **Activities** tab in Settings. Deleting an activity keeps its windows open and moves them to the current one. Switching activities, sending a window to another one or deleting one clears the undo history.
+
+Activities survive a relaunch. Pausing or quitting Bloodpane puts every window back on screen.
 
 ## Window overview
 
@@ -93,7 +106,7 @@ Bloodpane leaves windows above the normal desktop layer alone. It uses window ro
 
 ## Settings
 
-Choose **Settings…** from the menu. Changes apply and save immediately. Tabs group them into Layout, Gestures, Shortcuts, Apps and General. The preview at the top of Layout uses the same layout code as your real windows. Settings floats above the tiles, and Command + W closes it.
+Choose **Settings…** from the menu. Changes apply and save immediately. Tabs group them into Layout, Gestures, Shortcuts, Apps, Activities and General. The preview at the top of Layout uses the same layout code as your real windows. Settings floats above the tiles, and Command + W closes it.
 
 | Setting | Range | Standard |
 | --- | --- | --- |
@@ -151,7 +164,7 @@ Open Bloodpane, then configure your MCP client to launch the installed executabl
 printf '%s\n' "$HOME/Applications/Bloodpane.app/Contents/MacOS/Bloodpane"
 ```
 
-- **layout** returns app names, window IDs, focus, floating state, display columns, a matching `widths` list of percentages (100 is full width), `pairs` with their splits and layout settings. It includes `undoSteps`, `overview`, `openAtLogin`, `opacity`, `glass`, `liveBackground`, `shortcuts`, `guide`, `paused`, `accessibility`, `floatingApps`, `defaultWidthPercent`, `defaultCarousel`, `animationMilliseconds`, `scrollSensitivityPercent`, `swipeFingers`, `reverseSwipe`, `reverseScroll`, `pinch` and `mouseHyper`. Rules for apps without bundle identifiers contain executable paths. It omits window titles and contents.
+- **layout** returns app names, window IDs, focus, floating state, display columns, a matching `widths` list of percentages (100 is full width), `pairs` with their splits, `activities` with their window IDs and layout settings. It includes `undoSteps`, `overview`, `openAtLogin`, `opacity`, `glass`, `liveBackground`, `shortcuts`, `guide`, `paused`, `accessibility`, `floatingApps`, `defaultWidthPercent`, `defaultCarousel`, `animationMilliseconds`, `scrollSensitivityPercent`, `swipeFingers`, `reverseSwipe`, `reverseScroll`, `pinch` and `mouseHyper`. Rules for apps without bundle identifiers contain executable paths. It omits window titles and contents.
 - **set_opacity** takes an integer `percent` from 0 to 100 in steps of five, including the 60, 75 and 90 presets. It updates the slider and saves the value immediately.
 - **set_column_width** and **set_scroll_sensitivity** take an integer `percent`. **set_animation_duration** takes integer `milliseconds`. Each uses the range and step in the Settings table. To resize the focused column, use the `narrow`, `widen` and `toggle_full` commands.
 - **pair_with** takes a `window_id` and pairs that window with the focused one. **set_pair_split** takes the focused half's `percent`, from 20 to 80 in steps of five.
@@ -160,6 +173,7 @@ printf '%s\n' "$HOME/Applications/Bloodpane.app/Contents/MacOS/Bloodpane"
 - **set_shortcut** takes an `action` and a `key`, such as `H`, `F5` or `Space`. `shortcuts` in the layout lists every action and its key. A key already in use swaps with the action's old one. The `reset_shortcuts` command restores the defaults and `open_shortcuts` shows them in Settings.
 - **set_swipe_gesture** takes `fingers`: `off`, `three` or `four`. **set_mouse_hyper** takes `button`: `off`, `back` or `forward`. The `toggle_pinch`, `toggle_reverse_scroll` and `toggle_reverse_swipe` commands change the other gesture settings.
 - **focus** takes a numeric `window_id` from a tiled column in the layout.
+- **create_activity**, **switch_activity** and **delete_activity** take a `name`. **rename_activity** takes a `name` and `new_name`. **send_to_activity** takes a `window_id` and the `name` of an activity. Creating one doesn't open it.
 - **command** takes an `action` from the tool schema. For example, use `move_left`, `stack_below`, `widen` or `toggle_pause`. Menu actions include `toggle_pause`, `restore`, `toggle_float`, `toggle_app_float` (persistent), `toggle_carousel`, `toggle_glass`, `toggle_live_background`, `toggle_guide`, `toggle_default_carousel`, `toggle_open_at_login` and `open_settings`. The `undo` action reverses the last layout change. The `overview` action opens or closes the overview, and `previous_window` returns to the window used before. The `request_accessibility` action asks macOS for access. Only the user can approve permissions. The `quit` action restores windows and exits the manager. Reopen Bloodpane to continue.
 
 Actions enter the same queue as keyboard commands. Read the layout after the animation to confirm the result. The local message port is available to processes in your login session while Bloodpane runs. Only connect trusted clients. No network listener or separate Accessibility approval is needed.

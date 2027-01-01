@@ -1,6 +1,6 @@
 namespace bloodpane
 
-priv fn codes() -> [u64;24] { [4u64,37,38,40,16,31,32,34,36,45,46,3,8,9,35,33,30,43,47,5,49,41,51,53] }
+priv fn codes() -> [u64;27] { [4u64,37,38,40,16,31,32,34,36,45,46,3,8,9,35,33,30,43,47,5,49,41,39,42,44,51,53] }
 priv fn actionName(code:u64) -> u64 needs { Mac } {
     let all = actions()
     let names = get(all,c"allKeys")
@@ -17,7 +17,7 @@ priv fn actionTitle(slot:u64) -> u64 needs { Mac } {
         ns(c"Pair windows"),ns(c"Narrow"),ns(c"Widen"),ns(c"Fill window"),
         ns(c"Carousel"),ns(c"Float window"),ns(c"Float app"),ns(c"Previous display"),
         ns(c"Next display"),ns(c"Send to previous display"),ns(c"Send to next display"),ns(c"Transparency"),
-        ns(c"Window overview"),ns(c"Previous window"),ns(c"Undo layout change"),ns(c"Restore windows")
+        ns(c"Window overview"),ns(c"Previous window"),ns(c"Next activity"),ns(c"Send to next activity"),ns(c"New activity"),ns(c"Undo layout change"),ns(c"Restore windows")
     ][slot]
 }
 priv fn standardKeys() -> Vec<u64> {
@@ -35,7 +35,7 @@ priv fn assign(mut keys:Vec<u64>,slot:u64,key:u64) {
     keys[slot] = key
 }
 priv fn usable(keys:[u64]) -> bool {
-    if keys.len() != 24 { return false }
+    if keys.len() != codes().len() { return false }
     for i in 0..keys.len() {
         if keys[i]>=128 || (keys[i]>=54 && keys[i]<=63) || slotOf(keys,keys[i]) != i { return false }
     }
@@ -51,13 +51,23 @@ priv fn rekeyed(keys:[u64]) -> Vec<Change> {
 priv fn keysWith(changes:[Change]) -> Vec<u64> {
     let keys = standardKeys()
     for c in changes { if c.slot<keys.len() { keys[c.slot] = c.key } }
+    for i in 0..keys.len() {
+        let chosen = false
+        let taken = false
+        for c in changes {
+            if c.slot == i { chosen = true }
+            if c.slot != i && c.key == keys[i] { taken = true }
+        }
+        if chosen || !taken { continue }
+        for k in standardKeys() { if !has(keys,k) { keys[i] = k; break } }
+    }
     if usable(keys) { keys } else { standardKeys() }
 }
 priv fn chosenKeys() -> Vec<u64> needs { Mac } {
     let changes = Vec.new<Change>()
     let saved = send(defaults(),c"dictionaryForKey:",ns(c"Shortcuts"))
     if get(saved,c"count") == 0 { return standardKeys() }
-    for i in 0u64..24 {
+    for i in 0..codes().len() {
         let value = send(saved,c"objectForKey:",actionName(codes()[i]))
         if value != 0 && send(value,c"isKindOfClass:",Mac.cls(c"NSNumber")) != 0 { changes.push(Change { slot:i,key:get(value,c"unsignedLongLongValue") }) }
     }
@@ -140,12 +150,12 @@ priv fn syncShortcuts() needs { Mac } {
 }
 priv fn shortcutSection() -> u64 needs { Mac } {
     let view = section()
-    for i in 0u64..24 {
-        let x = 28.0+(i/12).to_f64()*292.0
-        let top = 88.0+(i%12).to_f64()*33.0
+    for i in 0..codes().len() {
+        let x = 28.0+(i/14).to_f64()*292.0
+        let top = 86.0+(i%14).to_f64()*29.0
         let _ = send(view,c"addSubview:",textLabel(actionTitle(i),rowBox(top,x,160.0,18.0)))
         let button = pushButton(ns(c""),400+codes()[i])
-        let _ = Mac.rect(button,Mac.sel(c"setFrame:"),rowBox(top,x+162.0,110.0,28.0))
+        let _ = Mac.rect(button,Mac.sel(c"setFrame:"),rowBox(top,x+162.0,110.0,26.0))
         let _ = send(view,c"addSubview:",button)
     }
     noteRow(view,500.0,ns(c"Hold Hyper with each key. Choosing a key that is in use swaps the two."),0)
@@ -167,8 +177,8 @@ test "choosing a used key swaps the two and never leaves a clash" {
         seed = (seed*48271)%2147483647
         let key = (seed/31)%128
         if key>=54 && key<=63 { continue }
-        assign(mut keys,seed%24,key)
-        assert usable(keys) && keys[seed%24] == key
+        assign(mut keys,seed%27,key)
+        assert usable(keys) && keys[seed%27] == key
     }
     keys[3] = keys[4]
     assert !usable(keys)
@@ -185,16 +195,23 @@ test "saved keys come back the same and damaged saves fall back to the defaults"
         seed = (seed*48271)%2147483647
         let key = (seed/31)%128
         if key>=54 && key<=63 { continue }
-        assign(mut keys,seed%24,key)
+        assign(mut keys,seed%27,key)
         let again = keysWith(rekeyed(keys))
         for i in 0..keys.len() { assert again[i] == keys[i] }
         let broken = rekeyed(keys)
-        broken.push(Change { slot:seed%24,key:128+seed%9000 })
+        broken.push(Change { slot:seed%27,key:128+seed%9000 })
         assert rekeyed(keysWith(broken)).is_empty()
     }
     assert keysWith([Change { slot:0,key:122 },Change { slot:900,key:5 }])[0] == 122
-    assert keysWith([Change { slot:0,key:37 }])[0] == 4
+    assert keysWith([Change { slot:0,key:120 },Change { slot:1,key:120 }])[0] == 4
 }
 test "function keys are numbered in order" {
     assert functionKey(122) == 1 && functionKey(111) == 12 && functionKey(90) == 20 && functionKey(4) == 21
+}
+test "a key chosen before a new action wanted it stays chosen" {
+    let float = slotOf(codes(),9)
+    let next = slotOf(codes(),39)
+    let keys = keysWith([Change { slot:float,key:39 }])
+    assert keys[float] == 39 && keys[next] == 9 && usable(keys)
+    assert keys[slotOf(codes(),4)] == 4
 }

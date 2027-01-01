@@ -151,6 +151,7 @@ priv fn setup() -> u64 needs { Mac } {
     let _ = send(item,c"setMenu:",menu)
     let _ = menuItem(menu,c"Pause Bloodpane",100)
     let _ = menuItem(menu,c"Window Overview",49)
+    let _ = menuItem(menu,c"Activities",158)
     let _ = menuItem(menu,c"Undo Layout Change",51)
     let _ = menuItem(menu,c"Restore Windows",53)
     let _ = menuItem(menu,c"Float This Window",9)
@@ -233,7 +234,7 @@ pub fn main() -> i32 {
 }
 
 priv fn guideFrame(f:Box) -> Box {
-    Box { x:f.x+(f.w-632.0)/2.0,y:f.y+18.0,w:632.0,h:167.0 }
+    Box { x:f.x+(f.w-632.0)/2.0,y:f.y+18.0,w:632.0,h:190.0 }
 }
 priv fn showGuide(panel:u64,active:u64) needs { Mac } {
     let list = get(Mac.cls(c"NSScreen"),c"screens")
@@ -265,11 +266,11 @@ priv fn fillGuide(panel:u64) needs { Mac } {
     let _ = Mac.real(layer,Mac.sel(c"setCornerRadius:"),16.0)
     let tint = Mac.tint(Mac.cls(c"NSColor"),Mac.sel(c"colorWithWhite:alpha:"),0.065,0.78)
     let _ = send(layer,c"setBackgroundColor:",get(tint,c"CGColor"))
-    let keys = [keyPair(4,37),keyPair(38,40),keyPair(16,31),keyPair(32,34),keyPair(45,46),keyOf(3),keyOf(36),keyOf(8),keyPair(33,30),keyPair(43,47),keyOf(9),keyOf(35),keyOf(5),keyOf(53),ns(c"Drag"),keyOf(51),keyOf(49),keyOf(41)]
-    let labels = [ns(c"Previous / next"),ns(c"Down / up"),ns(c"Move left / right"),ns(c"Stack / unstack"),ns(c"Narrow / widen"),ns(c"Fill window"),ns(c"Pair windows"),ns(c"Carousel"),ns(c"Focus display"),ns(c"Send to display"),ns(c"Float window"),ns(c"Float app"),ns(c"Transparency"),ns(c"Restore windows"),ns(c"Move / resize"),ns(c"Undo layout change"),ns(c"Window overview"),ns(c"Previous window")]
-    for i in 0u64..18 {
-        let x = 20.0+(i/6).to_f64()*201.0
-        let y = 132.0-(i%6).to_f64()*23.0
+    let keys = [keyPair(4,37),keyPair(38,40),keyPair(16,31),keyPair(32,34),keyPair(45,46),keyOf(3),keyOf(36),keyOf(8),keyPair(33,30),keyPair(43,47),keyOf(9),keyOf(35),keyOf(5),keyOf(53),ns(c"Drag"),keyOf(51),keyOf(49),keyOf(41),keyPair(39,42),keyOf(44)]
+    let labels = [ns(c"Previous / next"),ns(c"Down / up"),ns(c"Move left / right"),ns(c"Stack / unstack"),ns(c"Narrow / widen"),ns(c"Fill window"),ns(c"Pair windows"),ns(c"Carousel"),ns(c"Focus display"),ns(c"Send to display"),ns(c"Float window"),ns(c"Float app"),ns(c"Transparency"),ns(c"Restore windows"),ns(c"Move / resize"),ns(c"Undo layout change"),ns(c"Window overview"),ns(c"Previous window"),ns(c"Next / send activity"),ns(c"New activity")]
+    for i in 0..keys.len() {
+        let x = 20.0+(i/7).to_f64()*201.0
+        let y = 155.0-(i%7).to_f64()*23.0
         for part in 0u64..2 {
             let key = part == 0
             let label = send(Mac.cls(c"NSTextField"),c"labelWithString:",if key { keys[i] } else { labels[i] })
@@ -300,6 +301,7 @@ priv fn updateMenu(menu:u64,mut d:Desktop) needs { Mac } {
     checked(menu,5,!disabled(c"NoGlass"))
     syncValue(field(state(),c"BPOpacityRow"),105)
     checkPresets()
+    activityMenu(menu,d)
     syncSettings()
     checked(menu,8,d.strips[d.active].carousel)
     checked(menu,102,!disabled(c"HideGuide"))
@@ -319,7 +321,7 @@ priv fn pump(seconds:f64) needs { Mac } {
     if event != 0 { let _ = send(app(),c"sendEvent:",event) }
     let _ = get(app(),c"updateWindows")
 }
-priv fn dispatch(mut d:Desktop,key:u64) needs { Mac } {
+priv fn dispatch(mut d:Desktop,key:u64,held:u64) needs { Mac } {
     let i = index(d,d.front)
     if key>=0x200000000 {
         let j = index(d,key-0x200000000)
@@ -342,6 +344,10 @@ priv fn dispatch(mut d:Desktop,key:u64) needs { Mac } {
         floatWindow(mut d,i,on)
     } else if key == 156 {
         applyRules(mut d)
+    } else if key == 157 {
+        runActivities(mut d)
+    } else if activityCode(key) {
+        activityKey(mut d,key,held)
     } else if key == 35 && i<d.windows.len() {
         let name = appKey(d.windows[i].app)
         toggleRule(mut d,name)
@@ -364,7 +370,7 @@ priv fn dispatch(mut d:Desktop,key:u64) needs { Mac } {
     }
 }
 priv fn run(menu:u64) needs { Mac } {
-    let d = Desktop { windows:[],areas:[],strips:[],screens:[],homes:[],away:[],past:[],session:"",active:0,front:0,paused:false }
+    let d = Desktop { windows:[],areas:[],strips:[],screens:[],homes:[],away:[],past:[],session:"",active:0,front:0,paused:false,parked:[],activities:[],activity:0,ignored:0 }
     load(mut d)
     releaseAll(mut d)
     let hud = guide()
@@ -474,6 +480,13 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 132 { toggleLogin(); updateMenu(menu,mut d); continue }
             if k == 136 { openSettings(); showSection(2); continue }
             if k == 140 { showSection(get(send(settingsView(),c"viewWithTag:",140),c"selectedSegment")); continue }
+            if k == 158 { openSettings(); showSection(4); continue }
+            if k == 159 { let _ = create(mut d,""); updateMenu(menu,mut d); continue }
+            if k>=600 && k<609 {
+                if k-600<d.activities.len() { renameActivity(mut d,k-600,read(get(send(settingsView(),c"viewWithTag:",k),c"stringValue"))) }
+                updateMenu(menu,mut d)
+                continue
+            }
             if k>=150 && k<=155 {
                 editRule(k)
                 if k != 150 { syncRules() }
@@ -627,22 +640,26 @@ priv fn run(menu:u64) needs { Mac } {
                     d.active = d.windows[f].screen
                     focus(mut d.strips[d.active],d.front)
                 }
-            } else if k != 51 { dispatch(mut d,k) } else if !resumed { undo(mut d) }
+            } else if k != 51 { dispatch(mut d,k,map.held) } else if !resumed { undo(mut d) }
             remember(mut d)
-            if k != 51 && k != 131 && k != 35 && k != 156 && (!alike(before.homes,d.homes) || before.floating != floatingIds(d)) { record(mut d.past,before) }
+            if k != 51 && k != 131 && k != 35 && k != 156 && !activityCode(k) && (!alike(before.homes,d.homes) || before.floating != floatingIds(d)) { record(mut d.past,before) }
             if get(hud,c"isVisible") != 0 { showGuide(hud,d.active) }
             fraction = 0.0
             trail = 0.0
             arrange(mut d)
             motion = Mac.time()
-            activate = (k != 9 && k != 35 && k<119) || k>=0x100000000
+            activate = (k != 9 && k != 35 && k<119 && !activityCode(k)) || k>=0x100000000
             if k == 51 && (index(d,d.front) == d.windows.len() || d.windows[index(d,d.front)].floating) { activate = false }
             if activate {
                 d.front = selected(d.strips[d.active])
                 if !chained { raiseWindow(d,d.front); activate = false }
             }
             updateMenu(menu,mut d)
-            if map.open { drawMap(d,mut map) }
+            if map.open {
+                map.held = 0
+                if activityCode(k) { map.front = d.front }
+                drawMap(d,mut map)
+            }
         }
         if moved {
             pan(mut d,position)
