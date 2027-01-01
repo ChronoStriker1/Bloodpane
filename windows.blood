@@ -183,16 +183,15 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
             let el = send(list,c"objectAtIndex:",j)
             let id = identify(el)
             if id == 0 || index(d,id)<d.windows.len() || parkedAt(d,id)<d.parked.len() || send(ids,c"containsObject:",num(id)) == 0 { continue }
-            if get(attr(el,c"AXFullScreen"),c"boolValue") != 0 { continue }
             let role = attr(el,c"AXSubrole")
-            let standard = send(role,c"isEqual:",ns(c"AXStandardWindow")) != 0
             let b = bounds(el)
-            if rememberPanel(el,role,b,standard) {
-                put(popups,num(id),el)
+            let reason = skipReason(a,el,b,role,equal(role,c"AXStandardWindow"))
+            if reason == "Full screen" || reason == "Modal dialog" { continue }
+            let mode = treatment(a,el)
+            if reason != "" && mode == 0 {
+                if reason == "Popup clearance" { put(popups,num(id),el) }
                 continue
             }
-            if !standard || get(attr(el,c"AXModal"),c"boolValue") != 0 || b.w<140.0 || b.h<100.0 { continue }
-            if get(a,c"activationPolicy") == 1 && !accessoryWindow(get(attr(el,c"AXTitle"),c"length")>0,attr(el,c"AXCloseButton") != 0,attr(el,c"AXMinimizeButton") != 0,attr(el,c"AXZoomButton") != 0) { continue }
             let screen = screenFor(d.screens,b)
             let floating = alwaysFloats(a)
             let home = d.activity
@@ -207,6 +206,7 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
                 if to<d.strips.len() { screen = to }
                 if r.width != unset() { fresh.push(id) }
             }
+            if mode != 0 { floating = equal(mode,c"float") }
             let next = Window { id:id,ax:Mac.retain(el),owner:Mac.retain(owner),app:Mac.retain(a),screen:screen,original:original,start:b,target:b,size:Point { x:b.w,y:b.h },checks:0,seen:0.0,floating:floating,animated:false,opacity:r.opacity,activity:home }
             if home != d.activity { hide(d,next); d.parked.push(next) } else { d.windows.push(next) }
             dirty = true

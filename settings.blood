@@ -170,7 +170,7 @@ priv fn helpTip(control:u64,tag:u64) needs { Mac } {
         else if tag == 802 { c"Pause playback when the frontmost window is full screen." }
         else if tag == 803 { c"Open Colors to customize Bloodpane, macOS and other apps." }
         else if tag == 804 { c"Choose a saved rule or start a new one." }
-        else if tag == 805 { c"Follow system appearance or always use the day or night assignments." }
+        else if tag == 805 { c"Use macOS appearance, a fixed phase, or local sunrise and sunset. Solar mode needs Location access." }
         else if tag == 806 { c"Save this assignment. An existing rule with this name will be replaced." }
         else if tag == 807 { c"Remove the selected rule without deleting its wallpapers." }
         else if tag == 808 { c"Copy missing rules from Mirage without changing the originals." }
@@ -179,6 +179,17 @@ priv fn helpTip(control:u64,tag:u64) needs { Mac } {
         else if tag == 821 { c"Leave blank to match any network." }
         else if tag == 822 { c"Choose a wallpaper or separate multiple IDs with | to rotate them." }
         else if tag == 823 { c"Leave blank to use the daytime selection at night." }
+        else if tag == 818 { c"Enter a separate night interval in minutes. Leave blank to use the day interval." }
+        else if tag == 828 || tag == 829 { c"Visit each playlist entry once per shuffle cycle." }
+        else if tag == 951 { c"Choose a window and inspect its tracking status. Windows without Accessibility controls are read-only." }
+        else if tag == 952 || tag == 953 { c"Change this window now without saving a rule." }
+        else if tag == 955 || tag == 956 || tag == 957 { c"Apply now and to future matches in the same app. A missing identifier matches the entire role." }
+        else if tag == 960 || tag == 961 { c"Minimize or bring back one window. The scratchpad shortcut is customizable." }
+        else if tag == 964 { c"Save the active layout. Reusing a name replaces that snapshot." }
+        else if tag == 965 { c"Restore open windows by ID, then by app. Undo reverses the restore." }
+        else if tag == 968 { c"Let the selected app receive this Hyper shortcut, or give it back to Bloodpane." }
+        else if tag == 969 { c"Drop on either half of another tile to insert before or after it. Right-drag still resizes." }
+        else if tag == 973 { c"Restore the selected layout when the current display arrangement or Wi-Fi returns. Manual only removes the trigger." }
         else if tag == 824 { c"Rotate through the playlist every 1 to 1,440 minutes." }
         else if tag == 825 { c"Choose the display this rule applies to." }
         else if tag == 830 { c"Manual keeps your selection. Motion rules and static pictures use saved assignments." }

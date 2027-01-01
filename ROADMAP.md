@@ -23,6 +23,13 @@ Work runs from top to bottom. The wallpaper engine starts after everything plann
 6. **Activities**
    - [x] Saved groups of windows, each with its own order, widths, stacks and displays
 
+7. **Window tools**
+   - [x] Inspector, tracking reasons, tile and float overrides and title or role rules
+   - [x] Saved layout profiles with display and Wi-Fi triggers
+   - [x] Single-window scratchpad, app-specific shortcut pass-through and contextual guide
+   - [x] Optional direct Hyper-drag reordering and reviewed window commands
+   - [ ] Native opacity for other apps, broader natural-language commands and multi-window scratchpads
+
 ## Wallpaper engine
 
 Covers most of what Mirage does, written fresh in Blood for Bloodpane. Mirage is GPL-3.0, so its code is a reference for behavior and is not copied.
@@ -37,7 +44,8 @@ Covers most of what Mirage does, written fresh in Blood for Bloodpane. Mirage is
    - [x] Day and night, per display, Wi-Fi, playlists, battery and full screen
    - [x] Native static picture editor, Wi-Fi import, per-screen day/night fallback, missing file checks and MCP
    - [x] Import Mirage display assignments and referenced playlist IDs
-   - [ ] Preserve playlist timing, shuffle and geographic sunrise/sunset behavior
+   - [x] Timer intervals, per-phase shuffle and local sunrise/sunset mode
+   - [ ] Logon, time anchors, weekday schedules and non-rotating playlist imports
 3. **Scene wallpapers**
    - [x] Native Metal rendering of single-image PKGV0023/24 scenes with shake, iris and approximate fire
    - [x] Scene selection through the picker, rules and MCP with GPU frame sharing and pause

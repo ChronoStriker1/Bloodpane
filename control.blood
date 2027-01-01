@@ -84,7 +84,7 @@ priv fn actions() -> u64 needs { Mac } {
         [ns(c"toggle_carousel"),8],[ns(c"toggle_float"),9],[ns(c"toggle_app_float"),35],
         [ns(c"previous_display"),33],[ns(c"next_display"),30],[ns(c"send_previous"),43],[ns(c"send_next"),47],
         [ns(c"toggle_live_background"),106],[ns(c"toggle_default_carousel"),131],[ns(c"open_settings"),108],[ns(c"request_accessibility"),103],[ns(c"quit"),104],
-        [ns(c"toggle_glass"),5],[ns(c"toggle_guide"),102],[ns(c"toggle_pause"),100],[ns(c"restore"),53],[ns(c"undo"),51],[ns(c"overview"),49],[ns(c"previous_window"),41],[ns(c"next_activity"),39],[ns(c"send_next_activity"),42],[ns(c"new_activity"),44],[ns(c"reset_shortcuts"),134],[ns(c"open_shortcuts"),136],[ns(c"toggle_pinch"),141],[ns(c"toggle_reverse_scroll"),142],[ns(c"toggle_reverse_swipe"),143],[ns(c"toggle_open_at_login"),132],[ns(c"choose_wallpaper"),700],[ns(c"toggle_wallpaper"),701]
+        [ns(c"scratchpad"),1],[ns(c"toggle_glass"),5],[ns(c"toggle_guide"),102],[ns(c"toggle_pause"),100],[ns(c"restore"),53],[ns(c"undo"),51],[ns(c"overview"),49],[ns(c"previous_window"),41],[ns(c"next_activity"),39],[ns(c"send_next_activity"),42],[ns(c"new_activity"),44],[ns(c"reset_shortcuts"),134],[ns(c"open_shortcuts"),136],[ns(c"toggle_pinch"),141],[ns(c"toggle_reverse_scroll"),142],[ns(c"toggle_reverse_swipe"),143],[ns(c"toggle_open_at_login"),132],[ns(c"choose_wallpaper"),700],[ns(c"toggle_wallpaper"),701]
     ] { put(keys,pair[0],num(pair[1])) }
     keys
 }
@@ -144,6 +144,7 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         put(info,ns(c"wallpaper"),wallpaperInfo())
         return toolResult(jsonText(info),false)
     }
+    if equal(name,c"window_tools") { return windowControl(args) }
     if equal(name,c"bloodpane_assistant") { return assistantControl(args) }
     if equal(name,c"static_wallpapers") {
         if !obeys(args,pictureTool()) { return toolResult(ns(c"Invalid static picture arguments"),true) }
