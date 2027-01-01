@@ -1,0 +1,57 @@
+# Roadmap
+
+Work runs from top to bottom. The wallpaper engine starts after everything planned before it is done. Every feature needs its settings in the app and in MCP, and live effects run on the GPU.
+
+## Planned
+
+1. **Finding windows**
+   - [ ] Zoomed-out overview with live thumbnails
+   - [ ] Jump to a window by number
+   - [ ] Return to the previous window
+   - [ ] Drag to reorder columns in the overview
+2. **Customizable shortcuts**
+   - [ ] Change the key for any action
+   - [ ] Hyper guide that follows the chosen keys
+3. **Gestures and mouse**
+   - [ ] Gesture settings
+   - [ ] Mouse thumb button as Hyper
+4. **Pairs**
+   - [ ] Pair with a window several columns away
+   - [ ] Uneven splits such as 60/40
+5. **Per-app rules**
+   - [ ] Width, transparency and display for each app, beside the existing always-float rule
+6. **Activities**
+   - [ ] Saved groups of windows, each with its own order, widths, stacks and displays
+
+## Then: wallpaper engine
+
+Covers most of what Mirage does, written fresh in Blood for Bloodpane. Mirage is GPL-3.0, so its code is a reference for behavior and is not copied.
+
+1. **Player and picker**
+   - [ ] Video wallpapers decoded on the GPU, with the same frames on the desktop and behind dimmed tiles
+   - [ ] Separate player process, so a bad wallpaper cannot stop window management
+   - [ ] Pause based on what is actually visible
+   - [ ] Picker with search, sorting, filters and favorites, including the existing Mirage library
+   - [ ] One-time conversion for video formats macOS cannot play
+2. **Wallpaper rules manager**
+   - [ ] Day and night, per display, Wi-Fi, playlists, battery and full screen
+   - [ ] Import of the current Mirage automation and playlists
+3. **Scene wallpapers**
+   - [ ] Shaders converted to Metal once on import
+   - [ ] Shake and iris first, then every effect in the installed library, each compared with Mirage
+4. **Steam Workshop**
+   - [ ] Browse, search, download and update
+   - [ ] Sign-in and downloads through Valve's `steamcmd`
+5. **Wider Wallpaper Engine support**
+   - [ ] Web wallpapers through WebKit
+   - [ ] Particles, scripts, text, audio response and animated characters
+   - [ ] Compatibility label on anything that will not display correctly
+6. **MCP control for all of the above**
+
+Windows program wallpapers cannot run on macOS.
+
+## Needs a check on real hardware
+
+- [ ] Physical external displays and Sidecar
+- [ ] Three-finger swipes on the trackpad
+- [ ] Layout and Open at Login after a real restart
