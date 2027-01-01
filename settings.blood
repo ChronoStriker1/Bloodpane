@@ -140,7 +140,7 @@ priv fn helpTip(control:u64,tag:u64) needs { Mac } {
         else if tag == 102 { c"Show the shortcut guide while you hold Hyper." }
         else if tag == 144 { c"Use real window alpha when an app exposes a writable opacity attribute. Other windows use GPU compositing." }
         else if tag == 105 { c"Higher values make inactive windows more opaque." }
-        else if tag == 106 { c"Show what is behind translucent windows. Live capture may need Screen Recording permission." }
+        else if tag == 106 { c"Show overlapping tiles and other windows behind translucent tiles. Requires Screen Recording. Turn off for wallpaper only." }
         else if tag == 120 { c"Set the starting width of new columns as a percentage of the display." }
         else if tag == 121 { c"Choose how long windows take to move into place." }
         else if tag == 122 { c"Higher values move farther with the same amount of Hyper scrolling." }

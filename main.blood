@@ -21,6 +21,8 @@ priv extern service Mac {
     fn canCapture() -> bool = "CGPreflightScreenCaptureAccess";
     fn requestCapture() -> bool = "CGRequestScreenCaptureAccess";
     fn pixels(sample:u64) -> u64 = "CMSampleBufferGetImageBuffer";
+    fn pixelWidth(pixels:u64) -> u64 = "CVPixelBufferGetWidth";
+    fn pixelHeight(pixels:u64) -> u64 = "CVPixelBufferGetHeight";
     fn surface(pixels:u64) -> u64 = "CVPixelBufferGetIOSurface";
     fn store(out:u64,@ptr source:[u64],size:u64) -> u64 = "memcpy";
     fn output(stream:u64,sel:u64,target:u64,kind:u64,queue:u64,error:u64) -> bool = "objc_msgSend";

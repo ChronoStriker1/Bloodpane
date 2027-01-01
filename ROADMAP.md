@@ -28,6 +28,7 @@ Work runs from top to bottom. The wallpaper engine starts after everything plann
    - [x] Saved layout profiles with display and Wi-Fi triggers
    - [x] Single-window scratchpad, app-specific shortcut pass-through and contextual guide
    - [x] Optional direct Hyper-drag reordering and reviewed window commands
+   - [x] Live compositing of overlapping tiles with cropped GPU surfaces and per-window opacity
    - [x] Native opacity for cooperating apps with verified readback and composite fallback
    - [x] Reviewed commands for named windows, activities, layout profiles, input and window rules
    - [ ] Native opacity for apps without writable window alpha and multi-window scratchpads
