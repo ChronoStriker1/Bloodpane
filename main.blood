@@ -1,6 +1,9 @@
 namespace bloodpane
 
 priv extern service Mac {
+    fn mix(obj:u64,sel:u64,amount:f64,other:u64) -> u64 = "objc_msgSend";
+    fn power() -> u64 = "IOPSCopyPowerSourcesInfo";
+    fn supply(info:u64) -> u64 = "IOPSGetProvidingPowerSourceType";
     fn canCapture() -> bool = "CGPreflightScreenCaptureAccess";
     fn requestCapture() -> bool = "CGRequestScreenCaptureAccess";
     fn pixels(sample:u64) -> u64 = "CMSampleBufferGetImageBuffer";
@@ -220,6 +223,13 @@ pub fn main() -> i32 {
             Mac.drain(pool)
             return 0
         }
+        if get(args,c"count") == 4 && equal(send(args,c"objectAtIndex:",1),c"--mirage-rules") {
+            let data = Mac.cls(c"NSData")
+            let rows = mirageRules(decode(send(data,c"dataWithContentsOfFile:",send(args,c"objectAtIndex:",2))),decode(send(data,c"dataWithContentsOfFile:",send(args,c"objectAtIndex:",3))))
+            let _ = send(get(Mac.cls(c"NSFileHandle"),c"fileHandleWithStandardOutput"),c"writeData:",encode(rows))
+            Mac.drain(pool)
+            return 0
+        }
         if get(args,c"count") == 4 && equal(send(args,c"objectAtIndex:",1),c"--library") {
             let found = matching(gather([send(args,c"objectAtIndex:",2)]),decode(send(send(args,c"objectAtIndex:",3),c"dataUsingEncoding:",4)))
             let _ = send(get(Mac.cls(c"NSFileHandle"),c"fileHandleWithStandardOutput"),c"writeData:",encode(found))
@@ -296,7 +306,9 @@ priv fn fillGuide(panel:u64) needs { Mac } {
             let label = send(Mac.cls(c"NSTextField"),c"labelWithString:",if key { keys[i] } else { labels[i] })
             let font = if key { Mac.real(Mac.cls(c"NSFont"),Mac.sel(c"boldSystemFontOfSize:"),13.0) } else { Mac.real(Mac.cls(c"NSFont"),Mac.sel(c"systemFontOfSize:"),13.0) }
             let _ = send(label,c"setFont:",font)
-            let _ = send(label,c"setTextColor:",get(Mac.cls(c"NSColor"),c"whiteColor"))
+            let white = get(Mac.cls(c"NSColor"),c"whiteColor")
+            let color = field(state(),c"BPAccent")
+            let _ = send(label,c"setTextColor:",if key && color != 0 { Mac.mix(white,Mac.sel(c"blendedColorWithFraction:ofColor:"),0.55,color) } else { white })
             let _ = Mac.rect(label,Mac.sel(c"setFrame:"),Box { x:if key { x } else { x+52.0 },y:y,w:if key { 51.0 } else { 145.0 },h:19.0 })
             let _ = send(view,c"addSubview:",label)
         }
@@ -395,6 +407,7 @@ priv fn run(menu:u64) needs { Mac } {
     load(mut d)
     releaseAll(mut d)
     let hud = guide()
+    put(state(),ns(c"BPHud"),hud)
     let tap = 0u64
     let refresh:f64 = 0.0
     let motion:f64 = 0.0
@@ -410,12 +423,17 @@ priv fn run(menu:u64) needs { Mac } {
     let position:f64 = 0.0
     let g = Gesture { drag:0,origin:Point { x:0.0,y:0.0 },frame:d.screens[0],touches:false,pinch:0.0,last:0.0 }
     let map = closedMap()
+    let nextRuleCheck = 0.0
     let recent = Recent { ids:[],current:0,since:0.0 }
     updateMenu(menu,mut d)
     while true {
         let pool = Mac.pool()
         defer Mac.drain(pool)
         let now = Mac.time()
+        if now>=nextRuleCheck {
+            nextRuleCheck = now+5.0
+            if disabled(c"WallpaperAutomatic") || disabled(c"WallpaperAccent") { updatePapers() }
+        }
         follow(mut recent,d.front,now,false)
         if snap == 0.0 && now>=refresh && motion == 0.0 && g.drag == 0 {
             refresh = now + if tap == 0 || d.paused || idle { 1.5 } else { 0.7 }
@@ -502,6 +520,7 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 132 { toggleLogin(); updateMenu(menu,mut d); continue }
             if k == 136 { openSettings(); showSection(2); continue }
             if k == 140 { showSection(get(send(settingsView(),c"viewWithTag:",140),c"selectedSegment")); continue }
+            if k>=799 && k<=809 { automationAction(k); continue }
             if k>=700 && k<=727 {
                 wallpaperCode(k)
                 updateMenu(menu,mut d)

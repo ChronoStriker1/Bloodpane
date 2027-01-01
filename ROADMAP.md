@@ -34,8 +34,9 @@ Covers most of what Mirage does, written fresh in Blood for Bloodpane. Mirage is
    - [x] Picker with search, sorting, filters and favorites, including the existing Mirage library
    - [x] One-time conversion for video formats macOS cannot play
 2. **Wallpaper rules manager**
-   - [ ] Day and night, per display, Wi-Fi, playlists, battery and full screen
-   - [ ] Import of the current Mirage automation and playlists
+   - [x] Day and night, per display, Wi-Fi, playlists, battery and full screen
+   - [x] Import Mirage display assignments and referenced playlist IDs
+   - [ ] Preserve playlist timing, shuffle and geographic sunrise/sunset behavior
 3. **Scene wallpapers**
    - [ ] Shaders converted to Metal once on import
    - [ ] Shake and iris first, then every effect in the installed library, each compared with Mirage
@@ -55,3 +56,11 @@ Windows program wallpapers cannot run on macOS.
 - [ ] Physical external displays and Sidecar
 - [ ] Three-finger swipes on the trackpad
 - [ ] Layout and Open at Login after a real restart
+
+## Native theming
+
+- [x] Sample wallpaper accents in Blood for the overview, picker and shortcut guide, with MCP controls and readback.
+- [ ] Generate a full palette and contrast-aware light and dark variants from rendered frames, including wallpapers without previews.
+- [ ] Replace the theme script’s macOS accent and highlight updates while preserving Auto appearance.
+- [ ] Add independent theme targets for T3, Ardia, Brave, Helium, Zed, cmux, Zellij, tmux, Legcord, Hermes and SketchyBar. Use native configuration or supported app interfaces. Verify each target before retiring its script step.
+- [ ] Retire legacy Paneru and wallpaper bridge steps after the corresponding native features are active. Keep existing scripts running during migration.

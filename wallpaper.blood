@@ -3,6 +3,8 @@ namespace bloodpane
 priv fn assigned() -> u64 needs { Mac } { send(defaults(),c"dictionaryForKey:",ns(c"Wallpapers")) }
 priv fn everywhere() -> u64 needs { Mac } { ns(c"*") }
 priv fn choiceFor(display:u64) -> u64 needs { Mac } {
+    let automatic = send(field(state(),c"BPRulePicks"),c"objectForKey:",display)
+    if automatic != 0 { return automatic }
     let all = assigned()
     let own = send(all,c"objectForKey:",display)
     let pick = if own == 0 { send(all,c"objectForKey:",everywhere()) } else { own }
@@ -48,7 +50,7 @@ pub fn sleepChanged(_sender:u64,_action:u64,note:u64) {
 priv fn showWallpapers(force:bool) needs { Mac } {
     let list = array()
     let hide = !disabled(c"WallpaperAlwaysPlays")
-    let held = flag(c"BPAsleep") || disabled(c"WallpaperPaused")
+    let held = flag(c"BPAutoPaused") || flag(c"BPAsleep") || disabled(c"WallpaperPaused")
     for key in displayKeys() {
         let name = words(key)
         let pick = choiceFor(name)
@@ -142,6 +144,15 @@ test "a new wallpaper replaces a pending selection on overlapping displays" {
     assert !supersedes("left","right")
 }
 priv fn hang(item:u64,display:u64,path:u64) needs { Mac } {
+    if disabled(c"WallpaperAutomatic") {
+        put(defaults(),ns(c"WallpaperAutomatic"),boolean(false))
+        clear(state(),c"BPRulePicks")
+        clear(state(),c"BPMatches")
+        setFlag(c"BPAutoPaused",false)
+        setFlag(c"BPNetworkVisible",false)
+        let _ = send(rulePart(800),c"setState:",0)
+        if field(state(),c"BPAutomationView") != 0 { editorStatus("") }
+    }
     let pending = field(field(state(),c"BPConverting"),c"display")
     if pending != 0 && supersedes(read(display),read(pending)) { cancelConversion() }
     let entry = dict()
@@ -152,6 +163,7 @@ priv fn hang(item:u64,display:u64,path:u64) needs { Mac } {
     if send(display,c"isEqual:",everywhere()) == 0 && assigned() != 0 { let _ = send(all,c"addEntriesFromDictionary:",assigned()) }
     put(all,display,entry)
     put(defaults(),ns(c"Wallpapers"),all)
+    refreshAccent()
     if item != 0 {
         let past = dict()
         let old = send(defaults(),c"dictionaryForKey:",ns(c"WallpaperHistory"))
@@ -257,6 +269,7 @@ priv fn wallpaperInfo() -> u64 needs { Mac } {
     }
     put(info,ns(c"displays"),list)
     put(info,ns(c"playerOpen"),boolean(playing()))
+    put(info,ns(c"autoPaused"),boolean(flag(c"BPAutoPaused")))
     put(info,ns(c"paused"),boolean(disabled(c"WallpaperPaused")))
     put(info,ns(c"fit"),fitName())
     put(info,ns(c"volume"),num(preference(125)))
@@ -389,6 +402,7 @@ priv fn wallpaperMenu(menu:u64) needs { Mac } {
     let sub = Mac.auto(get(Mac.cls(c"NSMenu"),c"new"))
     let _ = send(sub,c"setAutoenablesItems:",0)
     let _ = menuItem(sub,c"Choose Wallpaper…",700)
+    let _ = menuItem(sub,c"Wallpaper Rules & Colors…",799)
     let pause = menuItem(sub,if disabled(c"WallpaperPaused") { c"Resume Wallpaper" } else { c"Pause Wallpaper" },701)
     let stop = menuItem(sub,c"Use macOS Wallpaper",702)
     for entry in [pause,stop] { let _ = send(entry,c"setEnabled:",if field(state(),c"BPTask") != 0 { 1 } else { 0 }) }
@@ -404,6 +418,9 @@ priv fn wallpaperSection() -> u64 needs { Mac } {
     sliderRow(view,208.0,ns(c"Volume"),125)
     switchRow(view,242.0,ns(c"Pause"),701)
     switchRow(view,276.0,ns(c"Pause when windows cover it"),712)
+    nameRow(view,380.0,ns(c"Automation and accents"))
+    trailing(view,380.0,pushButton(ns(c"Wallpaper Rules & Colors…"),799))
+    noteRow(view,424.0,ns(c"Choosing a wallpaper manually turns rules off."),0)
     trailing(view,328.0,pushButton(ns(c"Use macOS Wallpaper"),702))
     view
 }
@@ -414,7 +431,7 @@ priv fn currentTitles() -> u64 needs { Mac } {
         if get(title,c"length") != 0 && send(names,c"containsObject:",title) == 0 { let _ = send(names,c"addObject:",title) }
     }
     if get(names,c"count") == 0 { return ns(c"Using the macOS wallpaper.") }
-    let prefix = if disabled(c"WallpaperPaused") { ns(c"Paused ") } else { ns(c"Playing ") }
+    let prefix = if flag(c"BPAutoPaused") { ns(c"Paused by rule ") } else if disabled(c"WallpaperPaused") { ns(c"Paused ") } else { ns(c"Playing ") }
     send(prefix,c"stringByAppendingString:",send(names,c"componentsJoinedByString:",ns(c", ")))
 }
 priv fn syncWallpaper() needs { Mac } {

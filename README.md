@@ -150,6 +150,18 @@ The separate player uses AVFoundation and Core Animation to share playback betwe
 
 Size, volume and manual pause apply across displays. The defaults are fill, muted and automatic pause when covered. A video stays active while visible through dimmed tiles or on another display. **Use macOS Wallpaper** stops Bloodpane playback without changing the system wallpaper. Other wallpaper apps can continue running underneath.
 
+### Wallpaper Rules & Colors
+
+Open **Wallpaper Rules & Colors…** in Wallpaper settings or the Wallpaper menu. **Import Mirage** copies missing assignments by name, including IDs from referenced playlists. It leaves Mirage untouched. Imported lists start at 30 minutes per item. Review them before enabling rules. Scenes and web projects can be imported as IDs but cannot play yet. For a video needing conversion, play it once in the picker first.
+
+Choose **New rule**, give it a unique name and select a display. Leave Wi-Fi blank for any network. **Allow Wi-Fi…** requests macOS location permission so Bloodpane can read the network name. If the name is unavailable, only rules with an empty Wi-Fi field can match. Network matches take priority, then a specific display, then the first saved rule. Save under the same name to replace a rule.
+
+Choose a day video ID or enter a list like `123 | 456`. A blank night field follows day. Lists rotate on clock boundaries at the chosen interval (1–1440 minutes). **Follow macOS** follows light and dark appearance. Rules check every five seconds. With rules enabled, battery power and a focused full-screen window can pause playback independently of manual pause. Full-screen detection needs Accessibility access. A missing or unsupported selection falls back to the manual wallpaper. Setting a wallpaper manually turns off automatic rules across displays.
+
+**Wallpaper accent in Bloodpane** works independently. It samples a preview from the first display’s video, the running Mirage project or the macOS desktop image. It colors the picker selection, overview and shortcut guide without running a theme script or changing system appearance.
+
+MCP tool `wallpaper_rules` supports `list`, `open`, `request_wifi`, `import`, `save`, `delete` and `options`. Save a complete rule with `name`, `display` (default `*`), `wifi`, `day`, `night` and `minutes`. Set individual options with `enabled`, `phase` (auto, day or night), `battery`, `fullscreen` and `accent`. Read back saved rules, effective phase, network visibility, display matches and problems, automatic pause and sampled RGB with `list`.
+
 ## Menu and appearance
 
 **Floating Apps** can remove a rule even when the app is closed. iPhone Mirroring floats by default. Under **Inactive Window Opacity**, drag the slider from 0% to 100% in five-point steps or choose 60%, 75%, or 90%. The effect updates as you drag and Bloodpane remembers the value. At 0% an inactive tile can still receive clicks even when it looks invisible.

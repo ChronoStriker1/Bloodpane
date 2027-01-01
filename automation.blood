@@ -1,0 +1,467 @@
+namespace bloodpane
+
+priv fn priority(target:str,network:str,context:[str]) -> u64 {
+    let screen = context[0]
+    let wifi = context[1]
+    if target != "*" && target != screen { return 0 }
+    if network != "" && network != wifi { return 0 }
+    (if target == "*" { 1u64 } else { 2u64 }) + if network == "" { 0 } else { 2 }
+}
+test "network and display matches precede fallbacks" {
+    assert priority("*","",["A","Home"]) == 1
+    assert priority("A","",["A","Home"]) == 2
+    assert priority("*","Home",["A","Home"]) == 3
+    assert priority("A","Home",["A","Home"]) == 4
+    assert priority("A","Home",["B","Home"]) == 0
+    assert priority("A","Home",["A",""]) == 0
+}
+priv fn phaseList(day:str,night:str,dark:bool,minutes:u64,clock:u64) -> str {
+    let ids = std.text.split(if dark && night != "" { night } else { day },"|")
+    if ids.is_empty() || minutes == 0 { return "" }
+    std.text.trim(ids[(clock/minutes)%ids.len()])
+}
+test "playlists roll over and night falls back to day" {
+    assert phaseList("A | B","",true,15,15) == "B"
+    assert phaseList("A | B","",true,15,30) == "A"
+    assert phaseList("A","C | D",true,60,180) == "D"
+}
+priv fn listOrEmpty(value:u64) -> u64 needs { Mac } {
+    if send(value,c"isKindOfClass:",Mac.cls(c"NSArray")) == 0 { array() } else { value }
+}
+priv fn paperRules() -> u64 needs { Mac } {
+    listOrEmpty(send(defaults(),c"arrayForKey:",ns(c"WallpaperRules")))
+}
+priv fn ruleNumber(list:u64,name:u64) -> u64 needs { Mac } {
+    for i in 0..get(list,c"count") {
+        if send(name,c"isEqual:",field(send(list,c"objectAtIndex:",i),c"name")) != 0 { return i }
+    }
+    get(list,c"count")
+}
+priv fn sourceIds(source:u64,playlists:u64) -> str needs { Mac } {
+    let path = textIn(source,c"wallpaperID")
+    if get(path,c"length") != 0 { return read(get(path,c"lastPathComponent")) }
+    let key = textIn(source,c"playlistID")
+    if get(key,c"length") == 0 { return "" }
+    for i in 0..get(playlists,c"count") {
+        let p = send(playlists,c"objectAtIndex:",i)
+        if send(key,c"isEqual:",field(p,c"id")) == 0 { continue }
+        let items = listOrEmpty(field(p,c"items"))
+        let names = Vec.new<str>()
+        for j in 0..get(items,c"count") {
+            let item = send(items,c"objectAtIndex:",j)
+            let id = if read(item) != "" { item } else { textIn(item,c"wallpaperID") }
+            if get(id,c"length") != 0 { names.push(read(get(id,c"lastPathComponent"))) }
+        }
+        return std.text.join(names," | ")
+    }
+    ""
+}
+priv fn mirageRules(info:u64,book:u64) -> u64 needs { Mac } {
+    let list = array()
+    let profiles = listOrEmpty(field(info,c"profiles"))
+    let playlists = Mac.auto(get(listOrEmpty(field(book,c"saved")),c"mutableCopy"))
+    let current = field(book,c"currents")
+    if send(current,c"isKindOfClass:",Mac.cls(c"NSDictionary")) != 0 { let _ = send(playlists,c"addObjectsFromArray:",get(current,c"allValues")) }
+    for i in 0..get(profiles,c"count") {
+        let profile = send(profiles,c"objectAtIndex:",i)
+        let entries = listOrEmpty(field(profile,c"assignments"))
+        let name = read(textIn(profile,c"name"))
+        for j in 0..get(entries,c"count")/2 {
+            let key = read(send(entries,c"objectAtIndex:",2*j))
+            if !std.text.starts_with(key,"uuid:") || key.len()<=5 || name == "" { continue }
+            let target = key[5..key.len()].clone()
+            let pair = send(entries,c"objectAtIndex:",2*j+1)
+            let day = sourceIds(field(pair,c"daySource"),playlists)
+            let same = field(pair,c"useSameWallpaper")
+            let night = if send(same,c"isKindOfClass:",Mac.cls(c"NSNumber")) != 0 && get(same,c"boolValue") != 0 { "" } else { sourceIds(field(pair,c"nightSource"),playlists) }
+            if day == "" { continue }
+            let row = dict()
+            put(row,ns(c"name"),words("$name · $target"))
+            put(row,ns(c"display"),words(target))
+            put(row,ns(c"wifi"),textIn(profile,c"ssid"))
+            put(row,ns(c"day"),words(day))
+            put(row,ns(c"night"),words(night))
+            put(row,ns(c"minutes"),num(30))
+            let _ = send(list,c"addObject:",row)
+        }
+    }
+    list
+}
+priv fn importPapers() -> u64 needs { Mac } {
+    let data = Mac.cls(c"NSData")
+    let info = decode(send(data,c"dataWithContentsOfFile:",support(c"Mirage/automation-profiles.json")))
+    let book = decode(send(data,c"dataWithContentsOfFile:",support(c"Mirage/playlists.json")))
+    let fresh = mirageRules(info,book)
+    let all = Mac.auto(get(paperRules(),c"mutableCopy"))
+    let before = get(all,c"count")
+    for i in 0..get(fresh,c"count") {
+        let row = send(fresh,c"objectAtIndex:",i)
+        if ruleNumber(all,field(row,c"name")) == get(all,c"count") { let _ = send(all,c"addObject:",row) }
+    }
+    put(defaults(),ns(c"WallpaperRules"),all)
+    get(all,c"count")-before
+}
+priv fn policy(key:std.ffi.CStr) -> str needs { Mac } { read(send(defaults(),c"stringForKey:",ns(key))) }
+priv fn environmentNight() -> bool needs { Mac } {
+    let phase = policy(c"WallpaperPhase")
+    phase == "night" || (phase != "day" && policy(c"AppleInterfaceStyle") == "Dark")
+}
+priv fn updatePapers() needs { Mac } {
+    let enabled = disabled(c"WallpaperAutomatic")
+    let dark = environmentNight()
+    let picks = dict()
+    let matches = dict()
+    let list = paperRules()
+    let wifi = ""
+    let paused = false
+    if enabled {
+        if disabled(c"WallpaperBattery") {
+            let power = Mac.power()
+            if power != 0 { paused = equal(Mac.supply(power),c"Battery Power"); Mac.release(power) }
+        }
+        if disabled(c"WallpaperFullscreen") && Mac.trust() {
+            let a = Mac.ax(Mac.pid(get(workspace(),c"frontmostApplication"),Mac.sel(c"processIdentifier")))
+            if a != 0 {
+                paused = paused || get(attr(attr(a,c"AXFocusedWindow"),c"AXFullScreen"),c"boolValue") != 0
+                Mac.release(a)
+            }
+        }
+        for i in 0..get(list,c"count") {
+            if read(field(send(list,c"objectAtIndex:",i),c"wifi")) != "" {
+                wifi = read(get(get(get(Mac.cls(c"CWWiFiClient"),c"sharedWiFiClient"),c"interface"),c"ssid"))
+                break
+            }
+        }
+        for screen in displayKeys() {
+            let context = [screen.clone(),wifi.clone()]
+            let best = 0u64
+            let row = 0u64
+            for i in 0..get(list,c"count") {
+                let entry = send(list,c"objectAtIndex:",i)
+                let score = priority(read(field(entry,c"display")),read(field(entry,c"wifi")),context)
+                if score>best { best = score; row = entry }
+            }
+            if row == 0 { continue }
+            let id = phaseList(read(field(row,c"day")),read(field(row,c"night")),dark,get(field(row,c"minutes"),c"unsignedLongLongValue"),Mac.time().to_u64()/60)
+            let key = words(screen)
+            let pick = dict()
+            put(pick,ns(c"id"),words(id))
+            put(pick,ns(c"name"),field(row,c"name"))
+            put(matches,key,pick)
+            let all = library(60.0)
+            let entry = 0u64
+            for j in 0..get(all,c"count") {
+                let candidate = send(all,c"objectAtIndex:",j)
+                if send(field(candidate,c"id"),c"isEqual:",field(pick,c"id")) != 0 { entry = candidate; break }
+            }
+            if entry == 0 || equal(field(entry,c"state"),c"unsupported") {
+                put(pick,ns(c"problem"),ns(c"Unavailable or unsupported"))
+                continue
+            }
+            let path = field(entry,c"file")
+            if equal(field(entry,c"state"),c"convert") { path = convertedPath(entry) }
+            if !exists(path) { put(pick,ns(c"problem"),ns(c"Play once to convert or check file")); continue }
+            let choice = dict()
+            put(choice,ns(c"id"),field(entry,c"id"))
+            put(choice,ns(c"title"),field(entry,c"title"))
+            put(choice,ns(c"path"),path)
+            put(picks,key,choice)
+        }
+    }
+    let notify = send(matches,c"isEqual:",field(state(),c"BPMatches")) == 0 || flag(c"BPNetworkVisible") != (wifi != "") || flag(c"BPNight") != dark
+    setFlag(c"BPNight",dark)
+    put(state(),ns(c"BPMatches"),matches)
+    setFlag(c"BPNetworkVisible",wifi != "")
+    let changed = paused != flag(c"BPAutoPaused") || send(picks,c"isEqual:",field(state(),c"BPRulePicks")) == 0
+    setFlag(c"BPAutoPaused",paused)
+    put(state(),ns(c"BPRulePicks"),picks)
+    if changed { showWallpapers(false); post(713) }
+    refreshAccent()
+    if notify && field(state(),c"BPAutomationView") != 0 { editorStatus("") }
+}
+priv fn refreshAccent() needs { Mac } {
+    let old = keep(field(state(),c"BPAccent"))
+    sampleAccent()
+    if old == field(state(),c"BPAccent") { return }
+    let hud = field(state(),c"BPHud")
+    if hud != 0 { fillGuide(hud) }
+    if field(state(),c"BPAutomationView") != 0 { editorStatus("") }
+    let _ = send(field(state(),c"BPRing"),c"setBorderColor:",accentColor())
+    syncPicker()
+}
+priv fn sampleAccent() needs { Mac } {
+    if !disabled(c"WallpaperAccent") { clear(state(),c"BPAccent"); clear(state(),c"BPAccentID"); return }
+    let keys = displayKeys()
+    let paper = if keys.is_empty() { 0u64 } else { choiceFor(words(keys[0])) }
+    let id = field(paper,c"id")
+    let preview = 0u64
+    if get(id,c"length") == 0 {
+        let screen = get(get(Mac.cls(c"NSScreen"),c"screens"),c"firstObject")
+        if screen != 0 { preview = get(send(workspace(),c"desktopImageURLForScreen:",screen),c"path") }
+        if mirage() != 0 {
+            let prefs = Mac.auto(send(get(Mac.cls(c"NSUserDefaults"),c"alloc"),c"initWithSuiteName:",ns(c"cn.laobamac.Mirage")))
+            let current = decode(send(prefs,c"dataForKey:",ns(c"CurrentWallpaper")))
+            let path = get(send(Mac.cls(c"NSURL"),c"URLWithString:",textIn(current,c"wallpaperDirectory")),c"path")
+            let name = textIn(field(current,c"project"),c"preview")
+            if path != 0 && confined(read(name)) && exists(joined(path,name)) { preview = joined(path,name) }
+        }
+        id = preview
+    }
+    if id == 0 { clear(state(),c"BPAccent"); clear(state(),c"BPAccentID"); return }
+    if send(id,c"isEqual:",field(state(),c"BPAccentID")) != 0 { return }
+    if preview == 0 { preview = field(itemNamed(id),c"preview") }
+    clear(state(),c"BPAccent")
+    if !exists(preview) { return }
+    put(state(),ns(c"BPAccentID"),id)
+    let source = Mac.imageSource(send(Mac.cls(c"NSURL"),c"fileURLWithPath:",preview),0)
+    if source == 0 { return }
+    let options = dict()
+    put(options,ns(c"kCGImageSourceCreateThumbnailFromImageAlways"),boolean(true))
+    put(options,ns(c"kCGImageSourceThumbnailMaxPixelSize"),num(20))
+    let image = Mac.thumbnail(source,0,options)
+    Mac.release(source)
+    if image == 0 { return }
+    let bits = Mac.auto(send(get(Mac.cls(c"NSBitmapImageRep"),c"alloc"),c"initWithCGImage:",image))
+    Mac.release(image)
+    let best = 0.0
+    for y in 0..get(bits,c"pixelsHigh") {
+        for x in 0..get(bits,c"pixelsWide") {
+            let color = send(Mac.pair(bits,Mac.sel(c"colorAtX:y:"),x,y),c"colorUsingColorSpace:",get(Mac.cls(c"NSColorSpace"),c"sRGBColorSpace"))
+            let score = Mac.scalar(color,Mac.sel(c"saturationComponent"))*Mac.scalar(color,Mac.sel(c"brightnessComponent"))*Mac.scalar(color,Mac.sel(c"alphaComponent"))
+            if score>best { best = score; put(state(),ns(c"BPAccent"),color) }
+        }
+    }
+}
+priv fn accentColor() -> u64 needs { Mac } {
+    let color = field(state(),c"BPAccent")
+    if color == 0 { cgColor(c"systemRedColor") } else { get(color,c"CGColor") }
+}
+priv fn automationInfo() -> u64 needs { Mac } {
+    let info = dict()
+    put(info,ns(c"rules"),paperRules())
+    put(info,ns(c"enabled"),boolean(disabled(c"WallpaperAutomatic")))
+    put(info,ns(c"battery"),boolean(disabled(c"WallpaperBattery")))
+    put(info,ns(c"fullscreen"),boolean(disabled(c"WallpaperFullscreen")))
+    put(info,ns(c"accent"),boolean(disabled(c"WallpaperAccent")))
+    put(info,ns(c"autoPaused"),boolean(flag(c"BPAutoPaused")))
+    put(info,ns(c"wifiVisible"),boolean(flag(c"BPNetworkVisible")))
+    let phase = policy(c"WallpaperPhase")
+    put(info,ns(c"phase"),if phase == "" { ns(c"auto") } else { words(phase) })
+    put(info,ns(c"effectivePhase"),if environmentNight() { ns(c"night") } else { ns(c"day") })
+    let matches = field(state(),c"BPMatches")
+    put(info,ns(c"matches"),if matches == 0 { dict() } else { matches })
+    let color = field(state(),c"BPAccent")
+    if color != 0 {
+        let rgb = array()
+        for component in [c"redComponent",c"greenComponent",c"blueComponent"] {
+            let _ = send(rgb,c"addObject:",num((std.num.clamp(Mac.scalar(color,Mac.sel(component)),0.0,1.0)*255.0+0.5).to_u64()))
+        }
+        put(info,ns(c"accentRGB"),rgb)
+    }
+    info
+}
+priv fn editPaperRule(args:u64) -> str needs { Mac } {
+    let action = read(field(args,c"action"))
+    let result = ""
+    if action == "import" {
+        let total = importPapers()
+        result = "Imported $total new assignments. Existing rules were kept."
+    } else if action == "options" {
+        for pair in [[c"enabled",c"WallpaperAutomatic"],[c"fullscreen",c"WallpaperFullscreen"],[c"battery",c"WallpaperBattery"],[c"accent",c"WallpaperAccent"],[c"phase",c"WallpaperPhase"]] {
+            let v = field(args,pair[0])
+            if v != 0 { put(defaults(),ns(pair[1]),v) }
+        }
+    } else if action == "save" || action == "delete" {
+        let name = textIn(args,c"name")
+        if get(name,c"length") == 0 || equal(name,c"New rule") { return "Enter a unique rule name." }
+        let all = Mac.auto(get(paperRules(),c"mutableCopy"))
+        let at = ruleNumber(all,name)
+        if action == "delete" {
+            if at == get(all,c"count") { return "Choose a saved rule." }
+            let _ = send(all,c"removeObjectAtIndex:",at)
+        } else {
+            let row = dict()
+            put(row,ns(c"name"),name)
+            let display = textIn(args,c"display")
+            put(row,ns(c"display"),if get(display,c"length") == 0 { everywhere() } else { display })
+            for key in [c"wifi",c"day",c"night"] { put(row,ns(key),textIn(args,key)) }
+            if read(field(row,c"day")) == "" { return "Choose a daytime wallpaper." }
+            for k in [c"day",c"night"] {
+                let ids = read(field(row,k))
+                if ids == "" { continue }
+                for id in std.text.split(ids,"|") {
+                    if std.text.trim(id) == "" { return "Remove the empty playlist entry." }
+                }
+            }
+            let minutes = counted(field(args,c"minutes"),1.0,1440.0,30)
+            put(row,ns(c"minutes"),num(minutes))
+            if at == get(all,c"count") { let _ = send(all,c"addObject:",row) } else { let _ = Mac.pair(all,Mac.sel(c"replaceObjectAtIndex:withObject:"),at,row) }
+        }
+        put(defaults(),ns(c"WallpaperRules"),all)
+    }
+    updatePapers()
+    post(713)
+    wake()
+    result
+}
+priv fn rulePart(tag:u64) -> u64 needs { Mac } { send(field(state(),c"BPAutomationView"),c"viewWithTag:",tag) }
+priv fn loadRule() needs { Mac } {
+    let i = get(rulePart(804),c"indexOfSelectedItem")
+    let rows = paperRules()
+    let row = if i == 0 || i>get(rows,c"count") { 0u64 } else { send(rows,c"objectAtIndex:",i-1) }
+    let fields = [c"name",c"wifi",c"day",c"night"]
+    for n in 0..4 { let _ = send(rulePart(820+n),c"setStringValue:",textIn(row,fields[n])) }
+    let _ = send(rulePart(824),c"setIntegerValue:",if row == 0 { 30 } else { get(field(row,c"minutes"),c"integerValue") })
+    let menu = rulePart(825)
+    let _ = get(menu,c"removeAllItems")
+    let _ = send(menu,c"addItemWithTitle:",ns(c"All displays"))
+    let ids = array()
+    let _ = send(ids,c"addObject:",everywhere())
+    let screens = get(Mac.cls(c"NSScreen"),c"screens")
+    for key in displayKeys() {
+        let i = get(ids,c"count")-1
+        let _ = send(ids,c"addObject:",words(key))
+        if i>=get(screens,c"count") { let _ = send(menu,c"addItemWithTitle:",words(key)); continue }
+        let title = read(get(send(screens,c"objectAtIndex:",i),c"localizedName"))
+        let _ = send(menu,c"addItemWithTitle:",words("$title · $key"))
+    }
+    let target = if row == 0 { everywhere() } else { field(row,c"display") }
+    if send(ids,c"containsObject:",target) == 0 {
+        let _ = send(ids,c"addObject:",target)
+        let _ = send(menu,c"addItemWithTitle:",target)
+    }
+    put(state(),ns(c"BPRuleScreens"),ids)
+    let _ = send(menu,c"selectItemAtIndex:",send(ids,c"indexOfObject:",target))
+    let _ = send(rulePart(807),c"setEnabled:",if row == 0 { 0 } else { 1 })
+}
+priv fn refreshEditor(name:u64) needs { Mac } {
+    if field(state(),c"BPAutomationView") == 0 { return }
+    let menu = rulePart(804)
+    let _ = get(menu,c"removeAllItems")
+    let _ = send(menu,c"addItemWithTitle:",ns(c"New rule"))
+    let rows = paperRules()
+    for i in 0..get(rows,c"count") {
+        let _ = send(menu,c"addItemWithTitle:",field(send(rows,c"objectAtIndex:",i),c"name"))
+    }
+    let _ = send(menu,c"selectItemWithTitle:",if name != 0 && ruleNumber(rows,name)<get(rows,c"count") { name } else { ns(c"New rule") })
+    loadRule()
+    syncRuleOptions()
+}
+priv fn syncRuleOptions() needs { Mac } {
+    let keys = [c"WallpaperAutomatic",c"WallpaperBattery",c"WallpaperFullscreen",c"WallpaperAccent"]
+    for n in 0..4 { let _ = send(rulePart(800+n),c"setState:",if disabled(keys[n]) { 1 } else { 0 }) }
+    let mode = policy(c"WallpaperPhase")
+    let _ = send(rulePart(805),c"selectItemAtIndex:",if mode == "day" { 1 } else if mode == "night" { 2 } else { 0 })
+}
+priv fn editorButton(view:u64,tag:u64,title:u64,top:f64,x:f64,w:f64) needs { Mac } {
+    let b = pushButton(title,tag)
+    let _ = Mac.rect(b,Mac.sel(c"setFrame:"),rowBox(top,x,w,28.0))
+    let _ = send(view,c"addSubview:",b)
+}
+priv fn openAutomation() needs { Mac } {
+    let window = field(state(),c"BPAutomationWindow")
+    if window == 0 {
+        let view = section()
+        put(state(),ns(c"BPAutomationView"),view)
+        switchRow(view,38.0,ns(c"Enable wallpaper rules"),800)
+        choiceRow(view,71.0,ns(c"Day and night"),805,[ns(c"Follow macOS"),ns(c"Always day"),ns(c"Always night")])
+        switchRow(view,104.0,ns(c"Pause on battery"),801)
+        switchRow(view,137.0,ns(c"Pause in full screen"),802)
+        switchRow(view,170.0,ns(c"Wallpaper accent in Bloodpane"),803)
+        let swatch = textLabel(ns(c"●"),rowBox(165.0,505.0,28.0,32.0))
+        let _ = send(swatch,c"setTag:",827)
+        let _ = send(swatch,c"setFont:",Mac.real(Mac.cls(c"NSFont"),Mac.sel(c"systemFontOfSize:"),24.0))
+        let _ = send(view,c"addSubview:",swatch)
+        divider(view,211.0)
+        choiceRow(view,218.0,ns(c"Edit rule"),804,[])
+        editorButton(view,808,ns(c"Import Mirage"),218.0,211.0,152.0)
+        let labels = [ns(c"Name"),ns(c"Wi-Fi name"),ns(c"Day"),ns(c"Night"),ns(c"Minutes per item")]
+        for n in 0..5 {
+            let top = [252.0f64,316.0,348.0,380.0,412.0][n]
+            nameRow(view,top,labels[n])
+            let input = Mac.auto(Mac.rect(get(Mac.cls(if n == 2 || n == 3 { c"NSComboBox" } else { c"NSTextField" }),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(top,185.0,if n == 1 || n == 4 { 240.0 } else { 405.0 },25.0)))
+            let _ = send(input,c"setTag:",820+n)
+            let _ = send(input,c"setAccessibilityLabel:",labels[n])
+            let _ = send(input,c"setPlaceholderString:",[ns(c"Unique rule name"),ns(c"Any network"),ns(c"Choose or enter wallpaper IDs"),ns(c"Same as day"),ns(c"30")][n])
+            let _ = send(view,c"addSubview:",input)
+        }
+        choiceRow(view,284.0,ns(c"Display"),825,[])
+        let _ = Mac.rect(rulePart(825),Mac.sel(c"setFrame:"),rowBox(284.0,185.0,405.0,26.0))
+        editorButton(view,809,ns(c"Allow Wi-Fi…"),316.0,440.0,152.0)
+        noteRow(view,443.0,ns(c"Separate playlist IDs with |. Saving with an existing name replaces that rule."),0)
+        editorButton(view,807,ns(c"Delete Rule"),480.0,28.0,116.0)
+        editorButton(view,806,ns(c"Save Rule"),480.0,468.0,124.0)
+        noteRow(view,515.0,ns(c""),826)
+        window = settingsWindow(ns(c"Wallpaper Rules & Colors"),view,Box { x:0.0,y:0.0,w:settingsWidth(),h:settingsHeight() })
+        put(state(),ns(c"BPAutomationWindow"),window)
+    }
+    let items = library(0.0)
+    for tag in [822u64,823] {
+        let _ = get(rulePart(tag),c"removeAllItems")
+        for i in 0..get(items,c"count") {
+            let entry = send(items,c"objectAtIndex:",i)
+            if !equal(field(entry,c"state"),c"unsupported") { let _ = send(rulePart(tag),c"addItemWithObjectValue:",field(entry,c"id")) }
+        }
+    }
+    refreshEditor(0)
+    present(window)
+}
+priv fn editorStatus(message:str) needs { Mac } {
+    let status = message.clone()
+    if status == "" {
+        let n = get(paperRules(),c"count")
+        let phase = if environmentNight() { "Night" } else { "Day" }
+        let wifi = if !disabled(c"WallpaperAutomatic") { "Rules off" } else if flag(c"BPNetworkVisible") { "Wi-Fi available" } else { "Wi-Fi unknown or unused" }
+        let count = if n == 1 { "1 rule" } else { "$n rules" }
+        status = "$count · $phase · $wifi"
+        let matches = get(field(state(),c"BPMatches"),c"allValues")
+        for i in 0..get(matches,c"count") {
+            let matchInfo = send(matches,c"objectAtIndex:",i)
+            let id = read(field(matchInfo,c"id"))
+            let reason = read(field(matchInfo,c"problem"))
+            if reason != "" { status = "$status · $id: $reason"; break }
+            status = "$status · $id"
+        }
+    }
+    let swatch = rulePart(827)
+    let _ = send(swatch,c"setHidden:",if field(state(),c"BPAccent") == 0 { 1 } else { 0 })
+    if field(state(),c"BPAccent") != 0 { let _ = send(swatch,c"setTextColor:",field(state(),c"BPAccent")) }
+    let _ = send(rulePart(826),c"setStringValue:",words(status))
+    let _ = send(rulePart(826),c"setToolTip:",words(status))
+}
+priv fn automationAction(k:u64) needs { Mac } {
+    if k == 799 { openAutomation(); editorStatus(""); return }
+    if k == 804 { loadRule(); editorStatus(""); return }
+    if k == 809 {
+        let manager = Mac.auto(get(Mac.cls(c"CLLocationManager"),c"new"))
+        put(state(),ns(c"BPLocation"),manager)
+        let _ = get(manager,c"requestWhenInUseAuthorization")
+        return
+    }
+    let args = dict()
+    if k>=800 && k<=803 {
+        put(args,ns(c"action"),ns(c"options"))
+        put(args,[ns(c"enabled"),ns(c"battery"),ns(c"fullscreen"),ns(c"accent")][k-800],boolean(get(rulePart(k),c"state") == 1))
+    } else if k == 805 {
+        put(args,ns(c"action"),ns(c"options"))
+        put(args,ns(c"phase"),[ns(c"auto"),ns(c"day"),ns(c"night")][get(rulePart(805),c"indexOfSelectedItem")])
+    } else if k == 808 { put(args,ns(c"action"),ns(c"import")) }
+    else if k == 807 {
+        put(args,ns(c"action"),ns(c"delete"))
+        put(args,ns(c"name"),get(rulePart(804),c"titleOfSelectedItem"))
+    } else if k == 806 {
+        put(args,ns(c"action"),ns(c"save"))
+        let keys = [c"name",c"wifi",c"day",c"night"]
+        for n in 0..4 { put(args,ns(keys[n]),get(rulePart(820+n),c"stringValue")) }
+        let minutes = get(rulePart(824),c"integerValue")
+        if minutes<1 || minutes>1440 { editorStatus("Use 1 to 1440 minutes per wallpaper."); return }
+        put(args,ns(c"minutes"),num(minutes))
+        put(args,ns(c"display"),send(field(state(),c"BPRuleScreens"),c"objectAtIndex:",get(rulePart(825),c"indexOfSelectedItem")))
+    } else { return }
+    let message = editPaperRule(args)
+    if k == 808 || k == 807 || (k == 806 && message == "") { refreshEditor(if k == 806 { textIn(args,c"name") } else { 0 }) }
+    editorStatus(message)
+}
+priv fn automationTool() -> u64 needs { Mac } {
+    decode(send(ns(c"{\"name\":\"wallpaper_rules\",\"description\":\"List rules and live match state, open editor, request Wi-Fi access, import missing Mirage assignments, set options, save a complete rule by unique name or delete by name. Day and night use video IDs separated by |. Blank night follows day. Display defaults to *, wifi to any. Options control automatic rules, pause on battery or full screen, phase and Bloodpane accent.\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"action\"],\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"open\",\"request_wifi\",\"import\",\"save\",\"delete\",\"options\"]},\"phase\":{\"type\":\"string\",\"enum\":[\"auto\",\"day\",\"night\"]},\"minutes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1440},\"name\":{\"type\":\"string\"},\"wifi\":{\"type\":\"string\"},\"display\":{\"type\":\"string\"},\"day\":{\"type\":\"string\"},\"night\":{\"type\":\"string\"},\"enabled\":{\"type\":\"boolean\"},\"battery\":{\"type\":\"boolean\"},\"fullscreen\":{\"type\":\"boolean\"},\"accent\":{\"type\":\"boolean\"}}}}"),c"dataUsingEncoding:",4))
+}
