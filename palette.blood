@@ -121,6 +121,7 @@ priv fn finishPalette(task:u64) needs { Mac } {
     let palette = decode(data)
     if field(palette,c"accent") == 0 { return }
     put(state(),ns(c"BPPalette"),palette)
-    put(state(),ns(c"BPAccent"),swatchColor(field(palette,c"accent")))
+    if disabled(c"WallpaperAccent") { put(state(),ns(c"BPAccent"),swatchColor(field(palette,c"accent"))) }
+    applyTargets()
     applyTint()
 }

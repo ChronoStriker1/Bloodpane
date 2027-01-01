@@ -1,0 +1,174 @@
+namespace bloodpane
+
+priv fn themeKey(i:u64) -> std.ffi.CStr {
+    [c"macOSAccent",c"ardiaTheme",c"terminalTheme",c"zellijTheme",c"sharedPalette"][i]
+}
+priv fn usesPalette() -> bool needs { Mac } {
+    for i in 0..5 { if disabled(themeKey(i)) { return true } }
+    disabled(c"WallpaperAccent")
+}
+priv fn hexColor(rgb:u64) -> str needs { Mac } {
+    let digits = "0123456789abcdef"
+    let result = "#"
+    for i in 0..3 {
+        let v = get(send(rgb,c"objectAtIndex:",i),c"unsignedLongLongValue")
+        for j in [v/16,v%16] {
+            let digit = digits[j..j+1].clone()
+            result = "$result$digit"
+        }
+    }
+    result
+}
+priv fn macTheme(rgb:u64) -> str needs { Mac } {
+    let values = [0xff3b30u64,0xff9500,0xffcc00,0x34c759,0x007aff,0xaf52de,0xff2d55,0x8e8e93]
+    let best = 0u64
+    let distance = 200000.0
+    for i in 0..8 {
+        let d = 0.0
+        for j in 0..3 {
+            let delta = axis(rgb,j)-(values[i]/[65536u64,256,1][j]%256).to_f64()
+            d += delta*delta
+        }
+        if d<distance { best = i; distance = d }
+    }
+    let names = [c"Red",c"Orange",c"Yellow",c"Green",c"Blue",c"Purple",c"Pink",c"Graphite"]
+    let name = read(ns(names[best]))
+    let appID = [0u64]
+    let symbol = Mac.symbol(-2,c"kCFPreferencesAnyApplication")
+    if symbol == 0 { return "Preferences unavailable" }
+    let _ = Mac.copy(mut appID,symbol,8)
+    Mac.setGlobal(ns(c"AppleAccentColor"),if best == 7 { decimal(-1.0) } else { num(best) },appID[0])
+    Mac.setGlobal(ns(c"AppleHighlightColor"),ns(names[best]),appID[0])
+    Mac.setGlobal(ns(c"AppleAquaColorVariant"),num(if best == 7 { 6 } else { 1 }),appID[0])
+    if !Mac.saveGlobal(appID[0]) { return "Could not save system colors" }
+    let center = get(Mac.cls(c"NSDistributedNotificationCenter"),c"defaultCenter")
+    for event in [c"AppleColorPreferencesChangedNotification",c"AppleAquaColorVariantChanged",c"AppleHighlightColorChanged"] {
+        let _ = Mac.four(center,Mac.sel(c"postNotificationName:object:userInfo:deliverImmediately:"),ns(event),0,0,1)
+    }
+    "Accent and highlight · $name"
+}
+priv fn publishPalette(colors:u64) -> str needs { Mac } {
+    let file = picturePath(ns(c"~/.cache/wal/colors.json"))
+    let previous = decode(send(Mac.cls(c"NSData"),c"dataWithContentsOfFile:",file))
+    if send(previous,c"isKindOfClass:",Mac.cls(c"NSDictionary")) == 0 { return "No existing wal palette" }
+    let wal = Mac.auto(get(previous,c"mutableCopy"))
+    let entries = dict()
+    for i in 0..16 { put(entries,words("color$i"),words(hexColor(send(colors,c"objectAtIndex:",i)))) }
+    let special = dict()
+    put(special,ns(c"background"),field(entries,c"color0"))
+    put(special,ns(c"foreground"),field(entries,c"color7"))
+    put(special,ns(c"cursor"),field(entries,c"color7"))
+    put(wal,ns(c"special"),special)
+    put(wal,ns(c"colors"),entries)
+    if send(wal,c"isEqual:",previous) == 0 {
+        if Mac.pair(encode(wal),Mac.sel(c"writeToFile:atomically:"),file,1)%256 == 0 { return "Palette write failed" }
+    }
+    "Published 16 colors for shells and app integrations"
+}
+priv fn terminalTheme(colors:u64,zellij:bool) -> str needs { Mac } {
+    let target = picturePath(ns(c"~/.cache/wal/ghostty.conf"))
+    let text = ""
+    if zellij {
+        let config = Mac.triple(Mac.cls(c"NSString"),Mac.sel(c"stringWithContentsOfFile:encoding:error:"),picturePath(ns(c"~/.config/zellij/config.kdl")),4,0)
+        let name = ""
+        for line in std.text.split(read(config),"\n") {
+            if line == "theme \"pywal-a\"" { name = "pywal-a" }
+            if line == "theme \"pywal-b\"" { name = "pywal-b" }
+        }
+        if name == "" { return "No active pywal theme" }
+        target = picturePath(words("~/.config/zellij/themes/$name.kdl"))
+        text = "themes {\n    $name {\n"
+        let labels = ["fg","bg","black","red","green","yellow","blue","magenta","cyan","white","orange"]
+        for i in 0..11 {
+            let key = labels[i]
+            let value = hexColor(send(colors,c"objectAtIndex:",[7u64,0,8,1,2,3,4,5,6,15,9][i]))
+            text = "$text        $key \"$value\"\n"
+        }
+        text = "$text    }\n}\n"
+    } else {
+        let bg = hexColor(get(colors,c"firstObject"))
+        let fg = hexColor(send(colors,c"objectAtIndex:",7))
+        text = "background = $bg\nforeground = $fg\ncursor-color = $fg\nselection-background = $fg\nselection-foreground = $bg\n"
+        for i in 0..16 {
+            let value = hexColor(send(colors,c"objectAtIndex:",i))
+            text = "${text}palette = $i=$value\n"
+        }
+    }
+    if !exists(target) { return "Existing theme file missing" }
+    let data = send(words(text),c"dataUsingEncoding:",4)
+    let touched = false
+    for file in [target,if zellij { 0u64 } else { picturePath(ns(c"~/.cache/wal/colors-ghostty")) }] {
+        if !exists(file) || send(data,c"isEqual:",send(Mac.cls(c"NSData"),c"dataWithContentsOfFile:",file)) != 0 { continue }
+        touched = true
+        if Mac.pair(data,Mac.sel(c"writeToFile:atomically:"),file,1)%256 == 0 { return "Theme write failed" }
+    }
+    if touched {
+        if !zellij && exists(ns(c"/opt/homebrew/bin/cmux")) { let _ = launched(ns(c"/opt/homebrew/bin/cmux"),[ns(c"reload-config")],0,0) }
+    }
+    if zellij { "Saved to active theme · new sessions" } else { "Saved to Ghostty wal theme" }
+}
+priv fn syncTargets() needs { Mac } {
+    let view = field(state(),c"BPTargetView")
+    if view == 0 { return }
+    for i in 0..5 {
+        let _ = send(send(view,c"viewWithTag:",861+i),c"setState:",if disabled(themeKey(i)) { 1 } else { 0 })
+        let status = field(field(state(),c"BPThemeStatus"),themeKey(i))
+        let _ = send(send(view,c"viewWithTag:",891+i),c"setStringValue:",if !disabled(themeKey(i)) { ns(c"Off") } else if status == 0 { ns(c"Waiting for a palette") } else { status })
+    }
+}
+priv fn applyTargets() needs { Mac } {
+    let palette = field(state(),c"BPPalette")
+    let colors = field(palette,if environmentNight() { c"dark" } else { c"light" })
+    let status = dict()
+    let prior = field(state(),c"BPThemeStatus")
+    if colors != 0 {
+        for i in 0..5 {
+            let key = themeKey(i)
+            if !disabled(key) { continue }
+            if i<2 && field(prior,key) != 0 && field(state(),c"BPThemeColors") == colors {
+                put(status,ns(key),field(prior,key))
+                continue
+            }
+            let message = ""
+            if i == 0 { message = macTheme(field(palette,c"accent")) }
+            else if i == 1 {
+                let cli = picturePath(ns(c"~/.local/bin/ardia"))
+                let hex = hexColor(field(palette,c"accent"))
+                if !exists(cli) || exists(picturePath(ns(c"~/.config/themesAndColors/ardia-theme-off"))) { message = "Unavailable on this Mac" }
+                else {
+                    let task = launched(cli,[ns(c"call"),ns(c"profiles.setLook"),ns(c"--timeout"),ns(c"3"),ns(c"-p"),ns(c"profile=default"),ns(c"-p"),words("theme=$hex")],0,0)
+                    if task == 0 { message = "Ardia unavailable" } else { put(state(),ns(c"BPArdiaTask"),task); message = "Applying to default profile" }
+                }
+            } else if i == 4 { message = publishPalette(colors) } else { message = terminalTheme(colors,i == 3) }
+            put(status,ns(key),words(message))
+        }
+        put(state(),ns(c"BPThemeColors"),colors)
+    } else { clear(state(),c"BPThemeColors") }
+    put(state(),ns(c"BPThemeStatus"),status)
+    syncTargets()
+}
+priv fn targetAction(k:u64) needs { Mac } {
+    let window = field(state(),c"BPTargetWindow")
+    if k == 860 {
+        if window == 0 {
+            let view = section()
+            put(state(),ns(c"BPTargetView"),view)
+            noteRow(view,44.0,ns(c"Follow the primary wallpaper. Turning a target off leaves its last colors in place."),0)
+            for i in 0..5 {
+                let top = 78.0+i.to_f64()*81.0
+                switchRow(view,top,ns([c"macOS accent and highlight",c"Ardia · default profile",c"Ghostty and cmux",c"Zellij",c"Shared wal palette"][i]),861+i)
+                noteRow(view,top+32.0,ns(c""),891+i)
+                divider(view,top+72.0)
+            }
+            editorButton(view,866,ns(c"Apply Again"),495.0,425.0,165.0)
+            window = settingsWindow(ns(c"Wallpaper Themes"),view,Box { x:0.0,y:0.0,w:settingsWidth(),h:settingsHeight() })
+            put(state(),ns(c"BPTargetWindow"),window)
+        }
+        syncTargets()
+        present(window)
+        return
+    }
+    if k == 866 { clear(state(),c"BPThemeColors"); clear(state(),c"BPAccentID") }
+    else { toggle(themeKey(k-861)) }
+    updatePapers()
+}

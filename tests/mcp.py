@@ -42,7 +42,7 @@ assert schemas["set_wallpaper"]["required"] == ["id"]
 assert schemas["set_wallpaper"]["properties"]["id"]["type"] == ["string", "null"]
 assert schemas["set_wallpaper_options"]["properties"]["volume"] == {"type": "integer", "minimum": 0, "maximum": 100, "multipleOf": 5}
 assert schemas["list_wallpapers"]["properties"]["type"]["enum"] == ["ready", "all", "video", "scene", "web"]
-assert schemas["wallpaper_rules"]["properties"]["action"]["enum"] == ["list", "open", "request_wifi", "import", "save", "delete", "options"]
+assert schemas["wallpaper_rules"]["properties"]["action"]["enum"] == ["list", "open", "request_wifi", "open_themes", "reapply", "import", "save", "delete", "options"]
 assert schemas["wallpaper_rules"]["properties"]["sceneFPS"]["enum"] == [30, 60]
 assert schemas["static_wallpapers"]["properties"]["slot"]["maximum"] == 4
 assert unknown["error"]["code"] == -32601

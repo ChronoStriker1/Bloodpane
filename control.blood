@@ -162,8 +162,10 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         if !obeys(args,automationTool()) { return toolResult(ns(c"Invalid wallpaper rule arguments"),true) }
         let action = read(field(args,c"action"))
         if action == "open" { post(799); wake() }
+        if action == "open_themes" { post(860); wake() }
+        if action == "reapply" { targetAction(865) }
         if action == "request_wifi" { post(809); wake() }
-        let query = action == "list" || action == "open" || action == "request_wifi"
+        let query = action == "list" || action == "open" || action == "request_wifi" || action == "open_themes" || action == "reapply"
         let message = if query { "" } else { editPaperRule(args) }
         if message != "" && action != "import" { return toolResult(words(message),true) }
         if !query && field(state(),c"BPAutomationView") != 0 {

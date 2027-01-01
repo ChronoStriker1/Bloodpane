@@ -42,7 +42,8 @@ Covers most of what Mirage does, written fresh in Blood for Bloodpane. Mirage is
    - [x] Native Metal rendering of single-image PKGV0023/24 scenes with shake, iris and approximate fire
    - [x] Scene selection through the picker, rules and MCP with GPU frame sharing and pause
    - [x] PKGV0011–13, 18, 21–22 archive recognition, genericimage2 and TEXB0003 first mip decoding for supported scenes
-   - [ ] Additional texture codecs, multilayer composition and shader translation
+   - [x] Static multilayer Metal composition with placement, scaling, visibility and alpha
+   - [ ] Additional texture codecs, animated layer effects and shader translation
    - [ ] Shake and iris first, then every effect in the installed library, each compared with Mirage
 4. **Steam Workshop**
    - [ ] Browse, search, download and update
@@ -65,6 +66,7 @@ Windows program wallpapers cannot run on macOS.
 
 - [x] Sample wallpaper accents in Blood for the overview, picker and shortcut guide, with MCP controls and readback.
 - [x] Generate a full palette and contrast-aware light and dark variants from rendered frames, including wallpapers without previews.
-- [ ] Replace the theme script’s macOS accent and highlight updates while preserving Auto appearance.
-- [ ] Add independent theme targets for T3, Ardia, Brave, Helium, Zed, cmux, Zellij, tmux, Legcord, Hermes and SketchyBar. Use native configuration or supported app interfaces. Verify each target before retiring its script step.
+- [x] Replace the theme script’s macOS accent and highlight updates while preserving Auto appearance.
+- [x] Independent Ardia, Ghostty/cmux, Zellij and shared wal palette targets
+- [ ] Add independent theme targets for T3, Brave, Helium, Zed, tmux, Legcord, Hermes and SketchyBar. Use native configuration or supported app interfaces. Verify each target before retiring its script step.
 - [ ] Retire legacy Paneru and wallpaper bridge steps after the corresponding native features are active. Keep existing scripts running during migration.

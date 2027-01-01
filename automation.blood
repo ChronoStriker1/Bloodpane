@@ -181,6 +181,7 @@ priv fn updatePapers() needs { Mac } {
     put(state(),ns(c"BPRulePicks"),picks)
     if changed { showWallpapers(false); post(713) }
     refreshAccent()
+    applyTargets()
     if notify && field(state(),c"BPAutomationView") != 0 { editorStatus("") }
 }
 priv fn refreshAccent() needs { Mac } {
@@ -199,7 +200,7 @@ priv fn applyTint() needs { Mac } {
 }
 priv fn sampleAccent() needs { Mac } {
     let path = 0u64
-    if disabled(c"WallpaperAccent") {
+    if usesPalette() {
         let keys = displayKeys()
         if !keys.is_empty() { path = field(choiceFor(words(keys[0])),c"path") }
         if path == 0 {
@@ -208,7 +209,11 @@ priv fn sampleAccent() needs { Mac } {
         }
     }
     let previous = field(state(),c"BPAccentID")
-    if path == previous || send(path,c"isEqual:",previous) != 0 { return }
+    if path == previous || send(path,c"isEqual:",previous) != 0 {
+        if !disabled(c"WallpaperAccent") { clear(state(),c"BPAccent") }
+        else if field(state(),c"BPAccent") == 0 && field(state(),c"BPPalette") != 0 { put(state(),ns(c"BPAccent"),swatchColor(field(field(state(),c"BPPalette"),c"accent"))) }
+        return
+    }
     let task = keep(field(state(),c"BPPaletteTask"))
     clear(state(),c"BPPaletteTask")
     if get(task,c"isRunning")%256 != 0 { let _ = get(task,c"terminate") }
@@ -229,6 +234,9 @@ priv fn accentColor() -> u64 needs { Mac } {
 priv fn automationInfo() -> u64 needs { Mac } {
     let info = dict()
     put(info,ns(c"rules"),paperRules())
+    for i in 0..5 { put(info,ns(themeKey(i)),boolean(disabled(themeKey(i)))) }
+    let status = field(state(),c"BPThemeStatus")
+    if status != 0 { put(info,ns(c"themeStatus"),status) }
     put(info,ns(c"enabled"),boolean(disabled(c"WallpaperAutomatic")))
     put(info,ns(c"battery"),boolean(disabled(c"WallpaperBattery")))
     put(info,ns(c"fullscreen"),boolean(disabled(c"WallpaperFullscreen")))
@@ -262,6 +270,10 @@ priv fn editPaperRule(args:u64) -> str needs { Mac } {
         let total = importPapers()
         result = "Imported $total new assignments. Existing rules were kept."
     } else if action == "options" {
+        for i in 0..5 {
+            let v = field(args,themeKey(i))
+            if v != 0 { put(defaults(),ns(themeKey(i)),v) }
+        }
         for pair in [[c"enabled",c"WallpaperAutomatic"],[c"fullscreen",c"WallpaperFullscreen"],[c"battery",c"WallpaperBattery"],[c"accent",c"WallpaperAccent"],[c"phase",c"WallpaperPhase"],[c"static",c"StaticMode"],[c"sceneFPS",c"SceneFPS"]] {
             let v = field(args,pair[0])
             if v != 0 { put(defaults(),ns(pair[1]),v) }
@@ -466,5 +478,5 @@ priv fn automationAction(k:u64) needs { Mac } {
     editorStatus(message)
 }
 priv fn automationTool() -> u64 needs { Mac } {
-    decode(send(ns(c"{\"name\":\"wallpaper_rules\",\"description\":\"List rules and live match state, open editor, request Wi-Fi access, import missing Mirage assignments, set options, save a complete rule by unique name or delete by name. Day and night use wallpaper IDs separated by |. Blank night follows day. Display defaults to *, wifi to any. Options control automatic rules, pause on battery or full screen, phase, static picture mode, sceneFPS and Bloodpane accent targets. Enable accent for native palette readback (source, accent, light and dark RGB arrays).\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"action\"],\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"open\",\"request_wifi\",\"import\",\"save\",\"delete\",\"options\"]},\"phase\":{\"type\":\"string\",\"enum\":[\"auto\",\"day\",\"night\"]},\"minutes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1440},\"name\":{\"type\":\"string\"},\"wifi\":{\"type\":\"string\"},\"display\":{\"type\":\"string\"},\"day\":{\"type\":\"string\"},\"night\":{\"type\":\"string\"},\"enabled\":{\"type\":\"boolean\"},\"battery\":{\"type\":\"boolean\"},\"fullscreen\":{\"type\":\"boolean\"},\"accent\":{\"type\":\"boolean\"},\"static\":{\"type\":\"boolean\"},\"sceneFPS\":{\"type\":\"integer\",\"enum\":[30,60]},\"guideAccent\":{\"type\":\"boolean\"},\"pickerAccent\":{\"type\":\"boolean\"},\"overviewAccent\":{\"type\":\"boolean\"}}}}"),c"dataUsingEncoding:",4))
+    decode(send(ns(c"{\"name\":\"wallpaper_rules\",\"description\":\"List rules and live match state, open editor, request Wi-Fi access, import missing Mirage assignments, set options, save a complete rule by unique name or delete by name. Day and night use wallpaper IDs separated by |. Blank night follows day. Display defaults to *, wifi to any. Options control automatic rules, pause on battery or full screen, phase, static picture mode, sceneFPS and Bloodpane accent targets. Enable accent for native palette readback (source, accent, light and dark RGB arrays).\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"action\"],\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"open\",\"request_wifi\",\"open_themes\",\"reapply\",\"import\",\"save\",\"delete\",\"options\"]},\"phase\":{\"type\":\"string\",\"enum\":[\"auto\",\"day\",\"night\"]},\"minutes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1440},\"name\":{\"type\":\"string\"},\"wifi\":{\"type\":\"string\"},\"display\":{\"type\":\"string\"},\"day\":{\"type\":\"string\"},\"night\":{\"type\":\"string\"},\"enabled\":{\"type\":\"boolean\"},\"battery\":{\"type\":\"boolean\"},\"fullscreen\":{\"type\":\"boolean\"},\"accent\":{\"type\":\"boolean\"},\"static\":{\"type\":\"boolean\"},\"sceneFPS\":{\"type\":\"integer\",\"enum\":[30,60]},\"sharedPalette\":{\"type\":\"boolean\"},\"macOSAccent\":{\"type\":\"boolean\"},\"ardiaTheme\":{\"type\":\"boolean\"},\"terminalTheme\":{\"type\":\"boolean\"},\"zellijTheme\":{\"type\":\"boolean\"},\"guideAccent\":{\"type\":\"boolean\"},\"pickerAccent\":{\"type\":\"boolean\"},\"overviewAccent\":{\"type\":\"boolean\"}}}}"),c"dataUsingEncoding:",4))
 }

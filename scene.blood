@@ -84,18 +84,38 @@ priv fn texFile(archive:u64,name:u64,kind:u64) -> u64 needs { Mac } {
     } else if wordAt(tex,at+8) != 1 || wordAt(tex,at+12) != w*h*(10-kind) { return 0 }
     tex
 }
-priv fn sceneProject(path:u64) -> u64 needs { Mac } {
-    let archive = sceneFiles(path)
-    let scene = decode(assetData(archive,ns(c"scene.json"),1048576))
-    let objects = listOrEmpty(field(scene,c"objects"))
-    if get(objects,c"count") != 1 { return 0 }
-    let image = get(objects,c"firstObject")
+priv fn planeTexture(archive:u64,image:u64) -> u64 needs { Mac } {
     let model = decode(assetData(archive,textIn(image,c"image"),65536))
     let material = decode(assetData(archive,textIn(model,c"material"),65536))
     let passes = listOrEmpty(field(material,c"passes"))
     let base = get(passes,c"firstObject")
     if get(passes,c"count") != 1 || (!equal(field(base,c"shader"),c"genericimage4") && !equal(field(base,c"shader"),c"genericimage2")) { return 0 }
     let texture = texFile(archive,get(listOrEmpty(field(base,c"textures")),c"firstObject"),0)
+    texture
+}
+
+priv fn vectorPair(value:u64) -> u64 needs { Mac } {
+    let values = array()
+    for token in std.text.split(read(value)," ") {
+        if token == "" { continue }
+        let scanner = send(Mac.cls(c"NSScanner"),c"scannerWithString:",words(token))
+        if send(scanner,c"scanDouble:",0)%256 == 0 || get(scanner,c"isAtEnd")%256 == 0 { return 0 }
+        let v = Mac.scalar(words(token),Mac.sel(c"doubleValue"))
+        if !(v>=-65536.0 && v<=65536.0) { return 0 }
+        let _ = send(values,c"addObject:",decimal(v))
+    }
+    if get(values,c"count")<2 { 0 } else { values }
+}
+priv fn axis(values:u64,i:u64) -> f64 needs { Mac } {
+    Mac.scalar(send(values,c"objectAtIndex:",i),Mac.sel(c"doubleValue"))
+}
+priv fn sceneProject(path:u64) -> u64 needs { Mac } {
+    let archive = sceneFiles(path)
+    let scene = decode(assetData(archive,ns(c"scene.json"),1048576))
+    let objects = listOrEmpty(field(scene,c"objects"))
+    if get(objects,c"count") == 0 || get(objects,c"count")>9 { return 0 }
+    let image = get(objects,c"firstObject")
+    let texture = planeTexture(archive,image)
     if texture == 0 { return 0 }
     let result = dict()
     put(result,ns(c"archive"),archive)
@@ -126,6 +146,51 @@ priv fn sceneProject(path:u64) -> u64 needs { Mac } {
         let constants = field(pass,c"constantshadervalues")
         if constants != 0 { put(layer,ns(c"constants"),constants) }
         let _ = send(layers,c"addObject:",layer)
+    }
+    if get(objects,c"count")>1 {
+        let projection = field(field(scene,c"general"),c"orthogonalprojection")
+        let w = wordAt(texture,mipStart(texture))
+        let h = wordAt(texture,mipStart(texture)+4)
+        for key in [c"width",c"height"] {
+            if send(field(projection,key),c"isKindOfClass:",Mac.cls(c"NSNumber")) == 0 { return 0 }
+        }
+        if count(projection,c"width") != w || count(projection,c"height") != h || get(effects,c"count") != 0 { return 0 }
+        let pixels = w*h
+        for i in 0..get(objects,c"count") {
+            let obj = send(objects,c"objectAtIndex:",i)
+            let visible = field(obj,c"visible")
+            if field(visible,c"value") != 0 { visible = field(visible,c"value") }
+            if equal(get(visible,c"description"),c"0") { if i == 0 { return 0 }; continue }
+            if get(listOrEmpty(field(obj,c"effects")),c"count") != 0 || field(obj,c"parent") != 0 { return 0 }
+            let origin = vectorPair(field(obj,c"origin"))
+            let size = vectorPair(field(obj,c"size"))
+            let scale = vectorPair(field(obj,c"scale"))
+            if origin == 0 || size == 0 || (field(obj,c"scale") != 0 && scale == 0) { return 0 }
+            let angles = read(field(obj,c"angles"))
+            if angles != "" && angles != "0.00000 0.00000 0.00000" && angles != "0 0 0" { return 0 }
+            let x = axis(origin,0)/w.to_f64()
+            let y = 1.0-axis(origin,1)/h.to_f64()
+            let width = axis(size,0)*(if scale == 0 { 1.0 } else { axis(scale,0) })/w.to_f64()
+            let height = axis(size,1)*(if scale == 0 { 1.0 } else { axis(scale,1) })/h.to_f64()
+            let alpha = setting(obj,c"alpha",1000)
+            if i == 0 {
+                if x != 0.5 || y != 0.5 || width != 1.0 || height != 1.0 || alpha != 1000 { return 0 }
+                continue
+            }
+            if width<0.0001 || height<0.0001 || width>100.0 || height>100.0 || x< -100.0 || x>100.0 || y< -100.0 || y>100.0 || alpha>1000 { return 0 }
+            let overlay = planeTexture(archive,obj)
+            if overlay == 0 { return 0 }
+            pixels += wordAt(overlay,mipStart(overlay))*wordAt(overlay,mipStart(overlay)+4)
+            if pixels>33554432 { return 0 }
+            let layer = dict()
+            put(layer,ns(c"overlay"),overlay)
+            let params = array()
+            let _ = send(params,c"addObject:",num(100+alpha))
+            for value in [x+100.0,y+100.0,width,height] { let _ = send(params,c"addObject:",num((value*1000000.0+0.5).to_u64())) }
+            put(layer,ns(c"params"),params)
+            let _ = send(layers,c"addObject:",layer)
+        }
+        put(result,ns(c"composite"),boolean(true))
     }
     put(result,ns(c"layers"),layers)
     result
@@ -174,10 +239,7 @@ priv fn setting(values:u64,key:std.ffi.CStr,fallback:u64) -> u64 needs { Mac } {
     if send(v,c"isKindOfClass:",Mac.cls(c"NSNumber")) == 0 { return fallback }
     (std.num.clamp(Mac.scalar(v,Mac.sel(c"doubleValue")),0.0,100.0)*1000.0+0.5).to_u64()
 }
-priv fn prepareScene(path:u64) -> u64 needs { Mac } {
-    let project = sceneProject(path)
-    if project == 0 || graphics() == 0 { return 0 }
-    let tex = field(project,c"image")
+priv fn planeMap(tex:u64) -> u64 needs { Mac } {
     let at = mipStart(tex)
     let encoded = sectionData(tex,at+20,wordAt(tex,at+16))
     let loader = Mac.auto(send(get(Mac.cls(c"MTKTextureLoader"),c"alloc"),c"initWithDevice:",field(graphics(),c"device")))
@@ -189,12 +251,27 @@ priv fn prepareScene(path:u64) -> u64 needs { Mac } {
     put(options,key[0],boolean(false))
     let image = Mac.auto(Mac.triple(loader,Mac.sel(c"newTextureWithData:options:error:"),encoded,options,0))
     if image == 0 || get(image,c"width") != wordAt(tex,at) || get(image,c"height") != wordAt(tex,at+4) { return 0 }
+    image
+}
+priv fn prepareScene(path:u64) -> u64 needs { Mac } {
+    let project = sceneProject(path)
+    if project == 0 || graphics() == 0 { return 0 }
+    let image = planeMap(field(project,c"image"))
+    if image == 0 { return 0 }
     let reel = dict()
     let layers = field(project,c"layers")
     let maps = array()
     let args = array()
     for i in 0..get(layers,c"count") {
         let layer = send(layers,c"objectAtIndex:",i)
+        if field(layer,c"overlay") != 0 {
+            let overlay = planeMap(field(layer,c"overlay"))
+            if overlay == 0 { return 0 }
+            let _ = send(maps,c"addObject:",overlay)
+            let _ = send(args,c"addObjectsFromArray:",field(layer,c"params"))
+            put(reel,ns(c"composite"),boolean(true))
+            continue
+        }
         let map = maskMap(field(layer,c"mask"))
         if map == 0 { return 0 }
         let _ = send(maps,c"addObject:",map)
@@ -287,7 +364,7 @@ priv fn refreshScenes(force:bool) needs { Mac } {
             if !force { continue }
         } else {
             put(reel,ns(c"last"),decimal(now))
-            if get(field(reel,c"maps"),c"count") != 0 { active = true } else if !force { continue }
+            if field(reel,c"composite") == 0 && get(field(reel,c"maps"),c"count") != 0 { active = true } else if !force { continue }
         }
         let pair = field(show,c"fresh")
         let screen = get(get(pair,c"firstObject"),c"nextDrawable")

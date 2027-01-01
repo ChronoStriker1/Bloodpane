@@ -34,6 +34,20 @@ kernel void wallpaper(texture2d<float> image [[texture(0)]],
         output.write(float4(0,0,0,1),p);
         return;
     }
+    if (args[2] >= 100) {
+        float3 rgb = image.sample(linearFilter,uv).rgb;
+        for (int i = 0; i < 8; ++i) {
+            constant ulong *plane = args + 2 + i*5;
+            if (!plane[0]) break;
+            float2 center = float2(plane[1],plane[2])*1e-6f - 100.f;
+            float2 local = (uv-center)/(float2(plane[3],plane[4])*1e-6f) + 0.5f;
+            if (any(local < 0) || any(local > 1)) continue;
+            float4 over = masks[i].sample(linearFilter,local);
+            rgb = mix(rgb,over.rgb,over.a*float(plane[0]-100)*0.001f);
+        }
+        output.write(float4(rgb,1),p);
+        return;
+    }
     float3 flame = 0;
     float opacity = 0;
     for (int i = 7; i >= 0; --i) {

@@ -107,7 +107,13 @@ pub fn taskEnded(_sender:u64,_action:u64,note:u64) {
         let task = get(note,c"object")
         let _ = Mac.triple(get(Mac.cls(c"NSNotificationCenter"),c"defaultCenter"),Mac.sel(c"removeObserver:name:object:"),app(),ns(c"NSTaskDidTerminateNotification"),task)
         let job = keep(field(state(),c"BPConverting"))
-        if task == field(state(),c"BPPaletteTask") {
+        if task == field(state(),c"BPArdiaTask") {
+            clear(state(),c"BPArdiaTask")
+            if disabled(c"ardiaTheme") && field(state(),c"BPThemeStatus") != 0 {
+                put(field(state(),c"BPThemeStatus"),ns(c"ardiaTheme"),ns(if get(task,c"terminationStatus")%0x100000000 == 0 { c"Applied to default profile" } else { c"Could not apply · open Ardia and retry" }))
+                syncTargets()
+            }
+        } else if task == field(state(),c"BPPaletteTask") {
             finishPalette(task)
         } else if job != 0 && field(job,c"task") == task {
             converted(job,get(task,c"terminationStatus")%0x100000000 == 0)
@@ -168,6 +174,7 @@ priv fn hang(item:u64,display:u64,path:u64) needs { Mac } {
     put(all,display,entry)
     put(defaults(),ns(c"Wallpapers"),all)
     refreshAccent()
+    applyTargets()
     if item != 0 {
         let past = dict()
         let old = send(defaults(),c"dictionaryForKey:",ns(c"WallpaperHistory"))
@@ -427,6 +434,7 @@ priv fn wallpaperSection() -> u64 needs { Mac } {
     sliderRow(view,208.0,ns(c"Volume"),125)
     switchRow(view,242.0,ns(c"Pause"),701)
     switchRow(view,276.0,ns(c"Pause when windows cover it"),712)
+    editorButton(view,860,ns(c"App Themes…"),310.0,230.0,165.0)
     choiceRow(view,310.0,ns(c"Source"),830,[ns(c"Manual"),ns(c"Motion rules"),ns(c"Static pictures")])
     choiceRow(view,344.0,ns(c"Scene frame rate"),831,[ns(c"30 fps"),ns(c"60 fps")])
     editorButton(view,799,ns(c"Motion Rules…"),380.0,28.0,155.0)

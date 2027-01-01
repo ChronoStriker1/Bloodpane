@@ -25,7 +25,7 @@ def tex(kind, data, codec=2):
             int(bool(kind)), size if kind else 0, len(data)) + data)
 
 
-def package(effect="shake", png=False, legacy=False):
+def package(effect="shake", png=False, legacy=False, composite=False):
     image = Image.new("RGB", (320, 180))
     image.putdata([(26, 75, 150) if (x // 20 + y // 20) % 2 else (255, 188, 45)
                    for y in range(180) for x in range(320)])
@@ -40,6 +40,16 @@ def package(effect="shake", png=False, legacy=False):
         "materials/board.tex": tex(0, buffer.getvalue(), 13 if png else 2),
         "materials/mask.tex": tex(8, (bytes([127, 127]) * 160 + bytes([255, 127]) * 160) * 180)
     }
+    if composite:
+        base = {"image": "model.json", "origin": "160 90 0", "size": "320 180"}
+        overlay = dict(base, image="top.json", origin="80 135 0", scale="0.5 0.5 1", alpha=0.5)
+        files["scene.json"] = {"general": {"orthogonalprojection": {"width": 320, "height": 180}},
+                               "objects": [base, overlay, dict(base, visible={"value": False})]}
+        files["top.json"] = {"material": "top-material.json"}
+        files["top-material.json"] = {"passes": [{"shader": "genericimage2", "textures": ["top"]}]}
+        buffer = io.BytesIO()
+        Image.new("RGBA", (320, 180), (0, 0, 255, 128)).save(buffer, "PNG")
+        files["materials/top.tex"] = tex(0, buffer.getvalue(), 13)
     if legacy:
         files["material.json"]["passes"][0]["shader"] = "genericimage2"
         for key in ["materials/board.tex", "materials/mask.tex"]:
@@ -82,6 +92,12 @@ if __name__ == "__main__":
         palette = json.loads(subprocess.check_output([binary, "--palette", sample / "scene.pkg"], timeout=15))
         assert palette["source"] == "metal"
         assert palette["accent"] == [255, 188, 45]
+        (sample / "scene.pkg").write_bytes(package(png=True, composite=True))
+        composite = subprocess.check_output([binary, "--scene-check", sample / "scene.pkg"], timeout=15)
+        assert composite[:921600] == composite[921600:]
+        assert composite[:4] == bytes([98, 141, 191, 255]), composite[:4]
+        assert composite[1680:1684] == bytes([45, 188, 255, 255])
+        assert composite[665600:665604] == bytes([45, 188, 255, 255])
         data = package(legacy=True)
         rng = random.Random(61082)
         for n in range(160):
