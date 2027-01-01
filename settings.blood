@@ -138,6 +138,7 @@ priv fn rowBox(top:f64,x:f64,w:f64,h:f64) -> Box { Box { x:x,y:settingsHeight()-
 priv fn helpTip(control:u64,tag:u64) needs { Mac } {
     let tip = if tag == 5 { c"Make windows outside the focused column translucent." }
         else if tag == 102 { c"Show the shortcut guide while you hold Hyper." }
+        else if tag == 144 { c"Use real window alpha when an app exposes a writable opacity attribute. Other windows use GPU compositing." }
         else if tag == 105 { c"Higher values make inactive windows more opaque." }
         else if tag == 106 { c"Show what is behind translucent windows. Live capture may need Screen Recording permission." }
         else if tag == 120 { c"Set the starting width of new columns as a percentage of the display." }
@@ -384,6 +385,7 @@ priv fn layoutSection() -> u64 needs { Mac } {
     switchRow(view,418.0,ns(c"Inactive window transparency"),5)
     sliderRow(view,452.0,ns(c"Inactive window opacity"),105)
     switchRow(view,486.0,ns(c"Live background"),106)
+    switchRow(view,517.0,ns(c"Prefer native opacity"),144)
     view
 }
 priv fn gestureSection() -> u64 needs { Mac } {
@@ -479,7 +481,7 @@ priv fn syncSettings() needs { Mac } {
     let view = settingsView()
     if view == 0 { return }
     for tag in [105u64,120,121,122] { syncValue(view,tag) }
-    let on = [[5u64,if disabled(c"NoGlass") { 0 } else { 1 }],[102,if disabled(c"HideGuide") { 0 } else { 1 }],[106,if flag(c"BPLive") { 1 } else { 0 }],[131,if disabled(c"StartCarousel") { 1 } else { 0 }],[132,if loginStatus() == 1 { 1 } else { 0 }]]
+    let on = [[144u64,if disabled(c"NativeOpacity") { 1 } else { 0 }],[5u64,if disabled(c"NoGlass") { 0 } else { 1 }],[102,if disabled(c"HideGuide") { 0 } else { 1 }],[106,if flag(c"BPLive") { 1 } else { 0 }],[131,if disabled(c"StartCarousel") { 1 } else { 0 }],[132,if loginStatus() == 1 { 1 } else { 0 }]]
     for tag in [141u64,142,143] { let _ = send(send(view,c"viewWithTag:",tag),c"setState:",if disabled(gestureKey(tag)) == (tag == 141) { 0 } else { 1 }) }
     for tag in [123u64,124] { let _ = send(send(view,c"viewWithTag:",tag),c"selectItemAtIndex:",preference(tag)) }
     let taken = if swipeTaken() { ns(c"macOS uses this swipe too, so both will react. Turn it off in Trackpad settings.") } else { ns(c"Swipe sideways to change column, or up and down in a stack.") }

@@ -11,10 +11,10 @@ priv fn openAssistant() needs { Mac } {
     if window == 0 {
         let view = section()
         put(state(),ns(c"BPHelpView"),view)
-        noteRow(view,38.0,ns(c"Apple Intelligence runs on this Mac. Review proposed settings before applying."),0)
+        noteRow(view,38.0,ns(c"Local commands and Apple Intelligence. Type “window help” for examples."),0)
         let input = Mac.auto(Mac.rect(get(Mac.cls(c"NSTextField"),c"alloc"),Mac.sel(c"initWithFrame:"),rowBox(77.0,28.0,564.0,28.0)))
         let _ = send(input,c"setTag:",901)
-        let _ = send(input,c"setPlaceholderString:",ns(c"Set column width to 70% and pause wallpapers on battery"))
+        let _ = send(input,c"setPlaceholderString:",ns(c"Focus Ardia, save layout Work, or set column width to 70%"))
         let _ = send(input,c"setAccessibilityLabel:",ns(c"Ask Bloodpane"))
         let _ = send(input,c"setTarget:",app())
         let _ = send(input,c"setAction:",Mac.sel(c"bloodpane:"))
@@ -37,7 +37,7 @@ priv fn openAssistant() needs { Mac } {
         window = settingsWindow(ns(c"Ask Bloodpane"),view,Box { x:0.0,y:0.0,w:settingsWidth(),h:settingsHeight() })
         put(state(),ns(c"BPHelpWindow"),window)
         let answer = field(state(),c"BPAnswer")
-        showAnswer(if answer != 0 { answer } else { ns(c"Move, stack, tile, float or stash the focused window. Switch displays and activities or undo a layout change. Adjust column width, opacity, animation speed, scrolling, wallpaper volume, pause rules, frame rate and app themes.\n\nScan Apps checks installed applications for known palette integrations. It does not edit their settings.") })
+        showAnswer(if answer != 0 { answer } else { ns(c"Choose one action per request. Try “List windows”, “Pair with Ardia”, “Save layout Work”, “Create activity Writing” or “List shortcuts”. Adjust column width, opacity, animation speed, scrolling, wallpaper volume, pause rules, frame rate and app themes.\n\nScan Apps checks installed applications for known palette integrations. It does not edit their settings.") })
     }
     present(window)
 }
@@ -52,7 +52,9 @@ priv fn ask(prompt:u64) needs { Mac } {
     if task == 0 { showAnswer(ns(c"Could not start Apple Intelligence.")); return }
     put(state(),ns(c"BPHelpTask"),task)
     let writer = get(pipe,c"fileHandleForWriting")
-    let _ = send(writer,c"writeData:",send(prompt,c"dataUsingEncoding:",4))
+    let context = requestContext()
+    put(context,ns(c"prompt"),prompt)
+    let _ = send(writer,c"writeData:",encode(context))
     let _ = get(writer,c"closeFile")
     showAnswer(ns(c"Preparing a preview on this Mac…"))
 }
@@ -71,18 +73,72 @@ priv fn settingLabel(key:u64) -> str needs { Mac } {
     }
     read(key)
 }
-priv fn proposedCommand(key:u64) -> u64 needs { Mac } {
-    for i in 0..24 {
-        if equal(key,[c"moveLeft",c"moveRight",c"stackBelow",c"stackAbove",c"togglePair",c"narrowWindow",c"widenWindow",c"toggleFill",c"toggleCarousel",c"previousDisplay",c"nextDisplay",c"sendPrevious",c"sendNext",c"overview",c"previousWindow",c"nextActivity",c"sendNextActivity",c"newActivity",c"undoLayout",c"inspectWindows",c"floatWindow",c"tileWindow",c"stashWindow",c"recallWindow"][i]) {
-            return [16u64,31,32,34,36,45,46,3,8,33,30,43,47,49,41,39,42,44,51,950,953,952,960,961][i]
-        }
+priv fn requestContext() -> u64 needs { Mac } {
+    let context = Mac.auto(get(field(state(),c"BPLayout"),c"mutableCopy"))
+    clear(context,c"wallpaper")
+    let windows = array()
+    let all = inspectWindows()
+    for i in 0..get(all,c"count") {
+        let w = send(all,c"objectAtIndex:",i)
+        if count(w,c"eligible") == 0 { continue }
+        let row = dict()
+        for key in [c"id",c"app",c"appID",c"title",c"status"] { put(row,ns(key),field(w,key)) }
+        let _ = send(windows,c"addObject:",row)
     }
-    0
+    put(context,ns(c"windows"),windows)
+    put(context,ns(c"actions"),get(actions(),c"allKeys"))
+    put(context,ns(c"profiles"),get(preferences(c"WindowProfiles"),c"allKeys"))
+    put(context,ns(c"rules"),get(preferences(c"WindowRules"),c"allKeys"))
+    put(context,ns(c"shortcuts"),shortcutInfo())
+    put(context,ns(c"preferNativeOpacity"),boolean(disabled(c"NativeOpacity")))
+    put(context,ns(c"defaultCarousel"),boolean(disabled(c"StartCarousel")))
+    put(context,ns(c"pinch"),boolean(!disabled(c"NoPinch")))
+    put(context,ns(c"reverseScroll"),boolean(disabled(c"ReverseScroll")))
+    put(context,ns(c"reverseSwipe"),boolean(disabled(c"ReverseSwipe")))
+    put(context,ns(c"liveBackground"),boolean(flag(c"BPLive")))
+    context
+}
+priv fn applyWindowRequest(proposal:u64) needs { Mac } {
+    let live = requestContext()
+    if count(proposal,c"focused") != count(live,c"focused") { showAnswer(ns(c"Focus changed. Preview the request again.")); return }
+    let guardKey = field(proposal,c"guardKey")
+    if guardKey != 0 && send(field(proposal,c"guardValue"),c"isEqual:",send(live,c"objectForKey:",guardKey)) == 0 { showAnswer(ns(c"The setting changed. Preview again.")); return }
+    let target = count(proposal,c"targetID")
+    if target != 0 {
+        let list = field(live,c"windows")
+        let found = false
+        for i in 0..get(list,c"count") {
+            let row = send(list,c"objectAtIndex:",i)
+            if count(row,c"id") == target && send(field(row,c"appID"),c"isEqual:",field(proposal,c"targetApp")) != 0 {
+                found = field(proposal,c"targetTitle") == 0 || send(field(row,c"title"),c"isEqual:",field(proposal,c"targetTitle")) != 0
+            }
+        }
+        if !found { showAnswer(ns(c"The target window changed. Preview again.")); return }
+    }
+    let params = field(proposal,c"operation")
+    let name = read(field(params,c"name"))
+    let allowed = false
+    for tool in ["command","focus","pair_with","set_pair_split","set_app_rule","window_tools","create_activity","rename_activity","switch_activity","delete_activity","send_to_activity","set_shortcut","set_swipe_gesture","set_mouse_hyper"] {
+        if name == tool { allowed = true }
+    }
+    if !allowed { showAnswer(ns(c"Unsupported action.")); return }
+    let answer = control(params)
+    let message = field(get(field(answer,c"content"),c"firstObject"),c"text")
+    if count(answer,c"isError") != 0 { showAnswer(message); return }
+    let label = read(field(proposal,c"summary"))
+    showAnswer(words("$label\n\nSubmitted to Bloodpane."))
 }
 priv fn previewSettings(input:u64) needs { Mac } {
     clear(state(),c"BPProposal")
     if send(input,c"isKindOfClass:",Mac.cls(c"NSDictionary")) == 0 || get(input,c"count") == 0 { showAnswer(ns(c"No supported changes found. Try naming a setting and its value.")); return }
     if field(input,c"error") != 0 { showAnswer(textIn(input,c"error")); return }
+    if field(input,c"operation") != 0 {
+        let label = read(field(input,c"summary"))
+        let id = count(input,c"focused")
+        put(state(),ns(c"BPProposal"),input)
+        showAnswer(words("$label\n\nCurrent window ID: $id\nApply to run this command once."))
+        return
+    }
     let keys = send(get(input,c"allKeys"),c"sortedArrayUsingSelector:",Mac.sel(c"compare:"))
     let changes = dict()
     let text = get(Mac.cls(c"NSMutableString"),c"string")
@@ -93,17 +149,6 @@ priv fn previewSettings(input:u64) needs { Mac } {
         let number = send(input,c"objectForKey:",key)
         if send(number,c"isKindOfClass:",Mac.cls(c"NSNumber")) == 0 { showAnswer(ns(c"Invalid proposal.")); return }
         let value = get(number,c"unsignedLongLongValue")
-        let command = proposedCommand(key)
-        if command != 0 {
-            if value != 1 || get(keys,c"count") != 1 { showAnswer(ns(c"Request one window command at a time.")); return }
-            let id = count(field(state(),c"BPLayout"),c"focused")
-            let label = if command>=950 { if command == 950 { "Inspect windows" } else if command == 953 { "Float window" } else if command == 952 { "Tile window" } else if command == 960 { "Stash window" } else { "Recall window" } } else { read(actionTitle(slotOf(codes(),command))) }
-            put(changes,ns(c"command"),num(command))
-            put(changes,ns(c"focused"),num(id))
-            put(state(),ns(c"BPProposal"),changes)
-            showAnswer(words("$label\nCurrent window ID: $id\nApply to run this command once."))
-            return
-        }
         let tag = preferenceTag(key)
         let old = send(options,c"objectForKey:",key)
         let valid = false
@@ -142,20 +187,10 @@ priv fn assistantAction(tag:u64) needs { Mac } {
     if tag == 902 { scanApps(); return }
     let proposal = field(state(),c"BPProposal")
     if tag != 903 || proposal == 0 { return }
-    let command = count(proposal,c"command")
-    if command != 0 {
-        let id = count(proposal,c"focused")
-        if id != count(field(state(),c"BPLayout"),c"focused") { clear(state(),c"BPProposal"); showAnswer(ns(c"Focus changed. Preview the request again.")); return }
-        if command>=952 {
-            let args = dict()
-            put(args,ns(c"id"),num(id))
-            put(args,ns(c"action"),if command == 953 { ns(c"float") } else if command == 952 { ns(c"tile") } else if command == 960 { ns(c"scratch") } else { ns(c"recall") })
-            if command == 961 { clear(args,c"id") }
-            if field(state(),c"BPInspectRequest") != 0 || (id == 0 && command != 961) { showAnswer(ns(c"Window unavailable. Try again.")); return }
-            let _ = windowControl(args)
-        } else { post(command); wake() }
+    if field(proposal,c"operation") != 0 {
+        let selected = keep(proposal)
         clear(state(),c"BPProposal")
-        showAnswer(ns(c"Window command queued."))
+        applyWindowRequest(selected)
         return
     }
     let keys = get(proposal,c"allKeys")

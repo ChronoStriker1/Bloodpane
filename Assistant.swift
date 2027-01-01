@@ -52,24 +52,12 @@ struct Assistant {
             } catch { exit(2) }
             return
         }
-        let request = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
-        let phrase = request.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { !["please", "the", "this", "my", "current", "focused", "a", "to"].contains($0) }.joined(separator: " ")
-        let commands = [
-            "open window inspector":"inspectWindows", "open inspector":"inspectWindows", "inspect windows":"inspectWindows",
-            "float window":"floatWindow", "tile window":"tileWindow", "stash window":"stashWindow", "recall window":"recallWindow",
-            "move window left":"moveLeft", "move window right":"moveRight", "stack below":"stackBelow", "stack above":"stackAbove",
-            "toggle pair":"togglePair", "narrow window":"narrowWindow", "widen window":"widenWindow", "toggle fill":"toggleFill",
-            "toggle carousel":"toggleCarousel", "previous display":"previousDisplay", "next display":"nextDisplay",
-            "send window previous display":"sendPrevious", "send window next display":"sendNext", "open overview":"overview",
-            "previous window":"previousWindow", "next activity":"nextActivity", "send window next activity":"sendNextActivity",
-            "new activity":"newActivity", "create activity":"newActivity", "undo layout":"undoLayout", "undo layout change":"undoLayout"
-        ]
-        if let command = commands[phrase] {
-            FileHandle.standardOutput.write(try! JSONEncoder().encode([command: 1]))
-            return
-        }
-        if phrase.split(separator: " ").contains(where: { ["move", "tile", "float", "stash", "recall", "inspector", "pair", "stack", "activity", "undo", "overview"].contains($0) }) {
-            print(#"{"error":"Use one command, such as Move window left, Float window, Open window inspector or Undo layout."}"#)
+        let data = FileHandle.standardInput.readDataToEndOfFile()
+        let context = (try? JSONSerialization.jsonObject(with: data)) as? Payload ?? [:]
+        let request = context["prompt"] as? String ?? String(decoding:data,as:UTF8.self)
+        if let result = await windowRequest(request, context) {
+            guard let output = try? JSONSerialization.data(withJSONObject:result) else { exit(2) }
+            FileHandle.standardOutput.write(output)
             return
         }
         guard #available(macOS 26, *), SystemLanguageModel.default.isAvailable else {

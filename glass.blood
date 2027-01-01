@@ -168,7 +168,7 @@ priv fn look(d:Desktop,z:u64,mut backdrop:Vec<Back>) -> Vec<Seen> needs { Mac } 
         let id = get(send(entry,c"objectForKey:",ns(c"kCGWindowNumber")),c"unsignedLongLongValue")
         let mine = get(send(entry,c"objectForKey:",ns(c"kCGWindowOwnerPID")),c"intValue") == own || (player != 0 && get(send(entry,c"objectForKey:",ns(c"kCGWindowOwnerPID")),c"unsignedLongLongValue") == player)
         let i = index(d,id)
-        let tile = i<d.windows.len() && !d.windows[i].floating
+        let tile = i<d.windows.len() && !d.windows[i].floating && field(send(field(state(),c"BPAlpha"),c"objectForKey:",num(id)),c"applied") == 0
         let b = Box { x:0.0,y:0.0,w:0.0,h:0.0 }
         if !Mac.dictionaryRect(send(entry,c"objectForKey:",ns(c"kCGWindowBounds")),mut b) { continue }
         if tile && id != d.front { beneath = true }
@@ -186,6 +186,7 @@ priv fn look(d:Desktop,z:u64,mut backdrop:Vec<Back>) -> Vec<Seen> needs { Mac } 
 priv fn glass(d:Desktop,z:u64,settled:bool) needs { Mac } {
     let displays = get(Mac.cls(c"NSScreen"),c"screens")
     let off = d.paused || disabled(c"NoGlass") || d.front == 0 || get(displays,c"count") != d.screens.len()
+    syncOpacity(d,!off)
     if off && (!settled || field(state(),c"BPTask") == 0) { hideVeils(); return }
     let height = Mac.frame(get(displays,c"firstObject"),Mac.sel(c"frame")).h
     let backdrop = Vec.new<Back>()

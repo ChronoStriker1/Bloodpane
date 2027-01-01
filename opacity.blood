@@ -1,0 +1,89 @@
+namespace bloodpane
+
+priv fn nativeOpacity(el:u64) -> u64 needs { Mac } {
+    for attrName in [c"AXBloodpaneOpacity",c"AXAlpha",c"AXOpacity"] {
+        let value = attr(el,attrName)
+        if send(value,c"isKindOfClass:",Mac.cls(c"NSNumber")) == 0 || get(value,c"class") == get(boolean(true),c"class") { continue }
+        let alpha = Mac.scalar(value,Mac.sel(c"doubleValue"))
+        let writable = [0u8]
+        if alpha<=0.0 || alpha>1.0 || Mac.settable(el,ns(attrName),mut writable) != 0 || writable[0] == 0 { continue }
+        let entry = dict()
+        put(entry,ns(c"key"),ns(attrName))
+        put(entry,ns(c"original"),value)
+        return entry
+    }
+    dict()
+}
+priv fn restoreOpacity(entry:u64) needs { Mac } {
+    if field(entry,c"applied") == 0 { return }
+    let _ = Mac.set(field(entry,c"el"),field(entry,c"key"),field(entry,c"original"))
+    clear(entry,c"applied")
+}
+priv fn releaseOpacity() needs { Mac } {
+    let all = get(field(state(),c"BPAlpha"),c"allValues")
+    for i in 0..get(all,c"count") { restoreOpacity(send(all,c"objectAtIndex:",i)) }
+    clear(state(),c"BPAlpha")
+}
+priv fn syncOpacity(d:Desktop,on:bool) needs { Mac } {
+    let cache = field(state(),c"BPAlpha")
+    if !on || !disabled(c"NativeOpacity") {
+        if cache != 0 { releaseOpacity() }
+        return
+    }
+    if cache == 0 { cache = dict(); put(state(),ns(c"BPAlpha"),cache) }
+    let keys = get(cache,c"allKeys")
+    for i in 0..get(keys,c"count") {
+        let key = send(keys,c"objectAtIndex:",i)
+        let n = index(d,get(key,c"unsignedLongLongValue"))
+        let entry = send(cache,c"objectForKey:",key)
+        if n<d.windows.len() && send(field(entry,c"el"),c"isEqual:",d.windows[n].ax) != 0 { continue }
+        restoreOpacity(entry)
+        let _ = send(cache,c"removeObjectForKey:",key)
+    }
+    let standard = preference(105)
+    for w in d.windows {
+        let id = num(w.id)
+        let entry = send(cache,c"objectForKey:",id)
+        if entry == 0 {
+            entry = nativeOpacity(w.ax)
+            put(entry,ns(c"el"),w.ax)
+            put(cache,id,entry)
+        }
+        let key = field(entry,c"key")
+        if key == 0 { continue }
+        let percent = if w.opacity == unset() { standard } else { w.opacity }
+        if w.id == d.front || w.floating || percent == 100 || percent == 0 { restoreOpacity(entry); continue }
+        if count(entry,c"applied") == percent { continue }
+        let desired = percent.to_f64()/100.0
+        if Mac.set(w.ax,key,decimal(desired)) == 0 {
+            let result = [0u64]
+            if Mac.attr(w.ax,key,mut result) == 0 {
+                let actual = Mac.scalar(Mac.auto(result[0]),Mac.sel(c"doubleValue"))
+                if actual>=desired-0.001 && actual<=desired+0.001 {
+                    put(entry,ns(c"applied"),num(percent))
+                    continue
+                }
+            }
+            let _ = Mac.set(w.ax,key,field(entry,c"original"))
+        }
+        clear(entry,c"applied")
+        clear(entry,c"key")
+    }
+}
+priv fn opacityInfo() -> u64 needs { Mac } {
+    let info = array()
+    let cache = field(state(),c"BPAlpha")
+    let keys = get(cache,c"allKeys")
+    for n in 0..get(keys,c"count") {
+        let id = send(keys,c"objectAtIndex:",n)
+        let entry = send(cache,c"objectForKey:",id)
+        if field(entry,c"key") == 0 { continue }
+        let row = dict()
+        put(row,ns(c"id"),id)
+        put(row,ns(c"attribute"),field(entry,c"key"))
+        put(row,ns(c"active"),boolean(field(entry,c"applied") != 0))
+        if field(entry,c"applied") != 0 { put(row,ns(c"percent"),field(entry,c"applied")) }
+        let _ = send(info,c"addObject:",row)
+    }
+    info
+}

@@ -121,6 +121,7 @@ Choose **Settings…** from the menu. Changes apply and save immediately. Tabs g
 | Reverse swipes | On or off | Off |
 | Mouse button as Hyper | Off, back or forward button | Off |
 | Inactive window transparency | On or off | On |
+| Prefer native opacity | Use an app’s writable window opacity when available | Off |
 | Inactive window opacity | 0% to 100% in steps of 5 | 75% |
 | Live background | On or off | Off |
 | Hyper guide | On or off | On |
@@ -159,7 +160,26 @@ Size, volume and manual pause apply across displays. The defaults are fill, mute
 
 ### Ask Bloodpane
 
-Choose **Ask Bloodpane…** from the menu bar. Type a request such as “Set column width to 70% and pause wallpapers on battery”. Select **Preview Changes**, check the proposed values, then choose **Apply Changes** or **Discard**. Apple Intelligence must be available on this Mac. The helper receives the prompt only. It can propose supported settings for layout, animation, scrolling, opacity, wallpaper playback and app themes. It cannot edit source code or run commands.
+Choose **Ask Bloodpane…** from the menu bar. Type a request such as “Set column width to 70% and pause wallpapers on battery”. Select **Preview Changes**, check the proposed values, then choose **Apply Changes** or **Discard**. The local helper receives the prompt and a snapshot of eligible windows, titles, app IDs, displays, shortcuts, activities and saved layout and rule names. Only the prompt goes to Apple Intelligence. Common window commands work without the model. Apple Intelligence interprets other navigation requests and preference changes. The helper cannot run shell commands.
+
+Type **window help** for examples and current window IDs. Preview one window action at a time. If the focus or target changes, preview again. App-specific adjustments use the same controls as MCP.
+
+| Goal | Example requests |
+|---|---|
+| Choose a window | Focus Ardia · Inspect window 123 · List windows |
+| Arrange tiles | Move Browser left · Make Browser wider · Stack Browser below · Pair with Ardia · Set pair split to 60/40 |
+| Float, tile and recall | Float Browser · Tile window 123 · Stash this window · Recall window |
+| Change activities | Create activity Writing · Send Browser to activity Writing · Switch to Writing · Rename activity Writing to Desk |
+| Save a layout | Save layout Work · Restore layout Work · Set layout Work trigger to Wi-Fi |
+| Apply app and window rules | Set Ardia opacity to 65% · Always float Browser by title · List window rules |
+| Change input | List shortcuts · Set shortcut move left to F6 · Pass through left in Ardia · Set mouse Hyper to back |
+| Control transparency | Enable native opacity · Toggle live background · Set opacity to 60% |
+
+### Native opacity
+
+**Prefer native opacity** in Layout uses a writable numeric window attribute (AXBloodpaneOpacity, AXAlpha or AXOpacity). Bloodpane checks readback before removing its overlay. It restores the original alpha on focus, float, removal from the active layout, pause or normal quit. A zero-percent request stays composited to keep windows interactive. Window Inspector shows Native for compatible windows and Composite for the fallback.
+
+Other processes on the tested macOS build ignored direct WindowServer alpha writes. An AppKit app you build can opt in by including [BloodpaneWindow.swift](integrations/BloodpaneWindow.swift) and using BloodpaneWindow as its window class. No third-party app is modified. The adapter uses legacy AppKit Accessibility attribute methods for custom attributes. MCP exposes toggle_native_opacity through command and reports preferNativeOpacity and nativeOpacityWindows through layout.
 
 **Scan Apps** works independently of the model. It searches the system and user Applications folders, CoreServices applications and running foreground apps. It checks bundle identifiers, common theme resources and supported command-line tools. Apply the proposed changes to enable detected integrations, or open **App Themes…** to choose individual targets. A theme resource alone does not identify a safe way to update an app. Unrecognized apps are listed and left alone.
 
@@ -238,7 +258,7 @@ printf '%s\n' "$HOME/Applications/Bloodpane.app/Contents/MacOS/Bloodpane"
 - **remove_floating_app** takes an exact `rule` from `floatingApps`, even if that app is closed.
 - **set_shortcut** takes an `action` and a `key`, such as `H`, `F5` or `Space`. `shortcuts` in the layout lists every action and its key. A key already in use swaps with the action's old one. The `reset_shortcuts` command restores the defaults and `open_shortcuts` shows them in Settings.
 - **set_swipe_gesture** takes `fingers`: `off`, `three` or `four`. **set_mouse_hyper** takes `button`: `off`, `back` or `forward`. The `toggle_pinch`, `toggle_reverse_scroll` and `toggle_reverse_swipe` commands change the other gesture settings.
-- **focus** takes a numeric `window_id` from a tiled column in the layout.
+- **focus** takes a numeric `window_id` from the managed windows in the layout.
 - **create_activity**, **switch_activity** and **delete_activity** take a `name`. **rename_activity** takes a `name` and `new_name`. **send_to_activity** takes a `window_id` and the `name` of an activity. Creating one doesn't open it.
 - **command** takes an `action` from the tool schema. For example, use `move_left`, `stack_below`, `widen` or `toggle_pause`. Menu actions include `toggle_pause`, `restore`, `toggle_float`, `toggle_app_float` (persistent), `toggle_carousel`, `toggle_glass`, `toggle_live_background`, `toggle_guide`, `toggle_default_carousel`, `toggle_open_at_login` and `open_settings`. The `undo` action reverses the last layout change. The `overview` action opens or closes the overview, and `previous_window` returns to the window used before. The `request_accessibility` action asks macOS for access. Only the user can approve permissions. The `quit` action restores windows and exits the manager. Reopen Bloodpane to continue.
 
@@ -258,4 +278,4 @@ Hyper-S (customizable) toggles the scratchpad. Stash minimizes one window until 
 
 Named layout profiles save the active layout. Restore matches surviving windows first, then other open windows from the same app. It preserves extra windows and supports Undo. Reusing a profile name replaces its snapshot. Triggers can match the connected displays alone or include the current Wi-Fi network. Wi-Fi triggers require macOS Location access.
 
-Use the window_tools MCP tool with list for current windows, saved rule keys, profiles, triggers and exclusions. Changes are queued. Read result after the request finishes. Ask Bloodpane also previews commands such as “Move window left”, “Float window”, “Open window inspector” and “Undo layout”. Review before applying.
+Use window_tools with adjust, id and adjustment for named tile operations. Use the window_tools MCP tool with list for current windows, saved rule keys, profiles, triggers and exclusions. Changes are queued. Read result after the request finishes. Ask Bloodpane also previews commands such as “Move window left”, “Float window”, “Open window inspector” and “Undo layout”. Review before applying.

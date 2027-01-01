@@ -79,6 +79,9 @@ priv fn inspectWindows() -> u64 needs { Mac } {
             put(row,ns(c"appID"),appKey(a))
             put(row,ns(c"title"),words(title))
             put(row,ns(c"status"),words(reason))
+            let alpha = send(field(state(),c"BPAlpha"),c"objectForKey:",num(id))
+            let backend = if field(alpha,c"key") != 0 { "Native" } else if alpha != 0 { "Composite" } else { "" }
+            put(row,ns(c"opacityBackend"),words(backend))
             put(row,ns(c"eligible"),boolean(eligible))
             put(row,ns(c"role"),words(read(role)))
             put(row,ns(c"identifier"),words(read(attr(el,c"AXIdentifier"))))
@@ -179,7 +182,8 @@ priv fn describeWindow() needs { Mac } {
     let role = read(field(row,c"role"))
     let identifier = read(field(row,c"identifier"))
     let status = read(field(row,c"status"))
-    let _ = send(toolPart(971),c"setStringValue:",words("$status   ·   $role   $identifier"))
+    let backend = read(field(row,c"opacityBackend"))
+    let _ = send(toolPart(971),c"setStringValue:",words("$status   ·   $role   $backend   $identifier"))
     for i in [952u64,953,955,956,960] { let _ = send(toolPart(i),c"setEnabled:",count(row,c"eligible")) }
 }
 priv fn toolList(view:u64,tag:u64,label:u64,top:f64,x:f64,w:f64) needs { Mac } {
@@ -233,7 +237,7 @@ priv fn openTools(id:u64) needs { Mac } {
     present(window)
 }
 priv fn windowTool() -> u64 needs { Mac } {
-    decode(send(ns(c"{\"name\":\"window_tools\",\"description\":\"Inspect AX windows and rules. Use id for tile, float, scratch or save_rule (mode and match required). Use name for profiles or remove_rule (exact key). Exclude or allow a shortcut by id and shortcut action name. List returns last result.\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"open\",\"tile\",\"float\",\"save_rule\",\"remove_rule\",\"save_profile\",\"restore_profile\",\"delete_profile\",\"scratch\",\"recall\",\"exclude\",\"allow\",\"drag_reorder\",\"set_trigger\"]},\"trigger\":{\"type\":\"string\",\"enum\":[\"manual\",\"displays\",\"wifi\"]},\"id\":{\"type\":\"integer\",\"minimum\":1},\"mode\":{\"type\":\"string\",\"enum\":[\"tile\",\"float\"]},\"match\":{\"type\":\"string\",\"enum\":[\"title\",\"type\"]},\"name\":{\"type\":\"string\"},\"shortcut\":{\"type\":\"string\"},\"enabled\":{\"type\":\"boolean\"}},\"required\":[\"action\"]}}"),c"dataUsingEncoding:",4))
+    decode(send(ns(c"{\"name\":\"window_tools\",\"description\":\"Inspect AX windows and rules. Use adjust with id and adjustment to focus and change a tiled window. Use id for tile, float, scratch or save_rule (mode and match required). Use name for profiles or remove_rule (exact key). Exclude or allow a shortcut by id and shortcut action name. List returns last result.\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"open\",\"tile\",\"float\",\"save_rule\",\"remove_rule\",\"save_profile\",\"restore_profile\",\"delete_profile\",\"scratch\",\"recall\",\"exclude\",\"allow\",\"drag_reorder\",\"set_trigger\",\"adjust\"]},\"adjustment\":{\"type\":\"string\",\"enum\":[\"move_left\",\"move_right\",\"stack_above\",\"stack_below\",\"widen\",\"narrow\",\"toggle_full\",\"toggle_pair\",\"send_previous\",\"send_next\"]},\"trigger\":{\"type\":\"string\",\"enum\":[\"manual\",\"displays\",\"wifi\"]},\"id\":{\"type\":\"integer\",\"minimum\":1},\"mode\":{\"type\":\"string\",\"enum\":[\"tile\",\"float\"]},\"match\":{\"type\":\"string\",\"enum\":[\"title\",\"type\"]},\"name\":{\"type\":\"string\"},\"shortcut\":{\"type\":\"string\"},\"enabled\":{\"type\":\"boolean\"}},\"required\":[\"action\"]}}"),c"dataUsingEncoding:",4))
 }
 priv fn windowControl(args:u64) -> u64 needs { Mac } {
     if !obeys(args,windowTool()) { return toolResult(ns(c"Invalid window request"),true) }
@@ -254,6 +258,7 @@ priv fn windowControl(args:u64) -> u64 needs { Mac } {
     if action == "save_rule" && (field(args,c"mode") == 0 || field(args,c"match") == 0) { return toolResult(ns(c"Specify mode and match"),true) }
     if (action == "remove_rule" || std.text.ends_with(action,"_profile")) && read(field(args,c"name")) == "" { return toolResult(ns(c"Specify name"),true) }
     if action == "drag_reorder" && field(args,c"enabled") == 0 { return toolResult(ns(c"Specify enabled"),true) }
+    if action == "adjust" && (count(args,c"id") == 0 || field(args,c"adjustment") == 0 || flag(c"BPPaused")) { return toolResult(ns(c"Specify a tile and adjustment while running"),true) }
     if (action == "tile" || action == "float" || action == "save_rule" || action == "scratch" || action == "exclude" || action == "allow") && count(args,c"id") == 0 { return toolResult(ns(c"Specify window id"),true) }
     if field(state(),c"BPInspectRequest") != 0 { return toolResult(ns(c"Window request pending"),true) }
     put(state(),ns(c"BPInspectRequest"),args)
@@ -314,6 +319,22 @@ priv fn inspectAction(mut d:Desktop,tag:u64) -> bool needs { Mac } {
     }
     let el = send(field(state(),c"BPInspectElements"),c"objectForKey:",num(id))
     if count(row,c"eligible") == 0 || el == 0 || identify(el) != id || get(attr(el,c"AXModal"),c"boolValue") != 0 || get(attr(el,c"AXFullScreen"),c"boolValue") != 0 { inspectStatus("Select an available, non-modal window"); return false }
+    if action == "adjust" {
+        let at = index(d,id)
+        if d.paused || at == d.windows.len() || d.windows[at].floating { inspectStatus("Choose a tiled window while running"); return false }
+        let key = get(send(actions(),c"objectForKey:",field(args,c"adjustment")),c"unsignedLongLongValue")
+        if (key == 43 || key == 47) && d.strips.len()<2 { inspectStatus("Connect a second display"); return false }
+        let before = shot(d,key)
+        d.active = d.windows[at].screen
+        d.front = id
+        focus(mut d.strips[d.active],id)
+        dispatch(mut d,key,0)
+        remember(mut d)
+        if !alike(before.homes,d.homes) { record(mut d.past,before) }
+        raiseWindow(d,id)
+        inspectStatus("Tile adjustment processed")
+        return true
+    }
     if tag == 960 || action == "scratch" {
         stash(el,id)
         return false

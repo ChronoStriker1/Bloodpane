@@ -79,6 +79,7 @@ priv extern service Mac {
     fn pid(app:u64,sel:u64) -> i32 = "objc_msgSend";
     fn running(cls:u64,sel:u64,pid:i32) -> u64 = "objc_msgSend";
     fn attr(el:u64,key:u64,@ptr mut out:[u64]) -> i32 = "AXUIElementCopyAttributeValue";
+    fn settable(el:u64,key:u64,@ptr mut out:[u8]) -> i32 = "AXUIElementIsAttributeSettable";
     fn set(el:u64,key:u64,value:u64) -> i32 = "AXUIElementSetAttributeValue";
     fn perform(el:u64,key:u64) -> i32 = "AXUIElementPerformAction";
     fn id(el:u64,@ptr mut out:[u32]) -> i32 = "_AXUIElementGetWindow";
@@ -653,8 +654,8 @@ priv fn run(menu:u64) needs { Mac } {
                 }
                 if k == 120 || d.paused || idle || tap == 0 { updateMenu(menu,mut d); continue }
             }
-            if k == 5 {
-                toggle(c"NoGlass")
+            if k == 5 || k == 144 {
+                if k == 5 { toggle(c"NoGlass") } else { toggle(c"NativeOpacity") }
                 updateMenu(menu,mut d)
                 glass(d,Mac.auto(Mac.list(1,0)),true)
                 continue

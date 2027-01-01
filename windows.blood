@@ -491,6 +491,7 @@ priv fn raiseWindow(d:Desktop,id:u64) needs { Mac } {
     let _ = Mac.perform(w.ax,ns(c"AXRaise"))
 }
 priv fn releaseAll(mut d:Desktop) needs { Mac } {
+    releaseOpacity()
     hideVeils()
     for w in d.windows {
         if !w.floating { putBack(w.ax,onscreen(w.original,d.screens)) }
