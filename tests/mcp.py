@@ -20,13 +20,13 @@ run = subprocess.run([binary, "--mcp"], input=wire, text=True, stdout=subprocess
 bad, init, catalog, unknown, missing, *pings = map(json.loads, run.stdout.splitlines())
 assert bad["error"]["code"] == -32700
 assert init["result"]["protocolVersion"] == "2025-11-25"
-assert [tool["name"] for tool in catalog["result"]["tools"]] == ["layout", "focus", "command", "set_opacity", "remove_floating_app", "set_column_width", "set_animation_duration", "set_scroll_sensitivity", "set_shortcut", "set_swipe_gesture", "set_mouse_hyper", "pair_with", "set_pair_split", "set_app_rule", "create_activity", "switch_activity", "rename_activity", "delete_activity", "send_to_activity"]
+assert [tool["name"] for tool in catalog["result"]["tools"]] == ["layout", "focus", "command", "set_opacity", "remove_floating_app", "set_column_width", "set_animation_duration", "set_scroll_sensitivity", "set_shortcut", "set_swipe_gesture", "set_mouse_hyper", "pair_with", "set_pair_split", "set_app_rule", "create_activity", "switch_activity", "rename_activity", "delete_activity", "send_to_activity", "list_wallpapers", "set_wallpaper", "set_wallpaper_favorite", "set_wallpaper_options", "add_wallpaper", "remove_wallpaper"]
 schemas = {t["name"]: t["inputSchema"] for t in catalog["result"]["tools"]}
 assert schemas["set_opacity"]["properties"]["percent"] == {"type": "integer", "minimum": 0, "maximum": 100, "multipleOf": 5}
 assert schemas["set_column_width"]["properties"]["percent"] == {"type": "integer", "minimum": 35, "maximum": 95, "multipleOf": 5}
 assert schemas["set_animation_duration"]["properties"]["milliseconds"] == {"type": "integer", "minimum": 0, "maximum": 450, "multipleOf": 30}
 assert schemas["set_scroll_sensitivity"]["properties"]["percent"] == {"type": "integer", "minimum": 25, "maximum": 300, "multipleOf": 25}
-assert {"open_settings", "toggle_default_carousel", "toggle_live_background", "request_accessibility", "quit", "undo", "toggle_open_at_login", "overview", "previous_window", "open_shortcuts", "reset_shortcuts", "toggle_pinch", "toggle_reverse_scroll", "toggle_reverse_swipe"} <= set(schemas["command"]["properties"]["action"]["enum"])
+assert {"open_settings", "toggle_default_carousel", "toggle_live_background", "request_accessibility", "quit", "undo", "toggle_open_at_login", "overview", "previous_window", "open_shortcuts", "reset_shortcuts", "toggle_pinch", "toggle_reverse_scroll", "toggle_reverse_swipe", "choose_wallpaper", "toggle_wallpaper"} <= set(schemas["command"]["properties"]["action"]["enum"])
 assert set(schemas["set_shortcut"]["required"]) == {"action", "key"}
 assert len(schemas["set_shortcut"]["properties"]["action"]["enum"]) == 27
 assert schemas["set_swipe_gesture"]["properties"]["fingers"] == {"type": "string", "enum": ["off", "three", "four"]}

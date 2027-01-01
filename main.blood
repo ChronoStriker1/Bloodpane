@@ -73,6 +73,13 @@ priv extern service Mac {
     fn system(name:std.ffi.CStr,@ptr mut out:[u8],@ptr mut size:[u64],value:u64,length:u64) -> i32 = "sysctlbyname";
     fn sessionInfo() -> u64 = "CGSessionCopyCurrentDictionary";
     fn displayID(display:u32) -> u64 = "CGDisplayCreateUUIDFromDisplayID";
+    fn allocate(base:u64,name:std.ffi.CStr,extra:u64) -> u64 = "objc_allocateClassPair";
+    fn register(cls:u64) = "objc_registerClassPair";
+    fn imageSource(url:u64,options:u64) -> u64 = "CGImageSourceCreateWithURL";
+    fn thumbnail(source:u64,index:u64,options:u64) -> u64 = "CGImageSourceCreateThumbnailAtIndex";
+    fn sized(obj:u64,sel:u64,move size:Point) -> u64 = "objc_msgSend";
+    fn four(obj:u64,sel:u64,a:u64,b:u64,c:u64,d:u64) -> u64 = "objc_msgSend";
+    fn grab(obj:u64,sel:u64,move time:Moment,actual:u64,error:u64) -> u64 = "objc_msgSend";
     fn idText(allocator:u64,id:u64) -> u64 = "CFUUIDCreateString";
 }
 
@@ -121,7 +128,7 @@ pub fn handle(_sender:u64,_action:u64,item:u64) {
             let tag = get(item,c"tag")
             let r = range(tag)
             setPreference(tag,stepped(r,r.low.to_f64()+Mac.scalar(item,Mac.sel(c"doubleValue"))*r.step.to_f64()))
-        } else if get(item,c"tag")>=123 && get(item,c"tag")<=124 {
+        } else if (get(item,c"tag") == 123 || get(item,c"tag") == 124 || get(item,c"tag") == 126) {
             setPreference(get(item,c"tag"),get(item,c"indexOfSelectedItem"))
         } else if get(item,c"tag") == 200 {
             let _ = send(queue(),c"addObject:",get(item,c"representedObject"))
@@ -152,6 +159,7 @@ priv fn setup() -> u64 needs { Mac } {
     let _ = menuItem(menu,c"Pause Bloodpane",100)
     let _ = menuItem(menu,c"Window Overview",49)
     let _ = menuItem(menu,c"Activities",158)
+    let _ = menuItem(menu,c"Wallpaper",718)
     let _ = menuItem(menu,c"Undo Layout Change",51)
     let _ = menuItem(menu,c"Restore Windows",53)
     let _ = menuItem(menu,c"Float This Window",9)
@@ -207,6 +215,17 @@ pub fn main() -> i32 {
             Mac.drain(pool)
             return 0
         }
+        if get(args,c"count") == 2 && equal(get(args,c"lastObject"),c"--player") {
+            playerMode()
+            Mac.drain(pool)
+            return 0
+        }
+        if get(args,c"count") == 4 && equal(send(args,c"objectAtIndex:",1),c"--library") {
+            let found = matching(gather([send(args,c"objectAtIndex:",2)]),decode(send(send(args,c"objectAtIndex:",3),c"dataUsingEncoding:",4)))
+            let _ = send(get(Mac.cls(c"NSFileHandle"),c"fileHandleWithStandardOutput"),c"writeData:",encode(found))
+            Mac.drain(pool)
+            return 0
+        }
         let application = app()
         let _ = send(application,c"setActivationPolicy:",1)
         put(state(),ns(c"BPPanels"),get(Mac.cls(c"NSMutableArray"),c"array"))
@@ -226,7 +245,8 @@ pub fn main() -> i32 {
         if !Mac.trust() { request() }
         startLive()
         useKeys(chosenKeys())
-        listenControl()
+        let _ = listenAt(controlName(),c"bp_control")
+        startWallpaper()
         run(menu)
         Mac.drain(pool)
     }
@@ -302,6 +322,7 @@ priv fn updateMenu(menu:u64,mut d:Desktop) needs { Mac } {
     syncValue(field(state(),c"BPOpacityRow"),105)
     checkPresets()
     activityMenu(menu,d)
+    wallpaperMenu(menu)
     syncSettings()
     checked(menu,8,d.strips[d.active].carousel)
     checked(menu,102,!disabled(c"HideGuide"))
@@ -415,6 +436,7 @@ priv fn run(menu:u64) needs { Mac } {
                 if changed && !current.is_empty() {
                     hideVeils()
                     reconnect(mut d)
+                    showWallpapers(true)
                 } else { changed = false }
                 let moved = scan(mut d) || changed
                 if map.open {
@@ -461,11 +483,11 @@ priv fn run(menu:u64) needs { Mac } {
             }
             if k>=20000 && k<21000 { k = if map.open { mapKey(d,mut map,k-20000) } else { 0 } }
             if k == 0 { continue }
-            if map.open && (k == 49 || k == 41 || k == 53 || k == 100 || k == 104 || k == 108 || k>=0x100000000) {
+            if map.open && (k == 49 || k == 41 || k == 53 || k == 100 || k == 104 || k == 108 || k == 700 || k>=0x100000000) {
                 closeMap(mut map)
                 if k == 49 { continue }
             }
-            if k == 104 { releaseAll(mut d); save(d); return }
+            if k == 104 { releaseAll(mut d); save(d); stopPlayer(); return }
             if k == 103 { request(); continue }
             if k == 106 || k == 133 {
                 let on = k == 106 && !flag(c"BPLive") && (Mac.canCapture() || Mac.requestCapture())
@@ -480,6 +502,11 @@ priv fn run(menu:u64) needs { Mac } {
             if k == 132 { toggleLogin(); updateMenu(menu,mut d); continue }
             if k == 136 { openSettings(); showSection(2); continue }
             if k == 140 { showSection(get(send(settingsView(),c"viewWithTag:",140),c"selectedSegment")); continue }
+            if k>=700 && k<=727 {
+                wallpaperCode(k)
+                updateMenu(menu,mut d)
+                continue
+            }
             if k == 158 { openSettings(); showSection(4); continue }
             if k == 159 { let _ = create(mut d,""); updateMenu(menu,mut d); continue }
             if k>=600 && k<609 {

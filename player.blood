@@ -1,0 +1,282 @@
+namespace bloodpane
+
+priv fn playerName() -> u64 needs { Mac } { ns(c"io.github.chronostriker1.Bloodpane.player") }
+priv fn listenAt(name:u64,callback:std.ffi.CStr) -> bool needs { Mac } {
+    let port = Mac.localPort(0,name,Mac.symbol(-2,callback),0,0)
+    if port == 0 { return false }
+    let source = Mac.portSource(0,port,0)
+    Mac.add(Mac.mainLoop(),source,ns(c"kCFRunLoopDefaultMode"))
+    Mac.add(Mac.mainLoop(),source,ns(c"NSEventTrackingRunLoopMode"))
+    Mac.release(source)
+    Mac.release(port)
+    true
+}
+priv fn tell(name:u64,kind:i32,info:u64) needs { Mac } {
+    let port = Mac.remotePort(0,name)
+    if port == 0 { return }
+    defer Mac.release(port)
+    let none = [0u64]
+    let _ = Mac.rpc(port,kind,encode(info),0.2,0.0,0,mut none)
+}
+priv fn hear(name:u64,action:std.ffi.CStr,callback:std.ffi.CStr,object:u64) needs { Mac } {
+    let _ = Mac.method(Mac.cls(c"NSApplication"),Mac.sel(action),Mac.symbol(-2,callback),c"v@:@")
+    Mac.observe(get(Mac.cls(c"NSNotificationCenter"),c"defaultCenter"),Mac.sel(c"addObserver:selector:name:object:"),app(),Mac.sel(action),name,object)
+}
+priv fn soon(action:std.ffi.CStr,note:u64,delay:f64) needs { Mac } {
+    let _ = Mac.later(app(),Mac.sel(c"performSelector:withObject:afterDelay:"),Mac.sel(action),note,delay)
+}
+priv fn decimal(v:f64) -> u64 needs { Mac } { Mac.real(Mac.cls(c"NSNumber"),Mac.sel(c"numberWithDouble:"),v) }
+priv fn value(o:u64,k:std.ffi.CStr,v:u64) needs { Mac } { let _ = Mac.pair(o,Mac.sel(c"setValue:forKey:"),v,ns(k)) }
+
+priv fn playerMode() needs { Mac } {
+    let _ = send(app(),c"setActivationPolicy:",1)
+    put(state(),ns(c"BPShows"),dict())
+    put(state(),ns(c"BPTapes"),dict())
+    let _ = Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bpReady:"),Mac.symbol(-2,c"bp_ready"),c"v@:@")
+    let _ = Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bpSwept:"),Mac.symbol(-2,c"bp_swept"),c"v@:@")
+    let input = get(Mac.cls(c"NSFileHandle"),c"fileHandleWithStandardInput")
+    hear(ns(c"NSFileHandleReadCompletionNotification"),c"bpGone:",c"bp_gone",input)
+    hear(ns(c"NSApplicationDidChangeScreenParametersNotification"),c"bpScreens:",c"bp_screens",0)
+    let _ = get(input,c"readInBackgroundAndNotify")
+    if !listenAt(playerName(),c"bp_play") { return }
+    let hello = dict()
+    put(hello,ns(c"hello"),boolean(true))
+    tell(controlName(),2,hello)
+    let _ = get(app(),c"run")
+}
+@export("bp_gone")
+pub fn parentGone(_sender:u64,_action:u64,_note:u64) {
+    provide { Mac } { let _ = send(app(),c"terminate:",0) }
+}
+@export("bp_screens")
+pub fn screensChanged(_sender:u64,_action:u64,_note:u64) {
+    provide { Mac } {
+        let want = field(state(),c"BPWant")
+        if want != 0 { perform(want) }
+    }
+}
+@export("bp_play")
+pub fn playerAsked(_port:u64,_id:i32,data:u64,_info:u64) -> u64 {
+    provide { Mac } {
+        let pool = Mac.pool()
+        defer Mac.drain(pool)
+        if data == 0 { return 0 }
+        let want = decode(data)
+        if field(want,c"displays") == 0 { return 0 }
+        put(state(),ns(c"BPWant"),want)
+        perform(want)
+        0
+    }
+}
+
+priv fn gravity(fit:u64) -> u64 needs { Mac } {
+    if equal(fit,c"fit") { return ns(c"AVLayerVideoGravityResizeAspect") }
+    if equal(fit,c"stretch") { return ns(c"AVLayerVideoGravityResize") }
+    ns(c"AVLayerVideoGravityResizeAspectFill")
+}
+priv fn tape(path:u64) -> u64 needs { Mac } {
+    let tapes = field(state(),c"BPTapes")
+    let known = send(tapes,c"objectForKey:",path)
+    if known != 0 { return known }
+    let fresh = dict()
+    let asset = send(Mac.cls(c"AVURLAsset"),c"assetWithURL:",send(Mac.cls(c"NSURL"),c"fileURLWithPath:",path))
+    let player = Mac.auto(get(Mac.cls(c"AVQueuePlayer"),c"new"))
+    let _ = send(player,c"setPreventsDisplaySleepDuringVideoPlayback:",0)
+    let _ = send(player,c"setAllowsExternalPlayback:",0)
+    let _ = send(player,c"setAutomaticallyWaitsToMinimizeStalling:",0)
+    let item = send(Mac.cls(c"AVPlayerItem"),c"playerItemWithAsset:",asset)
+    put(fresh,ns(c"looper"),Mac.pair(Mac.cls(c"AVPlayerLooper"),Mac.sel(c"playerLooperWithPlayer:templateItem:"),player,item))
+    put(fresh,ns(c"player"),player)
+    put(tapes,path,fresh)
+    fresh
+}
+priv fn openShow() -> u64 needs { Mac } {
+    let show = dict()
+    let window = Mac.panel(get(Mac.cls(c"NSWindow"),c"alloc"),Mac.sel(c"initWithContentRect:styleMask:backing:defer:"),Box { x:0.0,y:0.0,w:100.0,h:100.0 },0,2,false)
+    let _ = send(window,c"setReleasedWhenClosed:",0)
+    let _ = send(window,c"setLevel:",0xffffffff8000002c)
+    let _ = send(window,c"setCollectionBehavior:",81)
+    let _ = send(window,c"setIgnoresMouseEvents:",1)
+    let _ = send(window,c"setHasShadow:",0)
+    let _ = send(window,c"setCanHide:",0)
+    let _ = send(window,c"setAnimationBehavior:",2)
+    let _ = send(window,c"setBackgroundColor:",get(Mac.cls(c"NSColor"),c"blackColor"))
+    let _ = send(window,c"setTitle:",ns(c"Bloodpane Wallpaper"))
+    let view = get(window,c"contentView")
+    let _ = send(view,c"setWantsLayer:",1)
+    let screen = plainLayer()
+    let _ = send(get(view,c"layer"),c"addSublayer:",screen)
+    let shared = plainLayer()
+    for layer in [screen,shared] {
+        let _ = send(layer,c"setMasksToBounds:",1)
+        let _ = send(layer,c"setBackgroundColor:",gray(0.0,1.0))
+    }
+    let context = send(Mac.cls(c"CAContext"),c"remoteContextWithOptions:",dict())
+    let _ = send(context,c"setLayer:",shared)
+    put(show,ns(c"window"),window)
+    Mac.release(window)
+    put(show,ns(c"screen"),screen)
+    put(show,ns(c"shared"),shared)
+    if context != 0 { put(show,ns(c"context"),context) }
+    show
+}
+priv fn still(on:bool) needs { Mac } {
+    let transaction = Mac.cls(c"CATransaction")
+    if on {
+        let _ = get(transaction,c"begin")
+        let _ = send(transaction,c"setDisableActions:",1)
+    } else { let _ = get(transaction,c"commit") }
+}
+priv fn roll(show:u64,path:u64) needs { Mac } {
+    let serial = count(show,c"serial")+1
+    put(show,ns(c"serial"),num(serial))
+    put(show,ns(c"path"),path)
+    clear(show,c"trouble")
+    let player = field(tape(path),c"player")
+    let fresh = array()
+    for name in [ns(c"screen"),ns(c"shared")] {
+        let layer = send(Mac.cls(c"AVPlayerLayer"),c"playerLayerWithPlayer:",player)
+        value(layer,c"opacity",num(0))
+        let _ = send(send(show,c"objectForKey:",name),c"addSublayer:",layer)
+        let _ = send(fresh,c"addObject:",layer)
+    }
+    put(show,ns(c"fresh"),fresh)
+    let note = dict()
+    put(note,ns(c"show"),show)
+    put(note,ns(c"serial"),num(serial))
+    soon(c"bpReady:",note,0.05)
+}
+@export("bp_ready")
+pub fn layersReady(_sender:u64,_action:u64,note:u64) {
+    provide { Mac } {
+        let show = field(note,c"show")
+        if count(show,c"serial") != count(note,c"serial") { return }
+        let fresh = field(show,c"fresh")
+        let ready = true
+        for i in 0..get(fresh,c"count") { if get(send(fresh,c"objectAtIndex:",i),c"isReadyForDisplay")%256 == 0 { ready = false } }
+        if !ready {
+            let tries = count(note,c"tries")+1
+            put(note,ns(c"tries"),num(tries))
+            if tries == 80 {
+                let path = field(show,c"path")
+                let reel = tape(path)
+                let error = get(get(field(reel,c"player"),c"currentItem"),c"error")
+                if error == 0 { error = get(field(reel,c"looper"),c"error") }
+                let text = get(error,c"localizedDescription")
+                put(show,ns(c"trouble"),if text == 0 { ns(c"This wallpaper didn't start.") } else { text })
+                report()
+            }
+            soon(c"bpReady:",note,if tries<80 { 0.05 } else { 1.0 })
+            return
+        }
+        if field(show,c"trouble") != 0 { clear(show,c"trouble"); report() }
+        let transaction = Mac.cls(c"CATransaction")
+        let _ = get(transaction,c"begin")
+        let _ = Mac.real(transaction,Mac.sel(c"setAnimationDuration:"),0.4)
+        for i in 0..get(fresh,c"count") { value(send(fresh,c"objectAtIndex:",i),c"opacity",num(1)) }
+        let _ = get(transaction,c"commit")
+        soon(c"bpSwept:",note,0.6)
+    }
+}
+@export("bp_swept")
+pub fn oldLayersGone(_sender:u64,_action:u64,note:u64) {
+    provide { Mac } {
+        let show = field(note,c"show")
+        if count(show,c"serial") != count(note,c"serial") { return }
+        let fresh = field(show,c"fresh")
+        still(true)
+        let names = [ns(c"screen"),ns(c"shared")]
+        for i in 0..names.len() {
+            let only = send(Mac.cls(c"NSArray"),c"arrayWithObject:",send(fresh,c"objectAtIndex:",i))
+            let _ = send(send(show,c"objectForKey:",names[i]),c"setSublayers:",only)
+        }
+        still(false)
+    }
+}
+priv fn closeShow(show:u64) needs { Mac } {
+    put(show,ns(c"serial"),num(count(show,c"serial")+1))
+    let _ = send(field(show,c"context"),c"setLayer:",0)
+    let _ = send(field(show,c"window"),c"orderOut:",0)
+}
+priv fn perform(want:u64) needs { Mac } {
+    let shows = field(state(),c"BPShows")
+    let list = field(want,c"displays")
+    let keys = displayKeys()
+    let screens = get(Mac.cls(c"NSScreen"),c"screens")
+    let kept = array()
+    still(true)
+    for n in 0..get(list,c"count") {
+        let entry = send(list,c"objectAtIndex:",n)
+        let name = field(entry,c"display")
+        let slot = displayAt(keys,read(name))
+        if slot == keys.len() || slot>=get(screens,c"count") || send(kept,c"containsObject:",name) != 0 { continue }
+        let show = send(shows,c"objectForKey:",name)
+        if show == 0 {
+            show = openShow()
+            put(shows,name,show)
+        }
+        let _ = send(kept,c"addObject:",name)
+        let path = field(entry,c"path")
+        if send(path,c"isEqual:",field(show,c"path")) == 0 { roll(show,path) }
+        let frame = Mac.frame(send(screens,c"objectAtIndex:",slot),Mac.sel(c"frame"))
+        let window = field(show,c"window")
+        Mac.windowFrame(window,Mac.sel(c"setFrame:display:"),frame,true)
+        let bounds = Box { x:0.0,y:0.0,w:frame.w,h:frame.h }
+        for layer in [field(show,c"screen"),field(show,c"shared")] {
+            let _ = Mac.rect(layer,Mac.sel(c"setFrame:"),bounds)
+            let inner = get(layer,c"sublayers")
+            for i in 0..get(inner,c"count") {
+                let video = send(inner,c"objectAtIndex:",i)
+                let _ = Mac.rect(video,Mac.sel(c"setFrame:"),bounds)
+                let _ = send(video,c"setVideoGravity:",gravity(field(entry,c"fit")))
+            }
+        }
+        put(show,ns(c"paused"),boolean(get(field(entry,c"paused"),c"boolValue")%256 != 0))
+        if get(window,c"isVisible")%256 == 0 { let _ = get(window,c"orderFrontRegardless") }
+    }
+    still(false)
+    let names = get(shows,c"allKeys")
+    for i in 0..get(names,c"count") {
+        let name = send(names,c"objectAtIndex:",i)
+        if send(kept,c"containsObject:",name) != 0 { continue }
+        closeShow(send(shows,c"objectForKey:",name))
+        let _ = send(shows,c"removeObjectForKey:",name)
+    }
+    let volume = get(field(want,c"volume"),c"unsignedLongLongValue")
+    let tapes = field(state(),c"BPTapes")
+    let paths = get(tapes,c"allKeys")
+    for i in 0..get(paths,c"count") {
+        let path = send(paths,c"objectAtIndex:",i)
+        let used = false
+        let moving = false
+        for j in 0..get(kept,c"count") {
+            let show = send(shows,c"objectForKey:",send(kept,c"objectAtIndex:",j))
+            if send(path,c"isEqual:",field(show,c"path")) == 0 { continue }
+            used = true
+            if get(field(show,c"paused"),c"boolValue")%256 == 0 { moving = true }
+        }
+        let player = field(send(tapes,c"objectForKey:",path),c"player")
+        let _ = send(player,c"setMuted:",if volume == 0 { 1 } else { 0 })
+        value(player,c"volume",decimal(volume.to_f64()/100.0))
+        let _ = get(player,if used && moving { c"play" } else { c"pause" })
+        if !used { let _ = send(tapes,c"removeObjectForKey:",path) }
+    }
+    report()
+}
+priv fn report() needs { Mac } {
+    let shows = field(state(),c"BPShows")
+    let names = get(shows,c"allKeys")
+    let contexts = dict()
+    let troubles = dict()
+    for i in 0..get(names,c"count") {
+        let name = send(names,c"objectAtIndex:",i)
+        let show = send(shows,c"objectForKey:",name)
+        let id = get(field(show,c"context"),c"contextId")%0x100000000
+        if id != 0 { put(contexts,name,num(id)) }
+        if field(show,c"trouble") != 0 { put(troubles,name,field(show,c"trouble")) }
+    }
+    let info = dict()
+    put(info,ns(c"contexts"),contexts)
+    put(info,ns(c"troubles"),troubles)
+    tell(controlName(),2,info)
+}

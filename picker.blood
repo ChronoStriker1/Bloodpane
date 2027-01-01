@@ -1,0 +1,344 @@
+namespace bloodpane
+
+priv fn pickerView() -> u64 needs { Mac } { field(state(),c"BPPicker") }
+priv fn part(tag:u64) -> u64 needs { Mac } { send(pickerView(),c"viewWithTag:",tag) }
+priv fn cards() -> u64 needs { Mac } { field(state(),c"BPCards") }
+priv fn cardSize() -> Point { Point { x:214.0,y:152.0 } }
+
+priv fn findCards() needs { Mac } {
+    let target = Mac.cls(c"NSApplication")
+    let _ = Mac.method(target,Mac.sel(c"collectionView:numberOfItemsInSection:"),Mac.symbol(-2,c"bp_card_count"),c"q@:@q")
+    let _ = Mac.method(target,Mac.sel(c"collectionView:itemForRepresentedObjectAtIndexPath:"),Mac.symbol(-2,c"bp_card"),c"@@:@@")
+    let _ = Mac.method(target,Mac.sel(c"collectionView:didSelectItemsAtIndexPaths:"),Mac.symbol(-2,c"bp_card_picked"),c"v@:@@")
+    let _ = Mac.method(target,Mac.sel(c"collectionView:didDeselectItemsAtIndexPaths:"),Mac.symbol(-2,c"bp_card_picked"),c"v@:@@")
+    let _ = Mac.method(target,Mac.sel(c"bpThumb:"),Mac.symbol(-2,c"bp_thumb"),c"v@:@")
+    let _ = Mac.method(target,Mac.sel(c"bpThumbed:"),Mac.symbol(-2,c"bp_thumbed"),c"v@:@")
+    let _ = Mac.method(target,Mac.sel(c"bpCardOpened:"),Mac.symbol(-2,c"bp_card_opened"),c"v@:@")
+    if Mac.cls(c"BloodpaneCard") != 0 { return }
+    let kind = Mac.allocate(Mac.cls(c"NSCollectionViewItem"),c"BloodpaneCard",0)
+    let _ = Mac.method(kind,Mac.sel(c"loadView"),Mac.symbol(-2,c"bp_card_view"),c"v@:")
+    Mac.register(kind)
+}
+@export("bp_card_count")
+pub fn cardCount(_sender:u64,_action:u64,_view:u64,_section:u64) -> u64 {
+    provide { Mac } { get(cards(),c"count") }
+}
+@export("bp_card_view")
+pub fn cardView(sender:u64,_action:u64) {
+    provide { Mac } {
+        let size = cardSize()
+        let view = Mac.auto(Mac.rect(get(Mac.cls(c"NSView"),c"alloc"),Mac.sel(c"initWithFrame:"),Box { x:0.0,y:0.0,w:size.x,h:size.y }))
+        let _ = send(view,c"setAccessibilityElement:",1)
+        let _ = send(view,c"setAccessibilityRole:",ns(c"AXImage"))
+        let picture = Mac.auto(Mac.rect(get(Mac.cls(c"NSView"),c"alloc"),Mac.sel(c"initWithFrame:"),Box { x:4.0,y:28.0,w:size.x-8.0,h:120.0 }))
+        let _ = send(picture,c"setWantsLayer:",1)
+        let layer = get(picture,c"layer")
+        let _ = Mac.real(layer,Mac.sel(c"setCornerRadius:"),9.0)
+        let _ = send(layer,c"setMasksToBounds:",1)
+        let _ = send(layer,c"setContentsGravity:",ns(c"resizeAspectFill"))
+        let _ = send(layer,c"setBackgroundColor:",gray(0.5,0.25))
+        let _ = send(view,c"addSubview:",picture)
+        let title = textLabel(ns(c""),Box { x:6.0,y:6.0,w:size.x-12.0,h:17.0 })
+        let _ = send(title,c"setLineBreakMode:",4)
+        let _ = send(view,c"addSubview:",title)
+        let badge = textLabel(ns(c""),Box { x:12.0,y:34.0,w:10.0,h:17.0 })
+        let _ = send(badge,c"setWantsLayer:",1)
+        let _ = send(get(badge,c"layer"),c"setBackgroundColor:",gray(0.0,0.65))
+        let _ = Mac.real(get(badge,c"layer"),Mac.sel(c"setCornerRadius:"),4.0)
+        let _ = send(badge,c"setTextColor:",get(Mac.cls(c"NSColor"),c"whiteColor"))
+        let _ = send(badge,c"setFont:",Mac.real(Mac.cls(c"NSFont"),Mac.sel(c"systemFontOfSize:"),11.0))
+        let _ = send(view,c"addSubview:",badge)
+        let _ = send(sender,c"setView:",view)
+    }
+}
+priv fn badgeText(item:u64) -> u64 needs { Mac } {
+    let text = ns(c"")
+    if send(favorites(),c"containsObject:",field(item,c"id")) != 0 { text = ns(c" ★ ") }
+    if equal(field(item,c"state"),c"unsupported") { text = send(text,c"stringByAppendingString:",send(send(ns(c" "),c"stringByAppendingString:",get(field(item,c"type"),c"capitalizedString")),c"stringByAppendingString:",ns(c", not playable yet "))) }
+    if equal(field(item,c"state"),c"convert") { text = send(text,c"stringByAppendingString:",ns(c" Converts first ")) }
+    text
+}
+priv fn dress(card:u64,paper:u64) needs { Mac } {
+    let view = get(card,c"view")
+    let inner = get(view,c"subviews")
+    let picture = send(inner,c"objectAtIndex:",0)
+    let badge = send(inner,c"objectAtIndex:",2)
+    let text = badgeText(paper)
+    let _ = send(badge,c"setStringValue:",text)
+    let _ = send(badge,c"setHidden:",if get(text,c"length") == 0 { 1 } else { 0 })
+    let _ = Mac.rect(badge,Mac.sel(c"setFrame:"),Box { x:10.0,y:34.0,w:std.num.min(Mac.position(badge,Mac.sel(c"fittingSize")).x,190.0),h:16.0 })
+    let chosen = send(field(state(),c"BPPicked"),c"isEqual:",field(paper,c"id")) != 0
+    let layer = get(picture,c"layer")
+    let _ = Mac.real(layer,Mac.sel(c"setBorderWidth:"),if chosen { 3.0 } else { 0.0 })
+    let _ = send(layer,c"setBorderColor:",cgColor(c"systemRedColor"))
+    value(layer,c"opacity",decimal(if equal(field(paper,c"state"),c"unsupported") { 0.55 } else { 1.0 }))
+}
+@export("bp_card")
+pub fn cardFor(_sender:u64,_action:u64,view:u64,path:u64) -> u64 {
+    provide { Mac } {
+        let card = Mac.pair(view,Mac.sel(c"makeItemWithIdentifier:forIndexPath:"),ns(c"card"),path)
+        let list = cards()
+        let i = get(path,c"item")
+        if i>=get(list,c"count") { return card }
+        let paper = send(list,c"objectAtIndex:",i)
+        let _ = send(card,c"setRepresentedObject:",paper)
+        let inner = get(get(card,c"view"),c"subviews")
+        let _ = send(send(inner,c"objectAtIndex:",1),c"setStringValue:",field(paper,c"title"))
+        let _ = send(get(card,c"view"),c"setAccessibilityLabel:",field(paper,c"title"))
+        let _ = send(get(card,c"view"),c"setToolTip:",field(paper,c"title"))
+        dress(card,paper)
+        let source = field(paper,c"preview")
+        let image = if source == 0 { 0 } else { send(field(state(),c"BPThumbCache"),c"objectForKey:",source) }
+        let _ = send(get(send(inner,c"objectAtIndex:",0),c"layer"),c"setContents:",image)
+        if source != 0 && image == 0 {
+            let job = Mac.auto(Mac.triple(get(Mac.cls(c"NSInvocationOperation"),c"alloc"),Mac.sel(c"initWithTarget:selector:object:"),app(),Mac.sel(c"bpThumb:"),source))
+            let _ = send(field(state(),c"BPThumbQueue"),c"addOperation:",job)
+        }
+        card
+    }
+}
+@export("bp_thumb")
+pub fn makeThumb(sender:u64,_action:u64,path:u64) {
+    provide { Mac } {
+        let pool = Mac.pool()
+        defer Mac.drain(pool)
+        let source = Mac.imageSource(send(Mac.cls(c"NSURL"),c"fileURLWithPath:",path),0)
+        if source == 0 { return }
+        let options = dict()
+        put(options,ns(c"kCGImageSourceCreateThumbnailFromImageAlways"),boolean(true))
+        put(options,ns(c"kCGImageSourceCreateThumbnailWithTransform"),boolean(true))
+        put(options,ns(c"kCGImageSourceShouldCacheImmediately"),boolean(true))
+        put(options,ns(c"kCGImageSourceThumbnailMaxPixelSize"),num(480))
+        let image = Mac.thumbnail(source,0,options)
+        Mac.release(source)
+        if image == 0 { return }
+        let note = dict()
+        put(note,ns(c"path"),path)
+        put(note,ns(c"image"),image)
+        Mac.release(image)
+        let _ = Mac.triple(sender,Mac.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"),Mac.sel(c"bpThumbed:"),note,0)
+    }
+}
+@export("bp_thumbed")
+pub fn thumbMade(_sender:u64,_action:u64,note:u64) {
+    provide { Mac } {
+        put(field(state(),c"BPThumbCache"),field(note,c"path"),field(note,c"image"))
+        let shown = get(field(state(),c"BPGrid"),c"visibleItems")
+        for i in 0..get(shown,c"count") {
+            let card = send(shown,c"objectAtIndex:",i)
+            if send(field(get(card,c"representedObject"),c"preview"),c"isEqual:",field(note,c"path")) == 0 { continue }
+            let _ = send(get(send(get(get(card,c"view"),c"subviews"),c"objectAtIndex:",0),c"layer"),c"setContents:",field(note,c"image"))
+        }
+    }
+}
+@export("bp_card_picked")
+pub fn cardPicked(_sender:u64,_action:u64,view:u64,_paths:u64) {
+    provide { Mac } {
+        let path = get(get(view,c"selectionIndexPaths"),c"anyObject")
+        let list = cards()
+        if path == 0 || get(path,c"item")>=get(list,c"count") { clear(state(),c"BPPicked") } else {
+            put(state(),ns(c"BPPicked"),field(send(list,c"objectAtIndex:",get(path,c"item")),c"id"))
+        }
+        syncPicker()
+    }
+}
+@export("bp_card_opened")
+pub fn cardOpened(_sender:u64,_action:u64,_click:u64) {
+    provide { Mac } { post(703); wake() }
+}
+priv fn pickedItem() -> u64 needs { Mac } {
+    let id = field(state(),c"BPPicked")
+    if id == 0 { 0 } else { itemNamed(id) }
+}
+
+priv fn pickerMenu(view:u64,x:f64,y:f64,w:f64,tag:u64,name:u64,titles:[u64],pin:u64) -> u64 needs { Mac } {
+    let list = Mac.auto(Mac.rect(get(Mac.cls(c"NSPopUpButton"),c"alloc"),Mac.sel(c"initWithFrame:"),Box { x:x,y:y,w:w,h:26.0 }))
+    for title in titles { let _ = send(list,c"addItemWithTitle:",title) }
+    let _ = send(list,c"setTag:",tag)
+    let _ = send(list,c"setTarget:",app())
+    let _ = send(list,c"setAction:",Mac.sel(c"bloodpane:"))
+    let _ = send(list,c"setAccessibilityLabel:",name)
+    let _ = send(list,c"setAutoresizingMask:",pin)
+    let _ = send(view,c"addSubview:",list)
+    list
+}
+priv fn pickerButton(view:u64,right:f64,y:f64,title:u64,tag:u64,pin:u64) -> f64 needs { Mac } {
+    let button = pushButton(title,tag)
+    let w = Mac.position(button,Mac.sel(c"fittingSize")).x
+    let _ = Mac.rect(button,Mac.sel(c"setFrame:"),Box { x:right-w,y:y,w:w,h:28.0 })
+    let _ = send(button,c"setAutoresizingMask:",pin)
+    let _ = send(view,c"addSubview:",button)
+    right-w-10.0
+}
+priv fn buildPicker() needs { Mac } {
+    findCards()
+    put(state(),ns(c"BPThumbCache"),dict())
+    let work = Mac.auto(get(Mac.cls(c"NSOperationQueue"),c"new"))
+    let _ = send(work,c"setMaxConcurrentOperationCount:",3)
+    put(state(),ns(c"BPThumbQueue"),work)
+    let w = 980.0
+    let h = 680.0
+    let view = Mac.auto(Mac.rect(get(Mac.cls(c"NSView"),c"alloc"),Mac.sel(c"initWithFrame:"),Box { x:0.0,y:0.0,w:w,h:h }))
+    let search = Mac.auto(Mac.rect(get(Mac.cls(c"NSSearchField"),c"alloc"),Mac.sel(c"initWithFrame:"),Box { x:24.0,y:h-74.0,w:220.0,h:26.0 }))
+    let _ = send(search,c"setTag:",720)
+    let _ = send(search,c"setTarget:",app())
+    let _ = send(search,c"setAction:",Mac.sel(c"bloodpane:"))
+    let _ = send(search,c"setSendsSearchStringImmediately:",1)
+    let _ = send(search,c"setPlaceholderString:",ns(c"Search titles and tags"))
+    let _ = send(search,c"setAccessibilityLabel:",ns(c"Search wallpapers"))
+    let _ = send(search,c"setAutoresizingMask:",8)
+    let _ = send(view,c"addSubview:",search)
+    let _ = pickerMenu(view,254.0,h-74.0,130.0,721,ns(c"Type"),[ns(c"Ready to play"),ns(c"All types"),ns(c"Videos"),ns(c"Scenes"),ns(c"Web pages")],8)
+    let _ = pickerMenu(view,390.0,h-74.0,130.0,722,ns(c"Rating"),[ns(c"Any rating"),ns(c"Everyone"),ns(c"Questionable"),ns(c"Mature")],8)
+    let _ = pickerMenu(view,526.0,h-74.0,140.0,723,ns(c"Sort by"),[ns(c"Title"),ns(c"Newest first"),ns(c"Recently used")],8)
+    let liked = pushButton(ns(c"Favorites"),724)
+    let _ = send(liked,c"setButtonType:",3)
+    let _ = Mac.rect(liked,Mac.sel(c"setFrame:"),Box { x:680.0,y:h-73.0,w:100.0,h:24.0 })
+    let _ = send(liked,c"setAutoresizingMask:",8)
+    let _ = send(view,c"addSubview:",liked)
+    let _ = pickerButton(view,w-24.0,h-75.0,ns(c"Add Video…"),708,9)
+
+    let flow = Mac.auto(get(Mac.cls(c"NSCollectionViewFlowLayout"),c"new"))
+    let _ = Mac.sized(flow,Mac.sel(c"setItemSize:"),cardSize())
+    let _ = Mac.real(flow,Mac.sel(c"setMinimumInteritemSpacing:"),8.0)
+    let _ = Mac.real(flow,Mac.sel(c"setMinimumLineSpacing:"),10.0)
+    let _ = Mac.rect(flow,Mac.sel(c"setSectionInset:"),Box { x:8.0,y:20.0,w:8.0,h:20.0 })
+    let space = Box { x:0.0,y:84.0,w:w,h:h-170.0 }
+    let scroll = Mac.auto(Mac.rect(get(Mac.cls(c"NSScrollView"),c"alloc"),Mac.sel(c"initWithFrame:"),space))
+    let grid = Mac.auto(Mac.rect(get(Mac.cls(c"NSCollectionView"),c"alloc"),Mac.sel(c"initWithFrame:"),space))
+    let _ = send(grid,c"setCollectionViewLayout:",flow)
+    let _ = send(grid,c"setSelectable:",1)
+    let _ = send(grid,c"setBackgroundColors:",send(Mac.cls(c"NSArray"),c"arrayWithObject:",get(Mac.cls(c"NSColor"),c"clearColor")))
+    let _ = Mac.pair(grid,Mac.sel(c"registerClass:forItemWithIdentifier:"),Mac.cls(c"BloodpaneCard"),ns(c"card"))
+    let _ = send(grid,c"setDataSource:",app())
+    let _ = send(grid,c"setDelegate:",app())
+    let _ = send(grid,c"setAccessibilityLabel:",ns(c"Wallpapers"))
+    let click = Mac.auto(Mac.pair(get(Mac.cls(c"NSClickGestureRecognizer"),c"alloc"),Mac.sel(c"initWithTarget:action:"),app(),Mac.sel(c"bpCardOpened:")))
+    let _ = send(click,c"setNumberOfClicksRequired:",2)
+    let _ = send(click,c"setDelaysPrimaryMouseButtonEvents:",0)
+    let _ = send(grid,c"addGestureRecognizer:",click)
+    let _ = send(scroll,c"setDocumentView:",grid)
+    let _ = send(scroll,c"setHasVerticalScroller:",1)
+    let _ = send(scroll,c"setDrawsBackground:",0)
+    let _ = send(scroll,c"setAutoresizingMask:",18)
+    let _ = send(view,c"addSubview:",scroll)
+    put(state(),ns(c"BPGrid"),grid)
+
+    let title = textLabel(ns(c""),Box { x:24.0,y:44.0,w:370.0,h:20.0 })
+    let _ = send(title,c"setFont:",Mac.real(Mac.cls(c"NSFont"),Mac.sel(c"boldSystemFontOfSize:"),14.0))
+    let _ = send(title,c"setTag:",725)
+    let note = textLabel(ns(c""),Box { x:24.0,y:20.0,w:370.0,h:18.0 })
+    let _ = send(note,c"setTextColor:",get(Mac.cls(c"NSColor"),c"secondaryLabelColor"))
+    let _ = send(note,c"setTag:",726)
+    for label in [title,note] {
+        let _ = send(label,c"setLineBreakMode:",4)
+        let _ = send(label,c"setAutoresizingMask:",2)
+        let _ = send(view,c"addSubview:",label)
+    }
+    let x = pickerButton(view,w-24.0,28.0,ns(c"Set Wallpaper"),703,1)
+    let _ = pickerMenu(view,x-170.0,29.0,170.0,727,ns(c"Display"),[],1)
+    x = pickerButton(view,x-180.0,28.0,ns(c"Add Favorite"),705,1)
+    x = pickerButton(view,x,28.0,ns(c"Show in Finder"),707,1)
+    let _ = pickerButton(view,x,28.0,ns(c"Remove"),711,1)
+    put(state(),ns(c"BPPicker"),view)
+    let _ = send(part(703),c"setKeyEquivalent:",ns(c"\r"))
+    let window = settingsWindow(ns(c"Wallpapers"),view,Box { x:0.0,y:0.0,w:w,h:h })
+    let _ = send(window,c"setStyleMask:",32779)
+    let _ = Mac.sized(window,Mac.sel(c"setContentMinSize:"),Point { x:w,y:420.0 })
+    put(state(),ns(c"BPPickerWindow"),window)
+}
+priv fn openPicker() needs { Mac } {
+    if pickerView() == 0 { buildPicker() }
+    let _ = library(0.0)
+    fillPicker()
+    syncPicker()
+    present(field(state(),c"BPPickerWindow"))
+}
+priv fn fillPicker() needs { Mac } {
+    if pickerView() == 0 { return }
+    let ask = dict()
+    put(ask,ns(c"search"),get(part(720),c"stringValue"))
+    put(ask,ns(c"type"),[ns(c"ready"),ns(c"all"),ns(c"video"),ns(c"scene"),ns(c"web")][get(part(721),c"indexOfSelectedItem")%5])
+    put(ask,ns(c"rating"),[ns(c"all"),ns(c"Everyone"),ns(c"Questionable"),ns(c"Mature")][get(part(722),c"indexOfSelectedItem")%4])
+    put(ask,ns(c"sort"),[ns(c"title"),ns(c"newest"),ns(c"used")][get(part(723),c"indexOfSelectedItem")%3])
+    put(ask,ns(c"favorites"),boolean(get(part(724),c"state") == 1))
+    let found = matching(library(600.0),ask)
+    put(state(),ns(c"BPCards"),found)
+    let grid = field(state(),c"BPGrid")
+    let _ = get(field(state(),c"BPThumbQueue"),c"cancelAllOperations")
+    let _ = get(grid,c"reloadData")
+    let at = found
+    let id = field(state(),c"BPPicked")
+    at = get(found,c"count")
+    for i in 0..get(found,c"count") { if id != 0 && send(field(send(found,c"objectAtIndex:",i),c"id"),c"isEqual:",id) != 0 { at = i } }
+    if at == get(found,c"count") { clear(state(),c"BPPicked"); return }
+    let path = Mac.pair(Mac.cls(c"NSIndexPath"),Mac.sel(c"indexPathForItem:inSection:"),at,0)
+    let _ = send(grid,c"setSelectionIndexPaths:",send(Mac.cls(c"NSSet"),c"setWithObject:",path))
+}
+priv fn pickerDisplay() -> u64 needs { Mac } {
+    let i = get(part(727),c"indexOfSelectedItem")
+    let keys = displayKeys()
+    if i == 0 || i>keys.len() { everywhere() } else { words(keys[i-1]) }
+}
+priv fn syncPicker() needs { Mac } {
+    if pickerView() == 0 { return }
+    let list = part(727)
+    let names = array()
+    let _ = send(names,c"addObject:",ns(c"All displays"))
+    let screens = get(Mac.cls(c"NSScreen"),c"screens")
+    for i in 0..get(screens,c"count") { let _ = send(names,c"addObject:",get(send(screens,c"objectAtIndex:",i),c"localizedName")) }
+    if send(names,c"isEqual:",get(list,c"itemTitles")) == 0 {
+        let _ = get(list,c"removeAllItems")
+        let menu = get(list,c"menu")
+        for i in 0..get(names,c"count") { let _ = Mac.triple(menu,Mac.sel(c"addItemWithTitle:action:keyEquivalent:"),send(names,c"objectAtIndex:",i),0,ns(c"")) }
+        let _ = send(list,c"selectItemAtIndex:",0)
+    }
+    let shown = get(field(state(),c"BPGrid"),c"visibleItems")
+    for i in 0..get(shown,c"count") {
+        let card = send(shown,c"objectAtIndex:",i)
+        dress(card,get(card,c"representedObject"))
+    }
+    let paper = pickedItem()
+    let total = get(cards(),c"count")
+    let title = if paper == 0 { send(get(num(total),c"stringValue"),c"stringByAppendingString:",if total == 1 { ns(c" wallpaper") } else { ns(c" wallpapers") }) } else { field(paper,c"title") }
+    let _ = send(part(725),c"setStringValue:",title)
+    let job = field(state(),c"BPConverting")
+    let text = currentTitles()
+    if job != 0 { text = send(send(ns(c"Converting "),c"stringByAppendingString:",field(job,c"title")),c"stringByAppendingString:",ns(c"…")) } else if trouble() != 0 { text = trouble() } else if playing() && mirage() != 0 { text = ns(c"Mirage is also playing a wallpaper underneath.") }
+    let _ = send(part(726),c"setStringValue:",text)
+    let _ = send(part(726),c"setToolTip:",text)
+    let ready = paper != 0 && !equal(field(paper,c"state"),c"unsupported")
+    let _ = send(part(703),c"setEnabled:",if ready { 1 } else { 0 })
+    for tag in [705u64,707] { let _ = send(part(tag),c"setEnabled:",if paper != 0 { 1 } else { 0 }) }
+    let liked = paper != 0 && send(favorites(),c"containsObject:",field(paper,c"id")) != 0
+    let _ = send(part(705),c"setTitle:",if liked { ns(c"Unfavorite") } else { ns(c"Add Favorite") })
+    let _ = send(part(711),c"setHidden:",if paper != 0 && owned(paper) { 0 } else { 1 })
+}
+priv fn pickerCode(k:u64) needs { Mac } {
+    let paper = pickedItem()
+    if k == 703 && paper != 0 {
+        let problem = choose(paper,pickerDisplay())
+        if problem != 0 { put(state(),ns(c"BPTrouble"),problem) }
+    }
+    if k == 705 && paper != 0 {
+        favor(field(paper,c"id"),send(favorites(),c"containsObject:",field(paper,c"id")) == 0)
+        if get(part(724),c"state") == 1 { fillPicker() }
+    }
+    if k == 707 && paper != 0 {
+        let _ = Mac.pair(workspace(),Mac.sel(c"selectFile:inFileViewerRootedAtPath:"),field(paper,c"folder"),ns(c""))
+    }
+    if k == 711 && paper != 0 && removeWallpaper(paper) { clear(state(),c"BPPicked"); fillPicker() }
+    if k == 708 {
+        let panel = get(Mac.cls(c"NSOpenPanel"),c"openPanel")
+        let _ = send(panel,c"setAllowsMultipleSelection:",1)
+        let _ = send(panel,c"setLevel:",8)
+        let _ = send(panel,c"setMessage:",ns(c"Choose videos to copy into Bloodpane's library"))
+        if get(panel,c"runModal") != 1 { return }
+        let urls = get(panel,c"URLs")
+        for i in 0..get(urls,c"count") {
+            let fresh = addVideo(get(send(urls,c"objectAtIndex:",i),c"path"))
+            if fresh != 0 { put(state(),ns(c"BPPicked"),field(fresh,c"id")) } else { put(state(),ns(c"BPTrouble"),ns(c"That file isn't a video Bloodpane knows.")) }
+        }
+        fillPicker()
+    }
+}

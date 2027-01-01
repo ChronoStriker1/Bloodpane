@@ -1,0 +1,424 @@
+namespace bloodpane
+
+priv fn assigned() -> u64 needs { Mac } { send(defaults(),c"dictionaryForKey:",ns(c"Wallpapers")) }
+priv fn everywhere() -> u64 needs { Mac } { ns(c"*") }
+priv fn choiceFor(display:u64) -> u64 needs { Mac } {
+    let all = assigned()
+    let own = send(all,c"objectForKey:",display)
+    let pick = if own == 0 { send(all,c"objectForKey:",everywhere()) } else { own }
+    if get(textIn(pick,c"path"),c"length") == 0 { 0 } else { pick }
+}
+priv fn contexts() -> u64 needs { Mac } { field(state(),c"BPContexts") }
+priv fn contextFor(display:str) -> u64 needs { Mac } {
+    let all = contexts()
+    if get(all,c"count") == 0 { return 0 }
+    get(send(all,c"objectForKey:",words(display)),c"unsignedLongLongValue")
+}
+priv fn fitName() -> u64 needs { Mac } { let i = preference(126); if i == 1 { ns(c"fit") } else if i == 2 { ns(c"stretch") } else { ns(c"fill") } }
+
+priv fn keep(o:u64) -> u64 needs { Mac } { if o == 0 { 0 } else { Mac.auto(Mac.retain(o)) } }
+
+priv fn startWallpaper() needs { Mac } {
+    put(state(),ns(c"BPContexts"),dict())
+    put(state(),ns(c"BPUnseen"),dict())
+    put(state(),ns(c"BPStops"),array())
+    let _ = Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bpRelaunch:"),Mac.symbol(-2,c"bp_relaunch"),c"v@:@")
+    let _ = Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bpSleep:"),Mac.symbol(-2,c"bp_sleep"),c"v@:@")
+    let center = get(workspace(),c"notificationCenter")
+    for name in [ns(c"NSWorkspaceScreensDidSleepNotification"),ns(c"NSWorkspaceScreensDidWakeNotification"),ns(c"NSWorkspaceSessionDidResignActiveNotification"),ns(c"NSWorkspaceSessionDidBecomeActiveNotification")] {
+        Mac.observe(center,Mac.sel(c"addObserver:selector:name:object:"),app(),Mac.sel(c"bpSleep:"),name,0)
+    }
+    let shared = get(Mac.cls(c"NSDistributedNotificationCenter"),c"defaultCenter")
+    for name in [ns(c"com.apple.screenIsLocked"),ns(c"com.apple.screenIsUnlocked")] {
+        Mac.observe(shared,Mac.sel(c"addObserver:selector:name:object:"),app(),Mac.sel(c"bpSleep:"),name,0)
+    }
+    showWallpapers(true)
+}
+@export("bp_sleep")
+pub fn sleepChanged(_sender:u64,_action:u64,note:u64) {
+    provide { Mac } {
+        let name = get(note,c"name")
+        for start in [ns(c"NSWorkspaceScreensDidSleepNotification"),ns(c"NSWorkspaceSessionDidResignActiveNotification"),ns(c"com.apple.screenIsLocked")] {
+            if send(name,c"isEqual:",start) != 0 { setFlag(c"BPAsleep",true); showWallpapers(false); return }
+        }
+        setFlag(c"BPAsleep",false)
+        showWallpapers(true)
+    }
+}
+priv fn showWallpapers(force:bool) needs { Mac } {
+    let list = array()
+    let hide = !disabled(c"WallpaperAlwaysPlays")
+    let held = flag(c"BPAsleep") || disabled(c"WallpaperPaused")
+    for key in displayKeys() {
+        let name = words(key)
+        let pick = choiceFor(name)
+        if pick == 0 { continue }
+        let entry = dict()
+        put(entry,ns(c"display"),name)
+        put(entry,ns(c"path"),field(pick,c"path"))
+        put(entry,ns(c"fit"),fitName())
+        put(entry,ns(c"paused"),boolean(held || (hide && send(field(state(),c"BPUnseen"),c"objectForKey:",name) != 0)))
+        let _ = send(list,c"addObject:",entry)
+    }
+    if get(list,c"count") == 0 { stopPlayer(); return }
+    if field(state(),c"BPTask") == 0 { launchPlayer(); return }
+    let want = dict()
+    put(want,ns(c"displays"),list)
+    put(want,ns(c"volume"),num(preference(125)))
+    if !force && send(want,c"isEqual:",field(state(),c"BPSent")) != 0 { return }
+    put(state(),ns(c"BPSent"),want)
+    tell(playerName(),1,want)
+}
+priv fn launchPlayer() needs { Mac } {
+    let pipe = Mac.auto(get(Mac.cls(c"NSPipe"),c"new"))
+    let task = launched(get(get(Mac.cls(c"NSBundle"),c"mainBundle"),c"executablePath"),[ns(c"--player")],pipe)
+    if task == 0 { put(state(),ns(c"BPTrouble"),ns(c"The wallpaper player didn't open.")); return }
+    put(state(),ns(c"BPTask"),task)
+    put(state(),ns(c"BPPipe"),pipe)
+    clear(state(),c"BPSent")
+}
+priv fn stopPlayer() needs { Mac } {
+    let task = keep(field(state(),c"BPTask"))
+    for k in [c"BPTask",c"BPPipe",c"BPSent",c"BPTroubles",c"BPTrouble"] { clear(state(),k) }
+    put(state(),ns(c"BPContexts"),dict())
+    if task != 0 { let _ = get(task,c"terminate"); post(112); wake() }
+}
+priv fn playerPid() -> u64 needs { Mac } {
+    let task = field(state(),c"BPTask")
+    if task == 0 { 0 } else { get(task,c"processIdentifier")%0x100000000 }
+}
+priv fn playerSaid(info:u64) needs { Mac } {
+    if field(info,c"hello") != 0 { showWallpapers(true); return }
+    let fresh = field(info,c"contexts")
+    if send(fresh,c"isKindOfClass:",Mac.cls(c"NSDictionary")) == 0 { return }
+    put(state(),ns(c"BPTroubles"),field(info,c"troubles"))
+    put(state(),ns(c"BPContexts"),fresh)
+    post(713)
+    post(112)
+    wake()
+}
+@export("bp_task_ended")
+pub fn taskEnded(_sender:u64,_action:u64,note:u64) {
+    provide { Mac } {
+        let task = get(note,c"object")
+        let _ = Mac.triple(get(Mac.cls(c"NSNotificationCenter"),c"defaultCenter"),Mac.sel(c"removeObserver:name:object:"),app(),ns(c"NSTaskDidTerminateNotification"),task)
+        let job = keep(field(state(),c"BPConverting"))
+        if job != 0 && field(job,c"task") == task {
+            converted(job,get(task,c"terminationStatus")%0x100000000 == 0)
+        } else if task == field(state(),c"BPTask") {
+            clear(state(),c"BPTask")
+            clear(state(),c"BPSent")
+            put(state(),ns(c"BPContexts"),dict())
+            let stops = field(state(),c"BPStops")
+            let now = Mac.time()
+            let _ = send(stops,c"addObject:",decimal(now))
+            while Mac.scalar(get(stops,c"firstObject"),Mac.sel(c"doubleValue"))<now-60.0 { let _ = send(stops,c"removeObjectAtIndex:",0) }
+            if get(stops,c"count")<=3 { soon(c"bpRelaunch:",0,1.0) } else { put(state(),ns(c"BPTrouble"),ns(c"The wallpaper player keeps closing. Choose another wallpaper to try again.")) }
+        } else { return }
+        post(713)
+        post(112)
+        wake()
+    }
+}
+@export("bp_relaunch")
+pub fn relaunch(_sender:u64,_action:u64,_note:u64) {
+    provide { Mac } { if field(state(),c"BPTask") == 0 { showWallpapers(true) } }
+}
+priv fn converted(job:u64,good:bool) needs { Mac } {
+    clear(state(),c"BPConverting")
+    let draft = field(job,c"draft")
+    let out = field(job,c"out")
+    if good { let _ = Mac.triple(files(),Mac.sel(c"moveItemAtPath:toPath:error:"),draft,out,0) } else { let _ = Mac.pair(files(),Mac.sel(c"removeItemAtPath:error:"),draft,0) }
+    let item = itemNamed(field(job,c"id"))
+    if item == 0 { return }
+    if good && playable(out) { hang(item,field(job,c"display"),out) } else { put(state(),ns(c"BPTrouble"),send(ns(c"Couldn't convert "),c"stringByAppendingString:",field(job,c"title"))) }
+}
+priv fn hang(item:u64,display:u64,path:u64) needs { Mac } {
+    let entry = dict()
+    put(entry,ns(c"id"),if item == 0 { ns(c"") } else { field(item,c"id") })
+    put(entry,ns(c"title"),if item == 0 { ns(c"") } else { field(item,c"title") })
+    put(entry,ns(c"path"),path)
+    let all = dict()
+    if send(display,c"isEqual:",everywhere()) == 0 && assigned() != 0 { let _ = send(all,c"addEntriesFromDictionary:",assigned()) }
+    put(all,display,entry)
+    put(defaults(),ns(c"Wallpapers"),all)
+    if item != 0 {
+        let past = dict()
+        let old = send(defaults(),c"dictionaryForKey:",ns(c"WallpaperHistory"))
+        if old != 0 { let _ = send(past,c"addEntriesFromDictionary:",old) }
+        put(past,field(item,c"id"),decimal(Mac.time()))
+        put(defaults(),ns(c"WallpaperHistory"),past)
+        put(defaults(),ns(c"WallpaperPaused"),num(0))
+    }
+    clear(state(),c"BPTrouble")
+    let _ = get(field(state(),c"BPStops"),c"removeAllObjects")
+    showWallpapers(false)
+}
+priv fn choose(item:u64,display:u64) -> u64 needs { Mac } {
+    clear(state(),c"BPTrouble")
+    if item == 0 { return ns(c"Choose a wallpaper from list_wallpapers") }
+    if equal(field(item,c"state"),c"unsupported") { return ns(c"Bloodpane can only play video wallpapers so far") }
+    let file = field(item,c"file")
+    if equal(field(item,c"state"),c"ready") && playable(file) { hang(item,display,file); return 0 }
+    let out = convertedPath(item)
+    if exists(out) && playable(out) { hang(item,display,out); return 0 }
+    if convert(item,display) { return 0 }
+    ns(c"macOS can't play this video. Install ffmpeg with Homebrew so Bloodpane can convert it")
+}
+
+priv fn uncovered(scene:[Seen],area:Box) -> f64 {
+    let pieces = Vec.new<Box>()
+    pieces.push(area)
+    for e in scene {
+        if e.kind is .Veil { continue }
+        let next = Vec.new<Box>()
+        for piece in pieces { subtract(mut next,piece,e.rect) }
+        pieces = next
+    }
+    let open = 0.0
+    for piece in pieces { open += piece.w*piece.h }
+    if area.w*area.h<=0.0 { 0.0 } else { open/(area.w*area.h) }
+}
+test "the wallpaper counts as hidden only when windows cover the whole display" {
+    let area = Box { x:0.0,y:33.0,w:1000.0,h:800.0 }
+    let half = Seen { id:1,kind:.Front,rect:Box { x:0.0,y:33.0,w:500.0,h:800.0 } }
+    let rest = Seen { id:2,kind:.Other,rect:Box { x:500.0,y:0.0,w:900.0,h:900.0 } }
+    let veil = Seen { id:9,kind:.Veil,rect:area }
+    assert uncovered([],area) == 1.0 && uncovered([veil],area) == 1.0
+    assert uncovered([half],area) == 0.5 && uncovered([half,half],area) == 0.5
+    assert uncovered([half,rest,veil],area) == 0.0
+}
+priv fn watchDesktop(d:Desktop,scene:[Seen],dims:bool) needs { Mac } {
+    if field(state(),c"BPTask") == 0 { return }
+    let hidden = dict()
+    for s in 0..d.screens.len() {
+        let seen = uncovered(scene,d.screens[s])>0.005
+        if !seen && dims {
+            for pane in sheet(scene,d.screens[s],0).exposed {
+                let i = index(d,pane.id)
+                if i<d.windows.len() && dimness(d.windows[i].opacity,preference(105))>0.0 { seen = true; break }
+            }
+        }
+        if !seen { put(hidden,words(d.homes[s].key),num(1)) }
+    }
+    if send(hidden,c"isEqual:",field(state(),c"BPUnseen")) != 0 { return }
+    put(state(),ns(c"BPUnseen"),hidden)
+    showWallpapers(false)
+}
+priv fn hostLive(base:u64,context:u64) needs { Mac } {
+    let inner = get(base,c"sublayers")
+    if context == 0 {
+        if get(inner,c"count") != 0 { let _ = send(base,c"setSublayers:",0) }
+        return
+    }
+    if get(get(inner,c"firstObject"),c"contextId")%0x100000000 == context { return }
+    let host = get(Mac.cls(c"CALayerHost"),c"layer")
+    let _ = send(host,c"setContextId:",context)
+    let _ = send(base,c"setSublayers:",send(Mac.cls(c"NSArray"),c"arrayWithObject:",host))
+}
+
+priv fn mirage() -> u64 needs { Mac } {
+    get(send(Mac.cls(c"NSRunningApplication"),c"runningApplicationsWithBundleIdentifier:",ns(c"cn.laobamac.Mirage")),c"firstObject")
+}
+priv fn trouble() -> u64 needs { Mac } {
+    let own = field(state(),c"BPTrouble")
+    if own != 0 { return own }
+    get(get(field(state(),c"BPTroubles"),c"allValues"),c"firstObject")
+}
+priv fn playing() -> bool needs { Mac } { get(contexts(),c"count") != 0 }
+priv fn wallpaperInfo() -> u64 needs { Mac } {
+    let info = dict()
+    let list = array()
+    let keys = displayKeys()
+    let screens = get(Mac.cls(c"NSScreen"),c"screens")
+    for i in 0..keys.len() {
+        let entry = dict()
+        let name = words(keys[i])
+        let pick = choiceFor(name)
+        put(entry,ns(c"display"),name)
+        put(entry,ns(c"displayName"),get(send(screens,c"objectAtIndex:",i),c"localizedName"))
+        if pick != 0 {
+            put(entry,ns(c"id"),field(pick,c"id"))
+            put(entry,ns(c"title"),field(pick,c"title"))
+        }
+        put(entry,ns(c"hidden"),boolean(send(field(state(),c"BPUnseen"),c"objectForKey:",name) != 0))
+        let _ = send(list,c"addObject:",entry)
+    }
+    put(info,ns(c"displays"),list)
+    put(info,ns(c"playerOpen"),boolean(playing()))
+    put(info,ns(c"paused"),boolean(disabled(c"WallpaperPaused")))
+    put(info,ns(c"fit"),fitName())
+    put(info,ns(c"volume"),num(preference(125)))
+    put(info,ns(c"pauseWhenHidden"),boolean(!disabled(c"WallpaperAlwaysPlays")))
+    let job = field(state(),c"BPConverting")
+    if job != 0 { put(info,ns(c"converting"),field(job,c"title")) }
+    if trouble() != 0 { put(info,ns(c"problem"),trouble()) }
+    info
+}
+priv fn brief(item:u64) -> u64 needs { Mac } {
+    let entry = dict()
+    for k in [c"id",c"title",c"type",c"rating",c"tags"] { put(entry,ns(k),field(item,k)) }
+    put(entry,ns(c"playable"),boolean(!equal(field(item,c"state"),c"unsupported")))
+    put(entry,ns(c"favorite"),boolean(send(favorites(),c"containsObject:",field(item,c"id")) != 0))
+    entry
+}
+priv fn wallpaperTools() -> u64 needs { Mac } {
+    decode(send(ns(c"[{\"name\":\"list_wallpapers\",\"description\":\"Search the wallpapers on this Mac, including Mirage and Steam Workshop folders. type is ready (default, the ones Bloodpane can play), all, video, scene or web. rating is all, Everyone, Questionable or Mature. Returns id, title, type, rating, tags, playable and favorite.\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"search\":{\"type\":\"string\"},\"type\":{\"type\":\"string\",\"enum\":[\"ready\",\"all\",\"video\",\"scene\",\"web\"]},\"rating\":{\"type\":\"string\",\"enum\":[\"all\",\"Everyone\",\"Questionable\",\"Mature\"]},\"favorites\":{\"type\":\"boolean\"},\"sort\":{\"type\":\"string\",\"enum\":[\"title\",\"newest\",\"used\"]},\"offset\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":100}}},\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"set_wallpaper\",\"description\":\"Play a wallpaper by id from list_wallpapers. Pass null to go back to the macOS wallpaper. display is a display id from layout.displays. Without it, every display changes. Formats macOS cannot play are converted once first; layout.wallpaper.converting shows that.\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"id\"],\"properties\":{\"id\":{\"type\":[\"string\",\"null\"]},\"display\":{\"type\":\"string\"}}},\"annotations\":{\"readOnlyHint\":false}},{\"name\":\"set_wallpaper_favorite\",\"description\":\"Add a wallpaper to the favorites or remove it.\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"id\",\"favorite\"],\"properties\":{\"id\":{\"type\":\"string\"},\"favorite\":{\"type\":\"boolean\"}}},\"annotations\":{\"readOnlyHint\":false}},{\"name\":\"set_wallpaper_options\",\"description\":\"Change how wallpapers play. fit is fill, fit or stretch. volume is 0 to 100 percent in steps of 5, and 0 is silent. pause_when_hidden stops playback on a display while windows cover it. paused freezes every wallpaper.\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"fit\":{\"type\":\"string\",\"enum\":[\"fill\",\"fit\",\"stretch\"]},\"volume\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":100,\"multipleOf\":5},\"pause_when_hidden\":{\"type\":\"boolean\"},\"paused\":{\"type\":\"boolean\"}}},\"annotations\":{\"readOnlyHint\":false}},{\"name\":\"add_wallpaper\",\"description\":\"Copy a video file into Bloodpane's library by absolute path. Returns its id.\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"path\"],\"properties\":{\"path\":{\"type\":\"string\"}}},\"annotations\":{\"readOnlyHint\":false}},{\"name\":\"remove_wallpaper\",\"description\":\"Move a wallpaper that was added to Bloodpane's library to the Trash. Mirage and Steam wallpapers cannot be removed here.\",\"inputSchema\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"id\"],\"properties\":{\"id\":{\"type\":\"string\"}}},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":true}}]"),c"dataUsingEncoding:",4))
+}
+priv fn counted(o:u64,low:f64,high:f64,fallback:u64) -> u64 needs { Mac } {
+    if send(o,c"isKindOfClass:",Mac.cls(c"NSNumber")) == 0 { return fallback }
+    let v = Mac.scalar(o,Mac.sel(c"doubleValue"))
+    if v>=low && v<=high { v.to_u64() } else { fallback }
+}
+priv fn obeys(args:u64,tool:u64) -> bool needs { Mac } {
+    let schema = field(tool,c"inputSchema")
+    let parts = field(schema,c"properties")
+    let keys = get(args,c"allKeys")
+    for i in 0..get(keys,c"count") {
+        let key = send(keys,c"objectAtIndex:",i)
+        let spec = send(parts,c"objectForKey:",key)
+        let given = send(args,c"objectForKey:",key)
+        if spec == 0 { return false }
+        let choices = field(spec,c"enum")
+        if choices != 0 && send(choices,c"containsObject:",given) == 0 { return false }
+        let kind = field(spec,c"type")
+        let number = send(given,c"isKindOfClass:",Mac.cls(c"NSNumber")) != 0
+        let logic = get(given,c"class") == get(boolean(false),c"class")
+        let named = send(given,c"isKindOfClass:",Mac.cls(c"NSString")) != 0
+        if equal(kind,c"string") && !named { return false }
+        if equal(kind,c"boolean") && !logic { return false }
+        if equal(kind,c"integer") {
+            if !number || logic { return false }
+            let v = Mac.scalar(given,Mac.sel(c"doubleValue"))
+            if v<0.0 || v>1000000.0 || v.to_u64().to_f64() != v { return false }
+            let top = field(spec,c"maximum")
+            let step = field(spec,c"multipleOf")
+            if v<Mac.scalar(field(spec,c"minimum"),Mac.sel(c"doubleValue")) || (top != 0 && v>Mac.scalar(top,Mac.sel(c"doubleValue"))) { return false }
+            if step != 0 && v.to_u64()%get(step,c"unsignedLongLongValue") != 0 { return false }
+        }
+        if !equal(kind,c"string") && !equal(kind,c"boolean") && !equal(kind,c"integer") && !named && given != get(Mac.cls(c"NSNull"),c"null") { return false }
+    }
+    let required = field(schema,c"required")
+    for i in 0..get(required,c"count") { if send(args,c"objectForKey:",send(required,c"objectAtIndex:",i)) == 0 { return false } }
+    true
+}
+priv fn wallpaperControl(name:u64,args:u64) -> u64 needs { Mac } {
+    let tools = wallpaperTools()
+    let tool = 0u64
+    for i in 0..get(tools,c"count") { if send(field(send(tools,c"objectAtIndex:",i),c"name"),c"isEqual:",name) != 0 { tool = send(tools,c"objectAtIndex:",i) } }
+    if tool == 0 { return 0 }
+    if !obeys(args,tool) { return toolResult(ns(c"Value is not allowed by this tool's schema"),true) }
+    let id = field(args,c"id")
+    if equal(name,c"list_wallpapers") {
+        let ask = dict()
+        put(ask,ns(c"type"),ns(c"ready"))
+        if args != 0 { let _ = send(ask,c"addEntriesFromDictionary:",args) }
+        let all = matching(library(5.0),ask)
+        let from = counted(field(args,c"offset"),0.0,1000000.0,0)
+        let limit = counted(field(args,c"limit"),1.0,100.0,50)
+        let list = array()
+        for i in from..std.num.max(from,std.num.min(get(all,c"count"),from+limit)) { let _ = send(list,c"addObject:",brief(send(all,c"objectAtIndex:",i))) }
+        let info = dict()
+        put(info,ns(c"total"),num(get(all,c"count")))
+        put(info,ns(c"wallpapers"),list)
+        return toolResult(jsonText(info),false)
+    }
+    if equal(name,c"set_wallpaper") {
+        let display = field(args,c"display")
+        if display == 0 { display = everywhere() } else if displayAt(displayKeys(),read(display)) == displayKeys().len() { return toolResult(ns(c"Choose a display id from layout.displays"),true) }
+        if send(id,c"isKindOfClass:",Mac.cls(c"NSString")) == 0 { hang(0,display,ns(c"")) } else {
+            let problem = choose(itemNamed(id),display)
+            if problem != 0 { return toolResult(problem,true) }
+        }
+    } else if equal(name,c"set_wallpaper_favorite") {
+        if itemNamed(id) == 0 { return toolResult(ns(c"Choose a wallpaper from list_wallpapers"),true) }
+        favor(id,get(field(args,c"favorite"),c"boolValue")%256 != 0)
+    } else if equal(name,c"set_wallpaper_options") {
+        let fit = field(args,c"fit")
+        if fit != 0 { setPreference(126,if equal(fit,c"fill") { 0 } else if equal(fit,c"fit") { 1 } else { 2 }) }
+        if field(args,c"volume") != 0 { setPreference(125,get(field(args,c"volume"),c"unsignedLongLongValue")) }
+        if field(args,c"pause_when_hidden") != 0 { put(defaults(),ns(c"WallpaperAlwaysPlays"),boolean(get(field(args,c"pause_when_hidden"),c"boolValue")%256 == 0)) }
+        if field(args,c"paused") != 0 { put(defaults(),ns(c"WallpaperPaused"),boolean(get(field(args,c"paused"),c"boolValue")%256 != 0)) }
+        showWallpapers(false)
+    } else if equal(name,c"add_wallpaper") {
+        let item = addVideo(field(args,c"path"))
+        if item == 0 { return toolResult(ns(c"Give the absolute path of a video file"),true) }
+        post(716)
+        wake()
+        return toolResult(jsonText(brief(item)),false)
+    } else {
+        if !removeWallpaper(itemNamed(id)) { return toolResult(ns(c"Only wallpapers added to Bloodpane's library can be removed"),true) }
+    }
+    post(716)
+    wake()
+    toolResult(jsonText(wallpaperInfo()),false)
+}
+priv fn removeWallpaper(item:u64) -> bool needs { Mac } {
+    if item == 0 || !owned(item) { return false }
+    let id = field(item,c"id")
+    let all = assigned()
+    let kept = dict()
+    let keys = get(all,c"allKeys")
+    for i in 0..get(keys,c"count") {
+        let key = send(keys,c"objectAtIndex:",i)
+        let entry = send(all,c"objectForKey:",key)
+        if send(field(entry,c"id"),c"isEqual:",id) == 0 { put(kept,key,entry) }
+    }
+    let out = if equal(field(item,c"state"),c"convert") { convertedPath(item) } else { 0 }
+    if !discardItem(item) { return false }
+    if out != 0 { let _ = Mac.pair(files(),Mac.sel(c"removeItemAtPath:error:"),out,0) }
+    put(defaults(),ns(c"Wallpapers"),kept)
+    showWallpapers(false)
+    true
+}
+
+priv fn wallpaperMenu(menu:u64) needs { Mac } {
+    let sub = Mac.auto(get(Mac.cls(c"NSMenu"),c"new"))
+    let _ = send(sub,c"setAutoenablesItems:",0)
+    let _ = menuItem(sub,c"Choose Wallpaper…",700)
+    let pause = menuItem(sub,if disabled(c"WallpaperPaused") { c"Resume Wallpaper" } else { c"Pause Wallpaper" },701)
+    let stop = menuItem(sub,c"Use macOS Wallpaper",702)
+    for entry in [pause,stop] { let _ = send(entry,c"setEnabled:",if field(state(),c"BPTask") != 0 { 1 } else { 0 }) }
+    let _ = send(item(menu,718),c"setSubmenu:",sub)
+}
+priv fn wallpaperSection() -> u64 needs { Mac } {
+    let view = section()
+    nameRow(view,92.0,ns(c"Wallpaper"))
+    trailing(view,92.0,pushButton(ns(c"Choose Wallpaper…"),700))
+    noteRow(view,122.0,ns(c""),1700)
+    divider(view,164.0)
+    choiceRow(view,174.0,ns(c"Size"),126,[ns(c"Fill the screen"),ns(c"Fit inside"),ns(c"Stretch")])
+    sliderRow(view,208.0,ns(c"Volume"),125)
+    switchRow(view,242.0,ns(c"Pause"),701)
+    switchRow(view,276.0,ns(c"Pause when windows cover it"),712)
+    trailing(view,328.0,pushButton(ns(c"Use macOS Wallpaper"),702))
+    view
+}
+priv fn currentTitles() -> u64 needs { Mac } {
+    let names = array()
+    for key in displayKeys() {
+        let title = textIn(choiceFor(words(key)),c"title")
+        if get(title,c"length") != 0 && send(names,c"containsObject:",title) == 0 { let _ = send(names,c"addObject:",title) }
+    }
+    if get(names,c"count") == 0 { return ns(c"Using the macOS wallpaper.") }
+    send(ns(c"Playing "),c"stringByAppendingString:",send(names,c"componentsJoinedByString:",ns(c", ")))
+}
+priv fn syncWallpaper() needs { Mac } {
+    let view = settingsView()
+    if view == 0 { return }
+    syncValue(view,125)
+    let _ = send(send(view,c"viewWithTag:",126),c"selectItemAtIndex:",preference(126))
+    let _ = send(send(view,c"viewWithTag:",701),c"setState:",if disabled(c"WallpaperPaused") { 1 } else { 0 })
+    let _ = send(send(view,c"viewWithTag:",712),c"setState:",if disabled(c"WallpaperAlwaysPlays") { 0 } else { 1 })
+    let _ = send(send(view,c"viewWithTag:",1700),c"setStringValue:",currentTitles())
+    let _ = send(send(view,c"viewWithTag:",702),c"setEnabled:",if field(state(),c"BPTask") != 0 { 1 } else { 0 })
+}
+priv fn wallpaperCode(k:u64) needs { Mac } {
+    if k == 700 { openPicker(); return }
+    if k == 701 { toggle(c"WallpaperPaused"); showWallpapers(false) }
+    if k == 702 { hang(0,everywhere(),ns(c"")) }
+    if k == 712 { toggle(c"WallpaperAlwaysPlays"); showWallpapers(false) }
+    if k>=703 && k<=711 { pickerCode(k) }
+    if (k>=720 && k<=724) || k == 716 { fillPicker() }
+    syncPicker()
+}

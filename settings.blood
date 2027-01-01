@@ -8,7 +8,8 @@ priv fn range(tag:u64) -> Range {
     if tag == 120 { return Range { low:35,high:95,step:5,fallback:75 } }
     if tag == 121 { return Range { low:0,high:450,step:30,fallback:210 } }
     if tag == 123 { return Range { low:0,high:2,step:1,fallback:1 } }
-    if tag == 124 { return Range { low:0,high:2,step:1,fallback:0 } }
+    if tag == 124 || tag == 126 { return Range { low:0,high:2,step:1,fallback:0 } }
+    if tag == 125 { return Range { low:0,high:100,step:5,fallback:0 } }
     Range { low:25,high:300,step:25,fallback:100 }
 }
 priv fn preferenceKey(tag:u64) -> u64 needs { Mac } {
@@ -17,6 +18,8 @@ priv fn preferenceKey(tag:u64) -> u64 needs { Mac } {
     if tag == 121 { return ns(c"AnimationMilliseconds") }
     if tag == 123 { return ns(c"SwipeFingers") }
     if tag == 124 { return ns(c"MouseHyper") }
+    if tag == 125 { return ns(c"WallpaperVolume") }
+    if tag == 126 { return ns(c"WallpaperFit") }
     ns(c"ScrollSensitivity")
 }
 priv fn stepped(r:Range,value:f64) -> u64 {
@@ -40,6 +43,7 @@ priv fn setPreference(tag:u64,value:u64) needs { Mac } {
         post(112)
     }
     if tag == 120 { post(120); wake() }
+    if tag>=125 { showWallpapers(false) }
     if tag>=123 { syncSettings(); return }
     syncValue(field(state(),c"BPOpacityRow"),105)
     checkPresets()
@@ -73,7 +77,7 @@ test "random saved numbers always load as a slider position" {
     let seed = 9157u64
     for _n in 0..4000 {
         seed = (seed*48271)%2147483647
-        let tag = [105u64,120,121,122,123,124][seed%6]
+        let tag = [105u64,120,121,122,123,124,125,126][seed%8]
         let r = range(tag)
         let raw = (seed%70000).to_f64()/100.0-100.0
         let value = stepped(r,raw)
@@ -301,7 +305,7 @@ priv fn generalSection() -> u64 needs { Mac } {
 priv fn settingsContent() -> u64 needs { Mac } {
     let view = section()
     let tabs = Mac.auto(get(Mac.cls(c"NSSegmentedControl"),c"new"))
-    let names = [ns(c"Layout"),ns(c"Gestures"),ns(c"Shortcuts"),ns(c"Apps"),ns(c"Activities"),ns(c"General")]
+    let names = [ns(c"Layout"),ns(c"Gestures"),ns(c"Shortcuts"),ns(c"Apps"),ns(c"Activities"),ns(c"Wallpaper"),ns(c"General")]
     let _ = send(tabs,c"setSegmentCount:",names.len())
     for i in 0..names.len() { let _ = Mac.pair(tabs,Mac.sel(c"setLabel:forSegment:"),names[i],i) }
     let _ = send(tabs,c"setTag:",140)
@@ -311,7 +315,7 @@ priv fn settingsContent() -> u64 needs { Mac } {
     let size = Mac.position(tabs,Mac.sel(c"fittingSize"))
     let _ = Mac.rect(tabs,Mac.sel(c"setFrame:"),rowBox(43.0,(settingsWidth()-size.x)/2.0,size.x,size.y))
     let sections = array()
-    for part in [layoutSection(),gestureSection(),shortcutSection(),appSection(),activitySection(),generalSection()] {
+    for part in [layoutSection(),gestureSection(),shortcutSection(),appSection(),activitySection(),wallpaperSection(),generalSection()] {
         let _ = send(sections,c"addObject:",part)
         let _ = send(view,c"addSubview:",part)
     }
@@ -357,6 +361,7 @@ priv fn syncSettings() needs { Mac } {
     for pair in on { let _ = send(send(view,c"viewWithTag:",pair[0]),c"setState:",pair[1]) }
     syncRules()
     syncActivities()
+    syncWallpaper()
     drawPreview(false)
 }
 priv fn loginItem() -> u64 needs { Mac } { get(Mac.cls(c"SMAppService"),c"mainAppService") }

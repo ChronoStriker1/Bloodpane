@@ -74,16 +74,6 @@ priv fn publishLayout(d:Desktop) needs { Mac } {
 }
 
 priv fn controlName() -> u64 needs { Mac } { ns(c"io.github.chronostriker1.Bloodpane.control") }
-priv fn listenControl() needs { Mac } {
-    let port = Mac.localPort(0,controlName(),Mac.symbol(-2,c"bp_control"),0,0)
-    if port == 0 { return }
-    let source = Mac.portSource(0,port,0)
-    Mac.add(Mac.mainLoop(),source,ns(c"kCFRunLoopDefaultMode"))
-    Mac.add(Mac.mainLoop(),source,ns(c"NSEventTrackingRunLoopMode"))
-    Mac.release(source)
-    Mac.release(port)
-}
-
 priv fn actions() -> u64 needs { Mac } {
     let keys = dict()
     for pair in [
@@ -93,7 +83,7 @@ priv fn actions() -> u64 needs { Mac } {
         [ns(c"toggle_carousel"),8],[ns(c"toggle_float"),9],[ns(c"toggle_app_float"),35],
         [ns(c"previous_display"),33],[ns(c"next_display"),30],[ns(c"send_previous"),43],[ns(c"send_next"),47],
         [ns(c"toggle_live_background"),106],[ns(c"toggle_default_carousel"),131],[ns(c"open_settings"),108],[ns(c"request_accessibility"),103],[ns(c"quit"),104],
-        [ns(c"toggle_glass"),5],[ns(c"toggle_guide"),102],[ns(c"toggle_pause"),100],[ns(c"restore"),53],[ns(c"undo"),51],[ns(c"overview"),49],[ns(c"previous_window"),41],[ns(c"next_activity"),39],[ns(c"send_next_activity"),42],[ns(c"new_activity"),44],[ns(c"reset_shortcuts"),134],[ns(c"open_shortcuts"),136],[ns(c"toggle_pinch"),141],[ns(c"toggle_reverse_scroll"),142],[ns(c"toggle_reverse_swipe"),143],[ns(c"toggle_open_at_login"),132]
+        [ns(c"toggle_glass"),5],[ns(c"toggle_guide"),102],[ns(c"toggle_pause"),100],[ns(c"restore"),53],[ns(c"undo"),51],[ns(c"overview"),49],[ns(c"previous_window"),41],[ns(c"next_activity"),39],[ns(c"send_next_activity"),42],[ns(c"new_activity"),44],[ns(c"reset_shortcuts"),134],[ns(c"open_shortcuts"),136],[ns(c"toggle_pinch"),141],[ns(c"toggle_reverse_scroll"),142],[ns(c"toggle_reverse_swipe"),143],[ns(c"toggle_open_at_login"),132],[ns(c"choose_wallpaper"),700],[ns(c"toggle_wallpaper"),701]
     ] { put(keys,pair[0],num(pair[1])) }
     keys
 }
@@ -150,8 +140,11 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         put(info,ns(c"appRules"),ruleSummary())
         put(info,ns(c"shortcuts"),shortcutInfo())
         put(info,ns(c"accessibility"),boolean(Mac.trust()))
+        put(info,ns(c"wallpaper"),wallpaperInfo())
         return toolResult(jsonText(info),false)
     }
+    let reply = wallpaperControl(name,args)
+    if reply != 0 { return reply }
     for tag in [105u64,120,121,122] {
         if send(preferenceTool(tag),c"isEqual:",name) == 0 || get(args,c"count") != 1 { continue }
         let wanted = send(args,c"objectForKey:",preferenceArgument(tag))
@@ -278,7 +271,7 @@ priv fn control(params:u64) -> u64 needs { Mac } {
         if key == 0 { return toolResult(ns(c"Expected a tiled window ID from layout"),true) }
     }
     if key == 0 { return toolResult(ns(c"Unknown tool or invalid arguments"),true) }
-    if key != 100 && key != 5 && key != 102 && key != 103 && key != 104 && key != 106 && key != 108 && key != 131 && key != 132 && key != 53 && key != 134 && key != 136 && !(key>=141 && key<=143) && (get(field(info,c"paused"),c"boolValue") != 0 || !Mac.trust()) {
+    if key != 100 && key != 5 && key != 102 && key != 103 && key != 104 && key != 106 && key != 108 && key != 131 && key != 132 && key != 53 && key != 134 && key != 136 && key != 700 && key != 701 && !(key>=141 && key<=143) && (get(field(info,c"paused"),c"boolValue") != 0 || !Mac.trust()) {
         return toolResult(ns(c"Bloodpane is paused or lacks Accessibility access"),true)
     }
     post(key)
@@ -287,9 +280,10 @@ priv fn control(params:u64) -> u64 needs { Mac } {
 }
 
 @export("bp_control")
-pub fn receiveControl(_port:u64,_id:i32,data:u64,_info:u64) -> u64 {
+pub fn receiveControl(_port:u64,id:i32,data:u64,_info:u64) -> u64 {
     provide { Mac } {
         if data == 0 || get(data,c"length")>65536 { return 0 }
+        if id == 2 { playerSaid(decode(data)); return 0 }
         Mac.retain(encode(control(decode(data))))
     }
 }

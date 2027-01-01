@@ -1,0 +1,264 @@
+namespace bloodpane
+
+priv fn files() -> u64 needs { Mac } { get(Mac.cls(c"NSFileManager"),c"defaultManager") }
+priv fn joined(a:u64,b:u64) -> u64 needs { Mac } { send(a,c"stringByAppendingPathComponent:",b) }
+priv fn support(name:std.ffi.CStr) -> u64 needs { Mac } { joined(get(ns(c"~/Library/Application Support"),c"stringByExpandingTildeInPath"),ns(name)) }
+priv fn exists(path:u64) -> bool needs { Mac } { path != 0 && send(files(),c"fileExistsAtPath:",path)%256 != 0 }
+priv fn ownFolder() -> u64 needs { Mac } { support(c"Bloodpane/Wallpapers") }
+priv fn roots() -> Vec<u64> needs { Mac } {
+    let list = Vec.new<u64>()
+    for path in [ownFolder(),support(c"Mirage/Wallpapers"),support(c"Mirage/Workshop/content/431960"),support(c"Steam/steamapps/workshop/content/431960")] { list.push(path) }
+    list
+}
+
+priv fn confined(path:str) -> bool {
+    if path == "" || std.text.starts_with(path,"/") || std.text.starts_with(path,"~") { return false }
+    for part in std.text.split(path,"/") { if part == ".." { return false } }
+    !std.text.contains(path,"\0")
+}
+priv fn format(path:str) -> str {
+    let parts = std.text.split(path,".")
+    if parts.len()<2 { return "" }
+    std.text.lower(parts[parts.len()-1])
+}
+priv fn readiness(kind:str,file:str) -> str {
+    if kind != "video" { return "unsupported" }
+    let f = format(file)
+    for known in ["mp4","m4v","mov"] { if f == known { return "ready" } }
+    for known in ["webm","mkv","avi","wmv","flv","ogv","ogg","mpg","mpeg","ts","m2ts","3gp","gif"] { if f == known { return "convert" } }
+    "unsupported"
+}
+test "project files cannot point outside their folder" {
+    assert confined("a.mp4") && confined("sub/a.mp4") && confined("a..b.mp4")
+    for bad in ["","/etc/passwd","../a.mp4","a/../../b.mp4","~/a.mp4","a/.."] { assert !confined(bad) }
+}
+test "only videos play today and older formats are converted first" {
+    assert readiness("video","Clip.MP4") == "ready" && readiness("video","a.b.mov") == "ready"
+    assert readiness("video","Clip.WebM") == "convert" && readiness("video","loop.gif") == "convert"
+    assert readiness("video","noext") == "unsupported" && readiness("scene","scene.json") == "unsupported"
+    assert readiness("web","index.html") == "unsupported" && readiness("video",".mp4") == "ready"
+}
+
+priv fn textIn(o:u64,k:std.ffi.CStr) -> u64 needs { Mac } {
+    let v = field(o,k)
+    if send(v,c"isKindOfClass:",Mac.cls(c"NSString")) == 0 { ns(c"") } else { send(v,c"stringByTrimmingCharactersInSet:",get(Mac.cls(c"NSCharacterSet"),c"whitespaceAndNewlineCharacterSet")) }
+}
+priv fn inspect(folder:u64,source:u64) -> u64 needs { Mac } {
+    let data = send(Mac.cls(c"NSData"),c"dataWithContentsOfFile:",joined(folder,ns(c"project.json")))
+    if data == 0 { return 0 }
+    let info = decode(data)
+    if send(info,c"isKindOfClass:",Mac.cls(c"NSDictionary")) == 0 { return 0 }
+    let id = get(folder,c"lastPathComponent")
+    let kind = get(textIn(info,c"type"),c"lowercaseString")
+    let file = textIn(info,c"file")
+    let name = read(kind)
+    if name == "video" && (!confined(read(file)) || !exists(joined(folder,file))) { return 0 }
+    let item = dict()
+    let title = textIn(info,c"title")
+    put(item,ns(c"id"),id)
+    put(item,ns(c"title"),if get(title,c"length") == 0 { id } else { title })
+    put(item,ns(c"type"),if name == "" { ns(c"other") } else { kind })
+    put(item,ns(c"folder"),folder)
+    put(item,ns(c"source"),source)
+    if confined(read(file)) { put(item,ns(c"file"),joined(folder,file)) }
+    put(item,ns(c"state"),words(readiness(name,read(file))))
+    let rating = textIn(info,c"contentrating")
+    put(item,ns(c"rating"),if get(rating,c"length") == 0 { ns(c"Everyone") } else { rating })
+    let tags = array()
+    let listed = field(info,c"tags")
+    if send(listed,c"isKindOfClass:",Mac.cls(c"NSArray")) != 0 {
+        for i in 0..get(listed,c"count") {
+            let tag = send(listed,c"objectAtIndex:",i)
+            if send(tag,c"isKindOfClass:",Mac.cls(c"NSString")) != 0 && !equal(tag,c"Unspecified") { let _ = send(tags,c"addObject:",tag) }
+        }
+    }
+    put(item,ns(c"tags"),tags)
+    let picture = textIn(info,c"preview")
+    if confined(read(picture)) && exists(joined(folder,picture)) { put(item,ns(c"preview"),joined(folder,picture)) }
+    let made = send(Mac.pair(files(),Mac.sel(c"attributesOfItemAtPath:error:"),folder,0),c"objectForKey:",ns(c"NSFileCreationDate"))
+    put(item,ns(c"added"),decimal(Mac.scalar(made,Mac.sel(c"timeIntervalSince1970"))))
+    item
+}
+priv fn gather(folders:[u64]) -> u64 needs { Mac } {
+    let found = array()
+    let ids = Mac.auto(get(Mac.cls(c"NSMutableSet"),c"new"))
+    for root in folders {
+        let names = send(Mac.pair(files(),Mac.sel(c"contentsOfDirectoryAtPath:error:"),root,0),c"sortedArrayUsingSelector:",Mac.sel(c"compare:"))
+        for i in 0..get(names,c"count") {
+            let pool = Mac.pool()
+            defer Mac.drain(pool)
+            let name = send(names,c"objectAtIndex:",i)
+            if send(ids,c"containsObject:",name) != 0 { continue }
+            let item = inspect(joined(root,name),root)
+            if item == 0 { continue }
+            let _ = send(ids,c"addObject:",name)
+            let _ = send(found,c"addObject:",item)
+        }
+    }
+    found
+}
+priv fn library(age:f64) -> u64 needs { Mac } {
+    let known = field(state(),c"BPLibrary")
+    let now = Mac.time()
+    if known != 0 && now<Mac.scalar(field(state(),c"BPLibraryAt"),Mac.sel(c"doubleValue"))+age { return known }
+    let fresh = gather(roots())
+    put(state(),ns(c"BPLibrary"),fresh)
+    put(state(),ns(c"BPLibraryAt"),decimal(now))
+    fresh
+}
+priv fn itemNamed(id:u64) -> u64 needs { Mac } {
+    for age in [600.0f64,0.0] {
+        let all = library(age)
+        for i in 0..get(all,c"count") {
+            let item = send(all,c"objectAtIndex:",i)
+            if send(field(item,c"id"),c"isEqual:",id) != 0 { return item }
+        }
+    }
+    0
+}
+priv fn favorites() -> u64 needs { Mac } {
+    let list = send(defaults(),c"arrayForKey:",ns(c"WallpaperFavorites"))
+    if list == 0 { array() } else { list }
+}
+priv fn favor(id:u64,on:bool) needs { Mac } {
+    let list = Mac.auto(get(favorites(),c"mutableCopy"))
+    let _ = send(list,c"removeObject:",id)
+    if on { let _ = send(list,c"addObject:",id) }
+    put(defaults(),ns(c"WallpaperFavorites"),list)
+}
+priv fn matching(all:u64,ask:u64) -> u64 needs { Mac } {
+    let found = array()
+    let liked = favorites()
+    let terms = send(textIn(ask,c"search"),c"componentsSeparatedByString:",ns(c" "))
+    let kind = textIn(ask,c"type")
+    let rating = textIn(ask,c"rating")
+    for i in 0..get(all,c"count") {
+        let item = send(all,c"objectAtIndex:",i)
+        if equal(kind,c"ready") && equal(field(item,c"state"),c"unsupported") { continue }
+        if get(kind,c"length") != 0 && !equal(kind,c"ready") && !equal(kind,c"all") && send(kind,c"isEqual:",field(item,c"type")) == 0 { continue }
+        if get(rating,c"length") != 0 && !equal(rating,c"all") && send(get(rating,c"lowercaseString"),c"isEqual:",get(field(item,c"rating"),c"lowercaseString")) == 0 { continue }
+        if get(field(ask,c"favorites"),c"boolValue")%256 != 0 && send(liked,c"containsObject:",field(item,c"id")) == 0 { continue }
+        let body = send(send(field(item,c"title"),c"stringByAppendingString:",ns(c" ")),c"stringByAppendingString:",field(item,c"id"))
+        body = send(send(body,c"stringByAppendingString:",ns(c" ")),c"stringByAppendingString:",send(field(item,c"tags"),c"componentsJoinedByString:",ns(c" ")))
+        let fits = for n in 0..get(terms,c"count") {
+            let term = send(terms,c"objectAtIndex:",n)
+            if get(term,c"length") != 0 && send(body,c"localizedStandardContainsString:",term)%256 == 0 { break false }
+        } else { true }
+        if fits { let _ = send(found,c"addObject:",item) }
+    }
+    let order = textIn(ask,c"sort")
+    let title = Mac.triple(Mac.cls(c"NSSortDescriptor"),Mac.sel(c"sortDescriptorWithKey:ascending:selector:"),ns(c"title"),1,Mac.sel(c"localizedStandardCompare:"))
+    let rules = array()
+    if equal(order,c"used") {
+        let past = send(defaults(),c"dictionaryForKey:",ns(c"WallpaperHistory"))
+        for i in 0..get(found,c"count") {
+            let item = send(found,c"objectAtIndex:",i)
+            let when = send(past,c"objectForKey:",field(item,c"id"))
+            put(item,ns(c"used"),if when == 0 { num(0) } else { when })
+        }
+    }
+    if equal(order,c"newest") || equal(order,c"used") {
+        let _ = send(rules,c"addObject:",Mac.pair(Mac.cls(c"NSSortDescriptor"),Mac.sel(c"sortDescriptorWithKey:ascending:"),if equal(order,c"used") { ns(c"used") } else { ns(c"added") },0))
+    }
+    let _ = send(rules,c"addObject:",title)
+    send(found,c"sortedArrayUsingDescriptors:",rules)
+}
+
+priv fn playable(path:u64) -> bool needs { Mac } {
+    get(send(Mac.cls(c"AVURLAsset"),c"assetWithURL:",send(Mac.cls(c"NSURL"),c"fileURLWithPath:",path)),c"isPlayable")%256 != 0
+}
+priv fn convertedPath(item:u64) -> u64 needs { Mac } {
+    let facts = Mac.pair(files(),Mac.sel(c"attributesOfItemAtPath:error:"),field(item,c"file"),0)
+    let size = get(send(facts,c"objectForKey:",ns(c"NSFileSize")),c"stringValue")
+    let name = send(send(field(item,c"id"),c"stringByAppendingString:",ns(c"-")),c"stringByAppendingString:",size)
+    joined(support(c"Bloodpane/Converted"),send(name,c"stringByAppendingString:",ns(c".mp4")))
+}
+priv fn converter() -> u64 needs { Mac } {
+    for path in [ns(c"/opt/homebrew/bin/ffmpeg"),ns(c"/usr/local/bin/ffmpeg"),ns(c"/opt/local/bin/ffmpeg")] { if exists(path) { return path } }
+    0
+}
+priv fn launched(tool:u64,args:[u64],input:u64) -> u64 needs { Mac } {
+    let task = Mac.auto(get(Mac.cls(c"NSTask"),c"new"))
+    let list = array()
+    for arg in args { let _ = send(list,c"addObject:",arg) }
+    let _ = send(task,c"setExecutableURL:",send(Mac.cls(c"NSURL"),c"fileURLWithPath:",tool))
+    let _ = send(task,c"setArguments:",list)
+    let silence = get(Mac.cls(c"NSFileHandle"),c"fileHandleWithNullDevice")
+    let _ = send(task,c"setStandardInput:",if input == 0 { silence } else { input })
+    let _ = send(task,c"setStandardOutput:",silence)
+    let _ = send(task,c"setStandardError:",silence)
+    hear(ns(c"NSTaskDidTerminateNotification"),c"bpTaskEnded:",c"bp_task_ended",task)
+    if send(task,c"launchAndReturnError:",0)%256 == 0 { return 0 }
+    task
+}
+priv fn convert(item:u64,display:u64) -> bool needs { Mac } {
+    let tool = converter()
+    if tool == 0 { return false }
+    let old = keep(field(state(),c"BPConverting"))
+    if old != 0 {
+        if send(field(old,c"id"),c"isEqual:",field(item,c"id")) != 0 { put(old,ns(c"display"),display); return true }
+        clear(state(),c"BPConverting")
+        let _ = get(field(old,c"task"),c"terminate")
+    }
+    let out = convertedPath(item)
+    let _ = Mac.four(files(),Mac.sel(c"createDirectoryAtPath:withIntermediateDirectories:attributes:error:"),get(out,c"stringByDeletingLastPathComponent"),1,0,0)
+    let draft = send(get(out,c"stringByDeletingPathExtension"),c"stringByAppendingString:",ns(c".part.mp4"))
+    let args = [ns(c"-nostdin"),ns(c"-y"),ns(c"-i"),field(item,c"file"),ns(c"-map"),ns(c"0:v:0"),ns(c"-map"),ns(c"0:a:0?"),ns(c"-vf"),ns(c"scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p"),ns(c"-c:v"),ns(c"hevc_videotoolbox"),ns(c"-q:v"),ns(c"70"),ns(c"-tag:v"),ns(c"hvc1"),ns(c"-c:a"),ns(c"aac"),ns(c"-movflags"),ns(c"+faststart"),draft]
+    let task = launched(tool,args,0)
+    if task == 0 { return false }
+    let job = dict()
+    put(job,ns(c"id"),field(item,c"id"))
+    put(job,ns(c"title"),field(item,c"title"))
+    put(job,ns(c"display"),display)
+    put(job,ns(c"draft"),draft)
+    put(job,ns(c"out"),out)
+    put(job,ns(c"task"),task)
+    put(state(),ns(c"BPConverting"),job)
+    true
+}
+
+priv fn stillFrame(path:u64,out:u64) needs { Mac } {
+    let asset = send(Mac.cls(c"AVURLAsset"),c"assetWithURL:",send(Mac.cls(c"NSURL"),c"fileURLWithPath:",path))
+    let maker = send(Mac.cls(c"AVAssetImageGenerator"),c"assetImageGeneratorWithAsset:",asset)
+    let _ = send(maker,c"setAppliesPreferredTrackTransform:",1)
+    let _ = Mac.sized(maker,Mac.sel(c"setMaximumSize:"),Point { x:640.0,y:640.0 })
+    let image = Mac.grab(maker,Mac.sel(c"copyCGImageAtTime:actualTime:error:"),Moment { value:1,scale:1,flags:1,epoch:0 },0,0)
+    if image == 0 { return }
+    let bits = Mac.auto(send(get(Mac.cls(c"NSBitmapImageRep"),c"alloc"),c"initWithCGImage:",image))
+    Mac.release(image)
+    let _ = Mac.pair(Mac.pair(bits,Mac.sel(c"representationUsingType:properties:"),3,dict()),Mac.sel(c"writeToFile:atomically:"),out,1)
+}
+priv fn addVideo(path:u64) -> u64 needs { Mac } {
+    let file = get(path,c"lastPathComponent")
+    if !exists(path) || readiness("video",read(file)) == "unsupported" { return 0 }
+    let title = get(file,c"stringByDeletingPathExtension")
+    let folder = joined(ownFolder(),title)
+    for n in 2u64..1000 {
+        if !exists(folder) { break }
+        folder = joined(ownFolder(),send(send(title,c"stringByAppendingString:",ns(c" ")),c"stringByAppendingString:",get(num(n),c"stringValue")))
+    }
+    let _ = Mac.four(files(),Mac.sel(c"createDirectoryAtPath:withIntermediateDirectories:attributes:error:"),folder,1,0,0)
+    let copy = joined(folder,file)
+    if Mac.triple(files(),Mac.sel(c"copyItemAtPath:toPath:error:"),path,copy,0)%256 == 0 { return 0 }
+    let preview = joined(folder,ns(c"preview.jpg"))
+    if readiness("video",read(file)) == "ready" { stillFrame(copy,preview) } else if converter() != 0 {
+        let _ = get(launched(converter(),[ns(c"-nostdin"),ns(c"-i"),copy,ns(c"-frames:v"),ns(c"1"),ns(c"-vf"),ns(c"scale=640:-2"),preview],0),c"waitUntilExit")
+    }
+    let info = dict()
+    put(info,ns(c"title"),title)
+    put(info,ns(c"type"),ns(c"video"))
+    put(info,ns(c"file"),file)
+    put(info,ns(c"preview"),ns(c"preview.jpg"))
+    let _ = Mac.pair(encode(info),Mac.sel(c"writeToFile:atomically:"),joined(folder,ns(c"project.json")),1)
+    let _ = library(0.0)
+    itemNamed(get(folder,c"lastPathComponent"))
+}
+priv fn owned(item:u64) -> bool needs { Mac } { send(field(item,c"source"),c"isEqual:",ownFolder()) != 0 }
+priv fn discardItem(item:u64) -> bool needs { Mac } {
+    if !owned(item) { return false }
+    let url = send(Mac.cls(c"NSURL"),c"fileURLWithPath:",field(item,c"folder"))
+    if Mac.triple(files(),Mac.sel(c"trashItemAtURL:resultingItemURL:error:"),url,0,0)%256 == 0 { return false }
+    favor(field(item,c"id"),false)
+    let _ = library(0.0)
+    true
+}
