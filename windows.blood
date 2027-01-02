@@ -126,10 +126,56 @@ test "accessory apps can own document windows without tiling transient panels" {
     assert !accessoryWindow(true,true,false,false)
 }
 
-priv fn scan(mut d:Desktop) -> bool needs { Mac } {
+@export("bp_window_event")
+pub fn windowEvent(_observer:u64,_element:u64,_name:u64,_context:u64) {
+    provide { Mac } {
+        if !flag(c"BPWindowEvent") {
+            setFlag(c"BPWindowEvent",true)
+            wake()
+        }
+    }
+}
+priv fn observeWindows(owners:u64) needs { Mac } {
+    let old = field(state(),c"BPObservers")
+    let watching = dict()
+    let pids = get(owners,c"allObjects")
+    let own = get(get(Mac.cls(c"NSProcessInfo"),c"processInfo"),c"processIdentifier")
+    let player = playerPid()
+    let complete = true
+    for i in 0..get(pids,c"count") {
+        let key = send(pids,c"objectAtIndex:",i)
+        let pid = get(key,c"unsignedLongLongValue")
+        if pid == own || pid == player || pid == 0 { continue }
+        let known = send(old,c"objectForKey:",key)
+        if known != 0 {
+            put(watching,key,known)
+            if field(known,c"partial") != 0 { complete = false }
+            continue
+        }
+        let owner = Mac.ax(pid.to_i32())
+        if owner == 0 { complete = false; continue }
+        defer Mac.release(owner)
+        let out = [0u64]
+        if Mac.axObserver(pid.to_i32(),Mac.symbol(-2,c"bp_window_event"),mut out) != 0 { complete = false; continue }
+        let record = dict()
+        put(record,ns(c"observer"),num(out[0]))
+        for name in [c"AXWindowCreated",c"AXFocusedWindowChanged",c"AXUIElementDestroyed",c"AXWindowMiniaturized",c"AXWindowDeminiaturized",c"AXWindowMoved",c"AXWindowResized"] {
+            if Mac.axWatch(out[0],owner,ns(name),0) != 0 { put(record,ns(c"partial"),boolean(true)); complete = false }
+        }
+        Mac.add(Mac.mainLoop(),Mac.axSource(out[0]),ns(c"kCFRunLoopDefaultMode"))
+        put(watching,key,record)
+    }
+    let keys = get(old,c"allKeys")
+    for i in 0..get(keys,c"count") {
+        let key = send(keys,c"objectAtIndex:",i)
+        if send(watching,c"objectForKey:",key) == 0 { Mac.release(count(send(old,c"objectForKey:",key),c"observer")) }
+    }
+    put(state(),ns(c"BPObservers"),watching)
+    setFlag(c"BPObserved",complete && get(watching,c"count")>0)
+}
+priv fn scan(mut d:Desktop,visible:u64) -> bool needs { Mac } {
     let focused = front(d)
     let dirty = lapse(mut d)
-    let visible = Mac.auto(Mac.list(1,0))
     let owners = get(Mac.cls(c"NSMutableSet"),c"set")
     let ids = get(Mac.cls(c"NSMutableSet"),c"set")
     for i in 0..get(visible,c"count") {
@@ -141,6 +187,7 @@ priv fn scan(mut d:Desktop) -> bool needs { Mac } {
     }
     let previous = send(state(),c"objectForKey:",ns(c"BPWindowSet"))
     if !d.windows.is_empty() && focused == d.front && send(ids,c"isEqual:",previous) != 0 { return obstacles(mut d,visible) || dirty }
+    observeWindows(owners)
     put(state(),ns(c"BPWindowSet"),ids)
     let kept = Vec.new<Window>()
     for w in d.windows {
@@ -410,13 +457,12 @@ priv fn measured(start:f64,end:f64,current:f64) -> f64 {
     if start == end { return 1.0 }
     std.num.clamp((current-start)/(end-start),0.0,1.0)
 }
-priv fn progress(d:Desktop,elapsed:f64,chained:bool) -> f64 needs { Mac } {
+priv fn progress(d:Desktop,elapsed:f64,chained:bool,mut scene:u64) -> f64 needs { Mac } {
     let duration = preference(121).to_f64()/1000.0
     if elapsed>=duration+0.17 { return 1.0 }
     let t = if elapsed>=duration { 1.0 } else { elapsed/duration }
     let value = eased(t,chained)
     let distance = 0.0
-    let scene = 0u64
     for w in d.windows {
         if w.floating || !w.animated || w.screen != d.active { continue }
         let a = project(w.start,w.screen,d.screens)
@@ -460,7 +506,8 @@ priv fn growing(d:Desktop) -> bool {
     let i = index(d,d.front)
     i<d.windows.len() && !d.windows[i].animated && d.windows[i].target.w>d.windows[i].start.w
 }
-priv fn paint(mut d:Desktop,lead:f64,trail:f64) needs { Mac } {
+priv fn paint(mut d:Desktop,lead:f64,trail:f64) -> bool needs { Mac } {
+    let wrote = false
     let turns = Vec.new<f64>()
     for w in d.windows { turns.push(turn(w.start,w.target,w.id == d.front)) }
     for i in sequence(turns) {
@@ -474,9 +521,11 @@ priv fn paint(mut d:Desktop,lead:f64,trail:f64) needs { Mac } {
         let resize = (t == 1.0 || (shown.w>1.0 && shown.h>1.0)) && (p.w != w.size.x || p.h != w.size.y)
         if p.x != q.x || p.y != q.y || resize {
             place(w.ax,p,resize)
+            wrote = true
             if resize { resized(mut d,i,p) }
         }
     }
+    wrote
 }
 test "observed progress works in both directions without overshoot" {
     assert measured(-945.0,189.0,-378.0) == 0.5

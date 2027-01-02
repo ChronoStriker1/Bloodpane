@@ -43,7 +43,7 @@ priv fn textIn(o:u64,k:std.ffi.CStr) -> u64 needs { Mac } {
     let v = field(o,k)
     if send(v,c"isKindOfClass:",Mac.cls(c"NSString")) == 0 { ns(c"") } else { send(v,c"stringByTrimmingCharactersInSet:",get(Mac.cls(c"NSCharacterSet"),c"whitespaceAndNewlineCharacterSet")) }
 }
-priv fn inspect(folder:u64,source:u64) -> u64 needs { Mac } {
+priv fn inspect(folder:u64,source:u64,previous:u64,cache:u64) -> u64 needs { Mac } {
     let data = send(Mac.cls(c"NSData"),c"dataWithContentsOfFile:",joined(folder,ns(c"project.json")))
     if data == 0 { return 0 }
     let info = decode(data)
@@ -64,15 +64,32 @@ priv fn inspect(folder:u64,source:u64) -> u64 needs { Mac } {
     put(item,ns(c"state"),words(readiness(name,read(file))))
     if name == "scene" && equal(file,c"scene.json") {
         let packagePath = joined(folder,ns(c"scene.pkg"))
-        let project = sceneProject(packagePath)
-        if project != 0 {
-            if field(project,c"partial") != 0 { put(item,ns(c"partialScene"),boolean(true)) }
-            if field(project,c"movie") != 0 { put(item,ns(c"movie"),field(project,c"movie")) }
-            if field(project,c"approxEffects") != 0 { put(item,ns(c"approximateEffects"),boolean(true)) }
-            if field(project,c"approximate") != 0 { put(item,ns(c"approximateFire"),boolean(true)) }
-            put(item,ns(c"file"),packagePath)
-            put(item,ns(c"state"),ns(c"scene"))
+        let facts = Mac.pair(files(),Mac.sel(c"attributesOfItemAtPath:error:"),packagePath,0)
+        let saved = send(previous,c"objectForKey:",packagePath)
+        let stamp = field(facts,c"NSFileModificationDate")
+        let size = field(facts,c"NSFileSize")
+        let inode = field(facts,c"NSFileSystemFileNumber")
+        if saved == 0 || send(stamp,c"isEqual:",field(saved,c"stamp")) == 0 || send(size,c"isEqual:",field(saved,c"size")) == 0 || send(inode,c"isEqual:",field(saved,c"inode")) == 0 {
+            saved = dict()
+            let project = sceneProject(packagePath)
+            if project != 0 {
+                let summary = dict()
+                if field(project,c"partial") != 0 { put(summary,ns(c"partialScene"),boolean(true)) }
+                if field(project,c"movie") != 0 { put(summary,ns(c"movie"),field(project,c"movie")) }
+                if field(project,c"approxEffects") != 0 { put(summary,ns(c"approximateEffects"),boolean(true)) }
+                if field(project,c"approximate") != 0 { put(summary,ns(c"approximateFire"),boolean(true)) }
+                put(summary,ns(c"file"),packagePath)
+                put(summary,ns(c"state"),ns(c"scene"))
+                put(saved,ns(c"metadata"),summary)
+            }
+            if stamp != 0 && size != 0 && inode != 0 {
+                put(saved,ns(c"stamp"),stamp)
+                put(saved,ns(c"size"),size)
+                put(saved,ns(c"inode"),inode)
+            }
         }
+        if cache != 0 && field(saved,c"stamp") != 0 { put(cache,packagePath,saved) }
+        if field(saved,c"metadata") != 0 { let _ = send(item,c"addEntriesFromDictionary:",field(saved,c"metadata")) }
     }
     let rating = textIn(info,c"contentrating")
     put(item,ns(c"rating"),if get(rating,c"length") == 0 { ns(c"Everyone") } else { rating })
@@ -91,7 +108,7 @@ priv fn inspect(folder:u64,source:u64) -> u64 needs { Mac } {
     put(item,ns(c"added"),decimal(Mac.scalar(made,Mac.sel(c"timeIntervalSince1970"))))
     item
 }
-priv fn gather(folders:[u64]) -> u64 needs { Mac } {
+priv fn gather(folders:[u64],previous:u64,cache:u64,reuse:u64) -> u64 needs { Mac } {
     let found = array()
     let ids = Mac.auto(get(Mac.cls(c"NSMutableSet"),c"new"))
     for root in folders {
@@ -101,7 +118,14 @@ priv fn gather(folders:[u64]) -> u64 needs { Mac } {
             defer Mac.drain(pool)
             let name = send(names,c"objectAtIndex:",i)
             if send(ids,c"containsObject:",name) != 0 { continue }
-            let item = inspect(joined(root,name),root)
+            let folder = joined(root,name)
+            let item = send(reuse,c"objectForKey:",folder)
+            if item == 0 { item = inspect(folder,root,previous,cache) }
+            else if equal(field(item,c"type"),c"scene") {
+                let path = joined(folder,ns(c"scene.pkg"))
+                let record = send(previous,c"objectForKey:",path)
+                if record != 0 { put(cache,path,record) }
+            }
             if item == 0 { continue }
             let _ = send(ids,c"addObject:",name)
             let _ = send(found,c"addObject:",item)
@@ -109,13 +133,110 @@ priv fn gather(folders:[u64]) -> u64 needs { Mac } {
     }
     found
 }
+priv fn startCatalog() needs { Mac } {
+    let cls = Mac.cls(c"NSApplication")
+    assert Mac.method(cls,Mac.sel(c"bpGather:"),Mac.symbol(-2,c"bp_gather"),c"v@:@")
+    assert Mac.method(cls,Mac.sel(c"bpCatalog:"),Mac.symbol(-2,c"bp_catalog"),c"v@:@")
+    let paths = array()
+    for root in roots() { let _ = send(paths,c"addObject:",root) }
+    let stream = Mac.fileStream(0,Mac.symbol(-2,c"bp_files"),0,paths,std.u64.MAX,0.15,17)
+    if stream != 0 {
+        Mac.fileQueue(stream,Mac.symbol(-2,c"_dispatch_main_q"))
+        if Mac.fileStart(stream) { put(state(),ns(c"BPFileStream"),num(stream)) }
+        else { Mac.fileInvalidate(stream); Mac.fileRelease(stream) }
+    }
+    if disabled(c"WallpaperAutomatic") && !disabled(c"StaticMode") { refreshCatalog() }
+}
+@export("bp_files")
+pub fn filesChanged(_stream:u64,_context:u64,n:u64,paths:u64,_flags:u64,_ids:u64) {
+    provide { Mac } {
+        if field(state(),c"BPLibrary") == 0 && field(state(),c"BPGather") == 0 { return }
+        let changes = field(state(),c"BPChangedFiles")
+        if changes == 0 { changes = get(Mac.cls(c"NSMutableSet"),c"set"); put(state(),ns(c"BPChangedFiles"),changes) }
+        for i in 0..n {
+            let path = send(paths,c"objectAtIndex:",i)
+            let _ = send(changes,c"addObject:",path)
+            let _ = send(field(state(),c"BPThumbCache"),c"removeObjectForKey:",path)
+        }
+        refreshCatalog()
+    }
+}
+priv fn catalogBase() -> u64 needs { Mac } {
+    let base = field(state(),c"BPSceneCache")
+    let paths = get(field(state(),c"BPChangedFiles"),c"allObjects")
+    if base != 0 && get(paths,c"count") != 0 {
+        base = Mac.auto(get(base,c"mutableCopy"))
+        let _ = send(base,c"removeObjectsForKeys:",paths)
+    }
+    clear(state(),c"BPChangedFiles")
+    base
+}
+priv fn refreshCatalog() needs { Mac } {
+    if field(state(),c"BPGather") != 0 { setFlag(c"BPGatherAgain",true); return }
+    let job = dict()
+    let items = field(state(),c"BPLibrary")
+    let paths = get(field(state(),c"BPChangedFiles"),c"allObjects")
+    if items != 0 && get(paths,c"count")>0 && get(paths,c"count")<128 && Mac.time()<Mac.scalar(field(state(),c"BPLibraryAt"),Mac.sel(c"doubleValue"))+60.0 {
+        let reuse = Mac.pair(Mac.cls(c"NSMutableDictionary"),Mac.sel(c"dictionaryWithObjects:forKeys:"),items,send(items,c"valueForKey:",ns(c"folder")))
+        for i in 0..get(paths,c"count") {
+            let path = send(paths,c"objectAtIndex:",i)
+            while get(path,c"length")>1 {
+                let _ = send(reuse,c"removeObjectForKey:",path)
+                path = get(path,c"stringByDeletingLastPathComponent")
+            }
+        }
+        put(job,ns(c"reuse"),reuse)
+    }
+    if paths != 0 { put(job,ns(c"filesChanged"),boolean(true)) }
+    let base = catalogBase()
+    if base != 0 { put(job,ns(c"base"),base) }
+    put(state(),ns(c"BPGather"),job)
+    let _ = Mac.pair(app(),Mac.sel(c"performSelectorInBackground:withObject:"),Mac.sel(c"bpGather:"),job)
+}
+@export("bp_gather")
+pub fn gatherCatalog(sender:u64,_action:u64,job:u64) {
+    provide { Mac } {
+        let pool = Mac.pool()
+        defer Mac.drain(pool)
+        let result = dict()
+        let cache = dict()
+        put(result,ns(c"items"),gather(roots(),field(job,c"base"),cache,field(job,c"reuse")))
+        put(result,ns(c"cache"),cache)
+        put(result,ns(c"job"),job)
+        let _ = Mac.triple(sender,Mac.sel(c"performSelectorOnMainThread:withObject:waitUntilDone:"),Mac.sel(c"bpCatalog:"),result,0)
+    }
+}
+priv fn publishCatalog(items:u64,cache:u64,full:bool) needs { Mac } {
+    clear(state(),c"BPTitleOrder")
+    put(state(),ns(c"BPLibrary"),items)
+    put(state(),ns(c"BPSceneCache"),cache)
+    if full { put(state(),ns(c"BPLibraryAt"),decimal(Mac.time())) }
+    clear(state(),c"BPGather")
+    clear(state(),c"BPGatherAgain")
+}
+@export("bp_catalog")
+pub fn catalogReady(_sender:u64,_action:u64,result:u64) {
+    provide { Mac } {
+        if field(state(),c"BPGather") != field(result,c"job") { return }
+        let again = flag(c"BPGatherAgain")
+        let items = field(result,c"items")
+        let changed = send(items,c"isEqual:",field(state(),c"BPLibrary")) == 0
+        publishCatalog(items,field(result,c"cache"),field(field(result,c"job"),c"reuse") == 0)
+        if again { refreshCatalog() }
+        if flag(c"BPPickerOpen") && (changed || field(field(result,c"job"),c"filesChanged") != 0) { fillPicker(); syncPicker() }
+        if changed && disabled(c"WallpaperAutomatic") { updatePapers(); wake() }
+    }
+}
 priv fn library(age:f64) -> u64 needs { Mac } {
     let known = field(state(),c"BPLibrary")
-    let now = Mac.time()
-    if known != 0 && now<Mac.scalar(field(state(),c"BPLibraryAt"),Mac.sel(c"doubleValue"))+age { return known }
-    let fresh = gather(roots())
-    put(state(),ns(c"BPLibrary"),fresh)
-    put(state(),ns(c"BPLibraryAt"),decimal(now))
+    if age>0.0 && known != 0 {
+        let ttl = if field(state(),c"BPFileStream") != 0 { std.num.max(60.0,age) } else { age }
+        if Mac.time()>=Mac.scalar(field(state(),c"BPLibraryAt"),Mac.sel(c"doubleValue"))+ttl && field(state(),c"BPGather") == 0 { refreshCatalog() }
+        return known
+    }
+    let cache = dict()
+    let fresh = gather(roots(),catalogBase(),cache,0)
+    publishCatalog(fresh,cache,true)
     fresh
 }
 priv fn itemNamed(id:u64) -> u64 needs { Mac } {
@@ -141,15 +262,31 @@ priv fn favor(id:u64,on:bool) needs { Mac } {
 priv fn matching(all:u64,ask:u64) -> u64 needs { Mac } {
     let found = array()
     let liked = favorites()
-    let terms = send(textIn(ask,c"search"),c"componentsSeparatedByString:",ns(c" "))
+    let search = textIn(ask,c"search")
+    let terms = send(search,c"componentsSeparatedByString:",ns(c" "))
     let kind = textIn(ask,c"type")
     let rating = textIn(ask,c"rating")
-    for i in 0..get(all,c"count") {
-        let item = send(all,c"objectAtIndex:",i)
+    let onlyLiked = get(field(ask,c"favorites"),c"boolValue")%256 != 0
+    let order = textIn(ask,c"sort")
+    let byTitle = !equal(order,c"newest") && !equal(order,c"used")
+    let title = Mac.triple(Mac.cls(c"NSSortDescriptor"),Mac.sel(c"sortDescriptorWithKey:ascending:selector:"),ns(c"title"),1,Mac.sel(c"localizedStandardCompare:"))
+    let source = all
+    let ordered = byTitle && all != 0 && all == field(state(),c"BPLibrary")
+    if ordered {
+        source = field(state(),c"BPTitleOrder")
+        if source == 0 {
+            source = send(all,c"sortedArrayUsingDescriptors:",send(Mac.cls(c"NSArray"),c"arrayWithObject:",title))
+            put(state(),ns(c"BPTitleOrder"),source)
+        }
+        if equal(kind,c"all") && !onlyLiked && get(search,c"length") == 0 && (get(rating,c"length") == 0 || equal(rating,c"all")) { return source }
+    }
+    for i in 0..get(source,c"count") {
+        let item = send(source,c"objectAtIndex:",i)
         if equal(kind,c"ready") && equal(field(item,c"state"),c"unsupported") { continue }
         if get(kind,c"length") != 0 && !equal(kind,c"ready") && !equal(kind,c"all") && send(kind,c"isEqual:",field(item,c"type")) == 0 { continue }
         if get(rating,c"length") != 0 && !equal(rating,c"all") && send(get(rating,c"lowercaseString"),c"isEqual:",get(field(item,c"rating"),c"lowercaseString")) == 0 { continue }
-        if get(field(ask,c"favorites"),c"boolValue")%256 != 0 && send(liked,c"containsObject:",field(item,c"id")) == 0 { continue }
+        if onlyLiked && send(liked,c"containsObject:",field(item,c"id")) == 0 { continue }
+        if get(search,c"length") == 0 { let _ = send(found,c"addObject:",item); continue }
         let body = send(send(field(item,c"title"),c"stringByAppendingString:",ns(c" ")),c"stringByAppendingString:",field(item,c"id"))
         body = send(send(body,c"stringByAppendingString:",ns(c" ")),c"stringByAppendingString:",send(field(item,c"tags"),c"componentsJoinedByString:",ns(c" ")))
         let fits = for n in 0..get(terms,c"count") {
@@ -158,13 +295,13 @@ priv fn matching(all:u64,ask:u64) -> u64 needs { Mac } {
         } else { true }
         if fits { let _ = send(found,c"addObject:",item) }
     }
-    let order = textIn(ask,c"sort")
-    let title = Mac.triple(Mac.cls(c"NSSortDescriptor"),Mac.sel(c"sortDescriptorWithKey:ascending:selector:"),ns(c"title"),1,Mac.sel(c"localizedStandardCompare:"))
+    if ordered { return found }
     let rules = array()
     if equal(order,c"used") {
         let past = send(defaults(),c"dictionaryForKey:",ns(c"WallpaperHistory"))
         for i in 0..get(found,c"count") {
-            let item = send(found,c"objectAtIndex:",i)
+            let item = Mac.auto(get(send(found,c"objectAtIndex:",i),c"mutableCopy"))
+            let _ = Mac.pair(found,Mac.sel(c"replaceObjectAtIndex:withObject:"),i,item)
             let when = send(past,c"objectForKey:",field(item,c"id"))
             put(item,ns(c"used"),if when == 0 { num(0) } else { when })
         }

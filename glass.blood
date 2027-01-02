@@ -305,7 +305,11 @@ priv fn glass(d:Desktop,z:u64,settled:bool) needs { Mac } {
     let height = Mac.frame(get(displays,c"firstObject"),Mac.sel(c"frame")).h
     let backdrop = Vec.new<Back>()
     let scene = look(d,z,mut backdrop)
-    watchDesktop(d,scene,!off,settled)
+    let plans = Vec.new<Sheet>()
+    if !off {
+        for screen in d.screens { plans.push(sheet(scene,screen,0)) }
+    }
+    watchDesktop(d,scene,plans,settled)
     if off { hideVeils(); return }
     let standard = preference(105)
     let live = flag(c"BPLive")
@@ -317,10 +321,9 @@ priv fn glass(d:Desktop,z:u64,settled:bool) needs { Mac } {
     let _ = get(transaction,c"begin")
     let _ = send(transaction,c"setDisableActions:",1)
     for s in 0..d.screens.len() {
-        let plan = sheet(scene,d.screens[s],0)
         let panes = Vec.new<Pane>()
         let levels = Vec.new<f64>()
-        for pane in plan.exposed {
+        for pane in plans[s].exposed {
             let level = dimness(d.windows[index(d,pane.id)].opacity,standard)
             if level>0.0 {
                 panes.push(pane)

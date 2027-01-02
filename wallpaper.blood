@@ -244,7 +244,7 @@ priv fn addVisibleRect(list:u64,rect:Box,originX:f64,originY:f64) needs { Mac } 
     for v in [rect.x-originX,rect.y-originY,rect.w,rect.h] { let _ = send(row,c"addObject:",num((std.num.max(0.0,v)+0.5).to_u64())) }
     let _ = send(list,c"addObject:",row)
 }
-priv fn watchDesktop(d:Desktop,scene:[Seen],dims:bool,settled:bool) needs { Mac } {
+priv fn watchDesktop(d:Desktop,scene:[Seen],plans:[Sheet],settled:bool) needs { Mac } {
     if field(state(),c"BPTask") == 0 { return }
     let priorVis = field(state(),c"BPDrawVis")
     if !settled {
@@ -260,8 +260,8 @@ priv fn watchDesktop(d:Desktop,scene:[Seen],dims:bool,settled:bool) needs { Mac 
             let hasRects = field(prev,c"rects") != 0
             let needScreen = prevScreen || uncovered(scene,d.screens[s])>0.005
             let needShared = prevShared
-            if !needShared && dims {
-                for pane in sheet(scene,d.screens[s],0).exposed {
+            if !needShared && s<plans.len() {
+                for pane in plans[s].exposed {
                     let i = index(d,pane.id)
                     if i<d.windows.len() && dimness(d.windows[i].opacity,preference(105))>0.0 { needShared = true; break }
                 }
@@ -292,8 +292,8 @@ priv fn watchDesktop(d:Desktop,scene:[Seen],dims:bool,settled:bool) needs { Mac 
         let showScreen = area>0.0 && open/area>0.005
         let exposedPieces = Vec.new<Box>()
         let showShared = false
-        if dims {
-            for pane in sheet(scene,d.screens[s],0).exposed {
+        if s<plans.len() {
+            for pane in plans[s].exposed {
                 let i = index(d,pane.id)
                 if i<d.windows.len() && dimness(d.windows[i].opacity,preference(105))>0.0 {
                     showShared = true

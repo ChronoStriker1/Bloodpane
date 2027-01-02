@@ -148,6 +148,8 @@ Open **Wallpaper** in Settings and click **Choose Wallpaper…**. Search titles,
 
 The picker reads local Mirage and Steam Workshop folders in place. Favorites belong to Bloodpane. The default list includes supported Metal scenes and videos that can be converted. **All types** also shows unsupported scenes and web pages. **Add Video…** copies files into `~/Library/Application Support/Bloodpane/Wallpapers`. **Remove** moves only Bloodpane imports to the Trash. Originals stay in place.
 
+The picker, rules and MCP share a catalog. Bloodpane watches the library folders for changes and refreshes the catalog in the background. While a refresh runs, the picker and MCP can show the previous results briefly. Closing the picker releases cached previews.
+
 The separate player uses AVFoundation and Core Animation to share playback between displays and dimmed tiles. Supported codecs use hardware decoding. For other video formats Bloodpane looks for FFmpeg in Homebrew or MacPorts and converts on first selection using the VideoToolbox HEVC encoder. Copies are cached in `~/Library/Application Support/Bloodpane/Converted`. Selecting another wallpaper on the same display cancels a pending conversion.
 
 **Scenes** lists Wallpaper Engine projects. A **Metal scene** badge marks supported packages. Bloodpane reads PKGV0011, 12, 13, 18 and 21–24 archives with a single full-frame genericimage2 or genericimage4 layer, JPEG, PNG or BC3 textures in TEXB0003 or TEXB0004, and up to sixteen supported effects. Shake and iris use the project’s compressed masks. Fire uses procedural noise with an approximate color blend and is marked in the picker. Custom shaders and scripts are never executed. Packages without effects render as still images. For static multilayer scenes, Metal composites up to eight overlays on a full-canvas base. Bloodpane reads the scene’s bottom-left origins, sizes, positive scales, visibility defaults and opacity. Overlays can also use masked shake. An overlay and its masks each consume one of sixteen texture slots. Glitter, chromatic aberration, clouds, masked fluid distortion and water ripple use approximate Metal effects. The fluid effect uses the saved mask and emitter without simulating cursor input. Some shake passes have extra mask channels or no mask, so only the primary motion mask is used. Rotated, parented and scripted layers remain limited. Packages are only read, never repacked.
@@ -269,6 +271,8 @@ printf '%s\n' "$HOME/Applications/Bloodpane.app/Contents/MacOS/Bloodpane"
 Actions enter the same queue as keyboard commands. Read the layout after the animation to confirm the result. The local message port is available to processes in your login session while Bloodpane runs. Only connect trusted clients. No network listener or separate Accessibility approval is needed.
 
 After building, run `python3 tests/mcp.py` to check the stdio protocol without moving windows. Run `uv run --python 3.11 --no-project --with pillow python3 tests/scene.py` on a Metal Mac to exercise the package parser and verify masked animation on the GPU.
+
+With the updated app running and the Bloodpane import folder present, run `python3 tests/catalog.py` to check live library updates through MCP. It creates a temporary web project, replaces and repairs its metadata, then removes it and checks that it disappears from the catalog.
 
 ### Scheduling
 

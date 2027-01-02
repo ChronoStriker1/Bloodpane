@@ -245,6 +245,7 @@ priv fn updatePapers() needs { Mac } {
             put(pick,ns(c"id"),words(id))
             put(pick,ns(c"name"),field(row,c"name"))
             put(matches,key,pick)
+            if field(state(),c"BPLibrary") == 0 && field(state(),c"BPGather") != 0 { return }
             let all = library(60.0)
             let entry = 0u64
             for j in 0..get(all,c"count") {

@@ -357,7 +357,7 @@ priv fn inspectAction(mut d:Desktop,tag:u64) -> bool needs { Mac } {
         put(forced,num(id),entry)
         put(state(),ns(c"BPForced"),forced)
         clear(state(),c"BPWindowSet")
-        let _ = scan(mut d)
+        let _ = scan(mut d,Mac.auto(Mac.list(1,0)))
         clear(state(),c"BPForced")
     }
     let i = index(d,id)

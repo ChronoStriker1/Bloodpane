@@ -1,6 +1,12 @@
 namespace bloodpane
 
 priv extern service Mac {
+    fn fileStream(allocator:u64,callback:u64,context:u64,paths:u64,since:u64,latency:f64,flags:u32) -> u64 = "FSEventStreamCreate";
+    fn fileQueue(stream:u64,queue:u64) = "FSEventStreamSetDispatchQueue";
+    fn fileStart(stream:u64) -> bool = "FSEventStreamStart";
+    fn fileStop(stream:u64) = "FSEventStreamStop";
+    fn fileInvalidate(stream:u64) = "FSEventStreamInvalidate";
+    fn fileRelease(stream:u64) = "FSEventStreamRelease";
     fn sine(angle:f64) -> f64 = "sin";
     fn cosine(angle:f64) -> f64 = "cos";
     fn sliceData(obj:u64,sel:u64,move range:Span) -> u64 = "objc_msgSend";
@@ -77,6 +83,9 @@ priv extern service Mac {
     fn field(event:u64, key:u32) -> i64 = "CGEventGetIntegerValueField";
     fn flags(event:u64) -> u64 = "CGEventGetFlags";
     fn point(event:u64) -> Point = "CGEventGetLocation";
+    fn axObserver(pid:i32,callback:u64,@ptr mut result:[u64]) -> i32 = "AXObserverCreate";
+    fn axWatch(observer:u64,element:u64,name:u64,context:u64) -> i32 = "AXObserverAddNotification";
+    fn axSource(observer:u64) -> u64 = "AXObserverGetRunLoopSource";
     fn ax(pid:i32) -> u64 = "AXUIElementCreateApplication";
     fn pid(app:u64,sel:u64) -> i32 = "objc_msgSend";
     fn running(cls:u64,sel:u64,pid:i32) -> u64 = "objc_msgSend";
@@ -137,8 +146,9 @@ pub fn changed(_sender:u64,_action:u64,_note:u64) {
 }
 
 @export("bp_closed")
-pub fn closed(_sender:u64,_action:u64,_note:u64) {
+pub fn closed(_sender:u64,_action:u64,note:u64) {
     provide { Mac } {
+        if get(note,c"object") == field(state(),c"BPPickerWindow") { releaseThumbnails() }
         post(109)
         wake()
     }
@@ -279,7 +289,7 @@ pub fn main() -> i32 {
             return 0
         }
         if get(args,c"count") == 4 && equal(send(args,c"objectAtIndex:",1),c"--library") {
-            let found = matching(gather([send(args,c"objectAtIndex:",2)]),decode(send(send(args,c"objectAtIndex:",3),c"dataUsingEncoding:",4)))
+            let found = matching(gather([send(args,c"objectAtIndex:",2)],0,0,0),decode(send(send(args,c"objectAtIndex:",3),c"dataUsingEncoding:",4)))
             let _ = send(get(Mac.cls(c"NSFileHandle"),c"fileHandleWithStandardOutput"),c"writeData:",encode(found))
             Mac.drain(pool)
             return 0
@@ -297,15 +307,20 @@ pub fn main() -> i32 {
         let action = Mac.sel(c"bloodpaneChanged:")
         assert Mac.method(Mac.cls(c"NSApplication"),action,Mac.symbol(-2,c"bp_change"),c"v@:@")
         let center = get(workspace(),c"notificationCenter")
-        for name in [ns(c"NSWorkspaceDidActivateApplicationNotification"),ns(c"NSWorkspaceActiveSpaceDidChangeNotification"),ns(c"NSWorkspaceDidTerminateApplicationNotification")] {
+        for name in [ns(c"NSWorkspaceDidActivateApplicationNotification"),ns(c"NSWorkspaceActiveSpaceDidChangeNotification"),ns(c"NSWorkspaceDidTerminateApplicationNotification"),ns(c"NSWorkspaceDidLaunchApplicationNotification"),ns(c"NSWorkspaceDidHideApplicationNotification"),ns(c"NSWorkspaceDidUnhideApplicationNotification")] {
             Mac.observe(center,Mac.sel(c"addObserver:selector:name:object:"),application,action,name,0)
         }
+        Mac.observe(get(Mac.cls(c"NSNotificationCenter"),c"defaultCenter"),Mac.sel(c"addObserver:selector:name:object:"),application,action,ns(c"NSApplicationDidChangeScreenParametersNotification"),0)
+        assert Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bpDisplay:"),Mac.symbol(-2,c"bp_display"),c"v@:@")
         if !Mac.trust() { request() }
         startLive()
         useKeys(chosenKeys())
         let _ = listenAt(controlName(),c"bp_control")
+        startCatalog()
         startWallpaper()
         run(menu)
+        let stream = count(state(),c"BPFileStream")
+        if stream != 0 { Mac.fileStop(stream); Mac.fileInvalidate(stream); Mac.fileRelease(stream) }
         Mac.drain(pool)
     }
     0
@@ -471,6 +486,19 @@ priv fn dispatch(mut d:Desktop,key:u64,held:u64) needs { Mac } {
         command(mut d.strips[d.active],key)
     }
 }
+@export("bp_display")
+pub fn displayTick(_sender:u64,_action:u64,_link:u64) {
+    provide { Mac } {
+        if !flag(c"BPFrameDue") { setFlag(c"BPFrameDue",true); wake() }
+    }
+}
+priv fn motionLink(screen:u64) -> u64 needs { Mac } {
+    let link = Mac.pair(screen,Mac.sel(c"displayLinkWithTarget:selector:"),app(),Mac.sel(c"bpDisplay:"))
+    if link != 0 {
+        let _ = Mac.pair(link,Mac.sel(c"addToRunLoop:forMode:"),get(Mac.cls(c"NSRunLoop"),c"mainRunLoop"),ns(c"kCFRunLoopDefaultMode"))
+    }
+    link
+}
 priv fn run(menu:u64) needs { Mac } {
     let d = Desktop { windows:[],areas:[],strips:[],screens:[],homes:[],away:[],past:[],session:"",active:0,front:0,paused:false,parked:[],activities:[],activity:0,ignored:0 }
     load(mut d)
@@ -480,6 +508,10 @@ priv fn run(menu:u64) needs { Mac } {
     let tap = 0u64
     let refresh:f64 = 0.0
     let motion:f64 = 0.0
+    let link = 0u64
+    let linked = 0u64
+    let deadline = 0.0
+    let previousMotion = 0.0
     let fraction:f64 = 0.0
     let trail:f64 = 0.0
     let settle:f64 = 0.0
@@ -506,8 +538,10 @@ priv fn run(menu:u64) needs { Mac } {
             if disabled(c"WallpaperAutomatic") || usesPalette() { updatePapers() }
         }
         follow(mut recent,d.front,now,false)
+        if !idle && !d.paused && flag(c"BPWindowEvent") { refresh = std.num.min(refresh,now+0.04) }
         if snap == 0.0 && now>=refresh && motion == 0.0 && g.drag == 0 {
-            refresh = now + if tap == 0 || d.paused || idle { 1.5 } else { 0.7 }
+            clear(state(),c"BPWindowEvent")
+            refresh = now+1.5
             if tap == 0 && Mac.trust() {
                 tap = listen()
                 updateMenu(menu,mut d)
@@ -527,11 +561,14 @@ priv fn run(menu:u64) needs { Mac } {
                     reconnect(mut d)
                     showWallpapers(true)
                 } else { changed = false }
-                let moved = scan(mut d) || changed
+                let visible = Mac.auto(Mac.list(1,0))
+                let moved = scan(mut d,visible) || changed
                 if (changed || now>=nextLayoutCheck) && !map.open {
                     nextLayoutCheck = now+5.0
                     if autoLayout(mut d) { moved = true }
                 }
+                refresh = now+if map.open || !d.areas.is_empty() || !flag(c"BPObserved") { 0.7 } else { 2.0 }
+                if !map.open { refresh = std.num.min(refresh,nextLayoutCheck) }
                 if map.open {
                     if changed || (d.front != 0 && d.front != map.front) { closeMap(mut map) } else if moved { drawMap(d,mut map) } else { streamMap(map) }
                 }
@@ -541,7 +578,7 @@ priv fn run(menu:u64) needs { Mac } {
                     arrange(mut d)
                     motion = Mac.time()
                     updateMenu(menu,mut d)
-                } else { glass(d,Mac.auto(Mac.list(1,0)),true) }
+                } else { glass(d,visible,true) }
             }
         }
         if hint>0.0 && now>=hint {
@@ -733,6 +770,7 @@ priv fn run(menu:u64) needs { Mac } {
                 hint = 0.0
                 let _ = send(hud,c"orderOut:",0)
                 openMap(d,mut map)
+                refresh = std.num.min(refresh,now+0.7)
                 continue
             }
             if k == 41 {
@@ -755,7 +793,7 @@ priv fn run(menu:u64) needs { Mac } {
                 }
             }
             let resumed = idle
-            if idle { idle = false; let _ = scan(mut d) }
+            if idle { idle = false; let _ = scan(mut d,Mac.auto(Mac.list(1,0))) }
             if k == 51 && !resumed && d.past.is_empty() { continue }
             if (k == 9 || k == 35 || k == 43 || k == 47) && motion == 0.0 {
                 let current = front(d)
@@ -826,10 +864,15 @@ priv fn run(menu:u64) needs { Mac } {
             motion = Mac.time()
             updateMenu(menu,mut d)
         }
-        if motion>0.0 {
-            fraction = std.num.max(fraction,progress(d,Mac.time()-motion,chained))
-            trail = if growing(d) { std.num.max(trail,progress(d,std.num.max(0.0,Mac.time()-motion-0.035),chained)) } else { fraction }
-            paint(mut d,fraction,trail)
+        if motion>0.0 && (motion != previousMotion || flag(c"BPFrameDue") || Mac.time()>=deadline) {
+            previousMotion = motion
+            clear(state(),c"BPFrameDue")
+            let elapsed = Mac.time()-motion
+            let observed = 0u64
+            fraction = std.num.max(fraction,progress(d,elapsed,chained,mut observed))
+            trail = if growing(d) { std.num.max(trail,progress(d,std.num.max(0.0,elapsed-0.035),chained,mut observed)) } else { fraction }
+            let wrote = paint(mut d,fraction,trail)
+            if wrote || activate { observed = 0 }
             if trail == 1.0 {
                 motion = 0.0
                 chained = false
@@ -837,8 +880,9 @@ priv fn run(menu:u64) needs { Mac } {
                 settle = Mac.time()+0.10
                 refresh = Mac.time()+0.15
             }
-            glass(d,Mac.auto(Mac.list(1,0)),false)
-        } else if settle>0.0 && now>=settle {
+            glass(d,if observed == 0 { Mac.auto(Mac.list(1,0)) } else { observed },false)
+            deadline = Mac.time()+if link == 0 { 1.0/60.0 } else { 0.05 }
+        } else if motion == 0.0 && settle>0.0 && now>=settle {
             glass(d,Mac.auto(Mac.list(1,0)),true)
             settle = 0.0
             if snap == 0.0 {
@@ -860,6 +904,22 @@ priv fn run(menu:u64) needs { Mac } {
         let wait = if hint>0.0 { std.num.min(refresh,hint) } else { refresh }
         if snap>0.0 { wait = if hint>0.0 { std.num.min(snap,hint) } else { snap } }
         if settle>0.0 { wait = std.num.min(wait,settle) }
-        pump(if motion>0.0 { 0.005 } else if g.drag != 0 { 0.05 } else { std.num.max(0.001,wait-Mac.time()) })
+        if link != 0 && (motion == 0.0 || linked != d.active) {
+            let _ = get(link,c"invalidate")
+            link = 0
+            clear(state(),c"BPFrameDue")
+        }
+        if motion>0.0 {
+            if link == 0 {
+                let displays = get(Mac.cls(c"NSScreen"),c"screens")
+                if d.active<get(displays,c"count") {
+                    linked = d.active
+                    link = motionLink(send(displays,c"objectAtIndex:",linked))
+                }
+            }
+            wait = deadline
+        } else if g.drag != 0 { wait = Mac.time()+0.05 }
+        else { wait = std.num.min(wait,nextRuleCheck) }
+        pump(std.num.max(0.001,wait-Mac.time()))
     }
 }

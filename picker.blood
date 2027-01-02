@@ -91,7 +91,7 @@ pub fn cardFor(_sender:u64,_action:u64,view:u64,path:u64) -> u64 {
         let source = field(paper,c"preview")
         let image = if source == 0 { 0 } else { send(field(state(),c"BPThumbCache"),c"objectForKey:",source) }
         let _ = send(get(send(inner,c"objectAtIndex:",0),c"layer"),c"setContents:",image)
-        if source != 0 && image == 0 {
+        if source != 0 && image == 0 && flag(c"BPPickerOpen") {
             let job = Mac.auto(Mac.triple(get(Mac.cls(c"NSInvocationOperation"),c"alloc"),Mac.sel(c"initWithTarget:selector:object:"),app(),Mac.sel(c"bpThumb:"),source))
             let _ = send(field(state(),c"BPThumbQueue"),c"addOperation:",job)
         }
@@ -123,6 +123,7 @@ pub fn makeThumb(sender:u64,_action:u64,path:u64) {
 @export("bp_thumbed")
 pub fn thumbMade(_sender:u64,_action:u64,note:u64) {
     provide { Mac } {
+        if !flag(c"BPPickerOpen") { return }
         put(field(state(),c"BPThumbCache"),field(note,c"path"),field(note,c"image"))
         let shown = get(field(state(),c"BPGrid"),c"visibleItems")
         for i in 0..get(shown,c"count") {
@@ -173,7 +174,9 @@ priv fn pickerButton(view:u64,right:f64,y:f64,title:u64,tag:u64,pin:u64) -> f64 
 }
 priv fn buildPicker() needs { Mac } {
     findCards()
-    put(state(),ns(c"BPThumbCache"),dict())
+    let cache = Mac.auto(get(Mac.cls(c"NSCache"),c"new"))
+    let _ = send(cache,c"setCountLimit:",48)
+    put(state(),ns(c"BPThumbCache"),cache)
     let work = Mac.auto(get(Mac.cls(c"NSOperationQueue"),c"new"))
     let _ = send(work,c"setMaxConcurrentOperationCount:",3)
     put(state(),ns(c"BPThumbQueue"),work)
@@ -248,9 +251,21 @@ priv fn buildPicker() needs { Mac } {
     let _ = Mac.sized(window,Mac.sel(c"setContentMinSize:"),Point { x:w,y:420.0 })
     put(state(),ns(c"BPPickerWindow"),window)
 }
+priv fn releaseThumbnails() needs { Mac } {
+    clear(state(),c"BPPickerOpen")
+    let _ = get(field(state(),c"BPThumbQueue"),c"cancelAllOperations")
+    let _ = get(field(state(),c"BPThumbCache"),c"removeAllObjects")
+    let shown = get(field(state(),c"BPGrid"),c"visibleItems")
+    for i in 0..get(shown,c"count") {
+        let card = send(shown,c"objectAtIndex:",i)
+        let picture = get(get(get(card,c"view"),c"subviews"),c"firstObject")
+        let _ = send(get(picture,c"layer"),c"setContents:",0)
+    }
+}
 priv fn openPicker() needs { Mac } {
+    setFlag(c"BPPickerOpen",true)
     if pickerView() == 0 { buildPicker() }
-    let _ = library(0.0)
+    refreshCatalog()
     fillPicker()
     syncPicker()
     present(field(state(),c"BPPickerWindow"))
@@ -263,7 +278,7 @@ priv fn fillPicker() needs { Mac } {
     put(ask,ns(c"rating"),[ns(c"all"),ns(c"Everyone"),ns(c"Questionable"),ns(c"Mature")][get(part(722),c"indexOfSelectedItem")%4])
     put(ask,ns(c"sort"),[ns(c"title"),ns(c"newest"),ns(c"used")][get(part(723),c"indexOfSelectedItem")%3])
     put(ask,ns(c"favorites"),boolean(get(part(724),c"state") == 1))
-    let found = matching(library(600.0),ask)
+    let found = matching(field(state(),c"BPLibrary"),ask)
     put(state(),ns(c"BPCards"),found)
     let grid = field(state(),c"BPGrid")
     let _ = get(field(state(),c"BPThumbQueue"),c"cancelAllOperations")
