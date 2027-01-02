@@ -32,6 +32,7 @@ priv fn playerMode() needs { Mac } {
     let _ = send(app(),c"setActivationPolicy:",1)
     put(state(),ns(c"BPShows"),dict())
     put(state(),ns(c"BPTapes"),dict())
+    put(state(),ns(c"BPPanels"),array())
     let _ = Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bpReady:"),Mac.symbol(-2,c"bp_ready"),c"v@:@")
     let _ = Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bpSwept:"),Mac.symbol(-2,c"bp_swept"),c"v@:@")
     let _ = Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bpFrame:"),Mac.symbol(-2,c"bp_scene_frame"),c"v@:@")
@@ -99,6 +100,7 @@ priv fn openShow() -> u64 needs { Mac } {
     let _ = send(window,c"setCollectionBehavior:",81)
     let _ = send(window,c"setIgnoresMouseEvents:",1)
     let _ = send(window,c"setHasShadow:",0)
+    let _ = send(window,c"setOpaque:",1)
     let _ = send(window,c"setCanHide:",0)
     let _ = send(window,c"setAnimationBehavior:",2)
     let _ = send(window,c"setBackgroundColor:",get(Mac.cls(c"NSColor"),c"blackColor"))
@@ -106,20 +108,39 @@ priv fn openShow() -> u64 needs { Mac } {
     let view = get(window,c"contentView")
     let _ = send(view,c"setWantsLayer:",1)
     let screen = plainLayer()
+    let _ = send(screen,c"setMasksToBounds:",1)
+    let _ = send(screen,c"setOpaque:",1)
+    let _ = send(screen,c"setBackgroundColor:",gray(0.0,1.0))
     let _ = send(get(view,c"layer"),c"addSublayer:",screen)
     let shared = plainLayer()
-    for layer in [screen,shared] {
-        let _ = send(layer,c"setMasksToBounds:",1)
-        let _ = send(layer,c"setBackgroundColor:",gray(0.0,1.0))
-    }
+    let _ = send(shared,c"setOpaque:",1)
     let context = send(Mac.cls(c"CAContext"),c"remoteContextWithOptions:",dict())
     let _ = send(context,c"setLayer:",shared)
     put(show,ns(c"window"),window)
     Mac.release(window)
     put(show,ns(c"screen"),screen)
     put(show,ns(c"shared"),shared)
+    put(show,ns(c"showScreen"),boolean(true))
+    put(show,ns(c"showShared"),boolean(true))
+    put(show,ns(c"needContext"),boolean(true))
+    put(show,ns(c"contextLayer"),shared)
+    put(show,ns(c"fullFrames"),num(2))
     if context != 0 { put(show,ns(c"context"),context) }
     show
+}
+priv fn syncSharedContext(show:u64) needs { Mac } {
+    let ctx = field(show,c"context")
+    if ctx == 0 { return }
+    let wantOn = get(field(show,c"needContext"),c"boolValue")%256 != 0
+    let target = if !wantOn { 0u64 } else if field(show,c"sharedLayer") != 0 { field(show,c"sharedLayer") } else { field(show,c"shared") }
+    if field(show,c"contextLayer") == target { return }
+    let _ = send(ctx,c"setLayer:",target)
+    if target != 0 { put(show,ns(c"contextLayer"),target) } else { clear(show,c"contextLayer") }
+}
+priv fn promoteSharedLayer(show:u64,layer:u64) needs { Mac } {
+    let _ = send(field(show,c"shared"),c"setSublayers:",0)
+    put(show,ns(c"sharedLayer"),layer)
+    syncSharedContext(show)
 }
 priv fn still(on:bool) needs { Mac } {
     let transaction = Mac.cls(c"CATransaction")
@@ -137,11 +158,15 @@ priv fn mountPicture(show:u64,path:u64) needs { Mac } {
     let image = if source == 0 { 0u64 } else { Mac.thumbnail(source,0,options) }
     if source != 0 { Mac.release(source) }
     if image == 0 { put(show,ns(c"trouble"),ns(c"Could not decode this picture.")); return }
-    for root in [field(show,c"screen"),field(show,c"shared")] {
-        let layer = plainLayer()
-        let _ = send(layer,c"setContents:",image)
-        let _ = send(root,c"setSublayers:",send(Mac.cls(c"NSArray"),c"arrayWithObject:",layer))
-    }
+    let screenLayer = plainLayer()
+    let _ = send(screenLayer,c"setContents:",image)
+    let _ = send(screenLayer,c"setOpaque:",1)
+    let _ = send(field(show,c"screen"),c"setSublayers:",send(Mac.cls(c"NSArray"),c"arrayWithObject:",screenLayer))
+    let sharedLayer = plainLayer()
+    let _ = send(sharedLayer,c"setContents:",image)
+    let _ = send(sharedLayer,c"setOpaque:",1)
+    put(show,ns(c"pictureImage"),image)
+    promoteSharedLayer(show,sharedLayer)
     Mac.release(image)
 }
 priv fn roll(show:u64,path:u64,picture:bool) needs { Mac } {
@@ -151,16 +176,28 @@ priv fn roll(show:u64,path:u64,picture:bool) needs { Mac } {
     clear(show,c"trouble")
     clear(show,c"scene")
     clear(show,c"fresh")
+    clear(show,c"pictureImage")
+    clear(show,c"veilScenes")
     if picture { mountPicture(show,path); return }
     if equal(get(path,c"lastPathComponent"),c"scene.pkg") { mountScene(show,path); return }
+    let prev = keep(field(show,c"sharedLayer"))
+    if prev != 0 {
+        let ctx = field(show,c"context")
+        if ctx != 0 { let _ = send(ctx,c"setLayer:",0) }
+        clear(show,c"contextLayer")
+        clear(show,c"sharedLayer")
+        let _ = send(field(show,c"shared"),c"setSublayers:",send(Mac.cls(c"NSArray"),c"arrayWithObject:",prev))
+    }
     let player = field(tape(path),c"player")
     let fresh = array()
     for name in [ns(c"screen"),ns(c"shared")] {
         let layer = send(Mac.cls(c"AVPlayerLayer"),c"playerLayerWithPlayer:",player)
+        let _ = send(layer,c"setOpaque:",1)
         value(layer,c"opacity",num(0))
         let _ = send(send(show,c"objectForKey:",name),c"addSublayer:",layer)
         let _ = send(fresh,c"addObject:",layer)
     }
+    syncSharedContext(show)
     put(show,ns(c"fresh"),fresh)
     let note = dict()
     put(note,ns(c"show"),show)
@@ -174,7 +211,10 @@ pub fn layersReady(_sender:u64,_action:u64,note:u64) {
         if count(show,c"serial") != count(note,c"serial") { return }
         let fresh = field(show,c"fresh")
         let ready = true
-        for i in 0..get(fresh,c"count") { if get(send(fresh,c"objectAtIndex:",i),c"isReadyForDisplay")%256 == 0 { ready = false } }
+        for i in 0..get(fresh,c"count") {
+            let layer = send(fresh,c"objectAtIndex:",i)
+            if get(layer,c"player") != 0 && get(layer,c"isReadyForDisplay")%256 == 0 { ready = false }
+        }
         if !ready {
             let tries = count(note,c"tries")+1
             put(note,ns(c"tries"),num(tries))
@@ -206,18 +246,82 @@ pub fn oldLayersGone(_sender:u64,_action:u64,note:u64) {
         if count(show,c"serial") != count(note,c"serial") { return }
         let fresh = field(show,c"fresh")
         still(true)
-        let names = [ns(c"screen"),ns(c"shared")]
-        for i in 0..names.len() {
-            let only = send(Mac.cls(c"NSArray"),c"arrayWithObject:",send(fresh,c"objectAtIndex:",i))
-            let _ = send(send(show,c"objectForKey:",names[i]),c"setSublayers:",only)
-        }
+        let only = send(Mac.cls(c"NSArray"),c"arrayWithObject:",send(fresh,c"objectAtIndex:",0))
+        let _ = send(field(show,c"screen"),c"setSublayers:",only)
+        let sharedVideo = keep(send(fresh,c"objectAtIndex:",1))
+        let ctx = field(show,c"context")
+        if ctx != 0 { let _ = send(ctx,c"setLayer:",0) }
+        clear(show,c"contextLayer")
+        promoteSharedLayer(show,sharedVideo)
         still(false)
     }
 }
 priv fn closeShow(show:u64) needs { Mac } {
     put(show,ns(c"serial"),num(count(show,c"serial")+1))
+    clear(show,c"contextLayer")
+    clear(show,c"sharedLayer")
     let _ = send(field(show,c"context"),c"setLayer:",0)
     let _ = send(field(show,c"window"),c"orderOut:",0)
+}
+priv fn playerVeil(slot:u64) -> u64 needs { Mac } {
+    let list = panels()
+    while get(list,c"count")<=slot {
+        let panel = Mac.panel(get(Mac.cls(c"NSPanel"),c"alloc"),Mac.sel(c"initWithContentRect:styleMask:backing:defer:"),Box { x:0.0,y:0.0,w:100.0,h:100.0 },128,2,false)
+        let _ = send(panel,c"setHidesOnDeactivate:",0)
+        let _ = send(panel,c"setIgnoresMouseEvents:",1)
+        let _ = send(panel,c"setHasShadow:",0)
+        let _ = send(panel,c"setOpaque:",0)
+        let _ = send(panel,c"setBackgroundColor:",get(Mac.cls(c"NSColor"),c"clearColor"))
+        let _ = send(panel,c"setAnimationBehavior:",2)
+        let _ = send(panel,c"setCollectionBehavior:",72)
+        let view = get(panel,c"contentView")
+        let _ = send(view,c"setWantsLayer:",1)
+        let layer = get(view,c"layer")
+        let _ = send(layer,c"setMasksToBounds:",1)
+        let _ = send(list,c"addObject:",panel)
+        Mac.release(panel)
+    }
+    send(list,c"objectAtIndex:",slot)
+}
+priv fn veilContentLayer(panel:u64,kind:u64) -> u64 needs { Mac } {
+    let root = get(get(panel,c"contentView"),c"layer")
+    let cur = get(get(root,c"sublayers"),c"firstObject")
+    if cur != 0 {
+        let isAV = send(cur,c"isKindOfClass:",Mac.cls(c"AVPlayerLayer")) != 0
+        let isMetal = send(cur,c"isKindOfClass:",Mac.cls(c"CAMetalLayer")) != 0
+        let isHost = send(cur,c"isKindOfClass:",Mac.cls(c"CALayerHost")) != 0
+        if (kind == 1 && isAV) || (kind == 3 && isMetal) || (kind == 4 && isHost) || (kind == 2 && !isAV && !isMetal && !isHost) { return cur }
+        if isAV { let _ = send(cur,c"setPlayer:",0) }
+        if isHost { let _ = send(cur,c"setContextId:",0) }
+    }
+    let layer = if kind == 1 {
+        send(Mac.cls(c"AVPlayerLayer"),c"playerLayerWithPlayer:",0)
+    } else if kind == 3 {
+        let ml = get(Mac.cls(c"CAMetalLayer"),c"layer")
+        let _ = send(ml,c"setDevice:",field(graphics(),c"device"))
+        let _ = send(ml,c"setFramebufferOnly:",0)
+        let _ = send(ml,c"setPixelFormat:",80)
+        let _ = send(ml,c"setMaximumDrawableCount:",2)
+        ml
+    } else if kind == 4 {
+        get(Mac.cls(c"CALayerHost"),c"layer")
+    } else {
+        plainLayer()
+    }
+    if kind != 4 { let _ = send(layer,c"setOpaque:",1) }
+    let _ = send(root,c"setSublayers:",send(Mac.cls(c"NSArray"),c"arrayWithObject:",layer))
+    layer
+}
+priv fn hidePlayerVeil(panel:u64) needs { Mac } {
+    let root = get(get(panel,c"contentView"),c"layer")
+    let cur = get(get(root,c"sublayers"),c"firstObject")
+    if cur != 0 {
+        if send(cur,c"isKindOfClass:",Mac.cls(c"AVPlayerLayer")) != 0 && get(cur,c"player") != 0 { let _ = send(cur,c"setPlayer:",0) }
+        if send(cur,c"isKindOfClass:",Mac.cls(c"CALayerHost")) != 0 && get(cur,c"contextId")%0x100000000 != 0 { let _ = send(cur,c"setContextId:",0) }
+    }
+    if get(panel,c"isVisible") != 0 {
+        let _ = send(panel,c"orderOut:",0)
+    }
 }
 priv fn perform(want:u64) needs { Mac } {
     let shows = field(state(),c"BPShows")
@@ -225,6 +329,7 @@ priv fn perform(want:u64) needs { Mac } {
     let keys = displayKeys()
     let screens = get(Mac.cls(c"NSScreen"),c"screens")
     let kept = array()
+    let usedVeils = 0u64
     still(true)
     for n in 0..get(list,c"count") {
         let entry = send(list,c"objectAtIndex:",n)
@@ -238,33 +343,138 @@ priv fn perform(want:u64) needs { Mac } {
         }
         let _ = send(kept,c"addObject:",name)
         let path = field(entry,c"path")
-        if send(path,c"isEqual:",field(show,c"path")) == 0 { roll(show,path,field(entry,c"picture") != 0) }
+        let switched = send(path,c"isEqual:",field(show,c"path")) == 0
+        if switched { roll(show,path,field(entry,c"picture") != 0) }
+        let showScreen = field(entry,c"screen") == 0 || get(field(entry,c"screen"),c"boolValue")%256 != 0
+        let showShared = field(entry,c"shared") == 0 || get(field(entry,c"shared"),c"boolValue")%256 != 0
+        let veils = field(entry,c"veils")
+        let isPicture = field(entry,c"picture") != 0
+        let isScene = field(show,c"scene") != 0
+        let hasDirectVeils = veils != 0 && get(veils,c"count")>0 && showShared
+        let useHost = hasDirectVeils && !isScene && !isPicture && showScreen && get(veils,c"count") == 1
+        let needContext = showShared && (!hasDirectVeils || useHost)
+        let visChanged = switched || (get(field(show,c"showScreen"),c"boolValue")%256 != 0) != showScreen || (get(field(show,c"needContext"),c"boolValue")%256 != 0) != needContext
+        put(show,ns(c"showScreen"),boolean(showScreen))
+        put(show,ns(c"showShared"),boolean(showShared))
+        put(show,ns(c"needContext"),boolean(needContext))
+        let rects = field(entry,c"rects")
+        let oldRects = field(show,c"rects")
+        let rectsChanged = (rects == 0) != (oldRects == 0) || (rects != 0 && send(rects,c"isEqual:",oldRects) == 0)
+        if rects != 0 { put(show,ns(c"rects"),rects) } else { clear(show,c"rects") }
         let display = send(screens,c"objectAtIndex:",slot)
         let frame = Mac.frame(display,Mac.sel(c"frame"))
         let scale = Mac.scalar(display,Mac.sel(c"backingScaleFactor"))
-        put(show,ns(c"fit"),field(entry,c"fit"))
+        let fit = field(entry,c"fit")
+        let fitChanged = send(fit,c"isEqual:",field(show,c"fit")) == 0
+        put(show,ns(c"fit"),fit)
+        put(show,ns(c"dispW"),decimal(frame.w))
+        put(show,ns(c"dispH"),decimal(frame.h))
+        if visChanged || rectsChanged || fitChanged { put(show,ns(c"fullFrames"),num(2)) }
         let window = field(show,c"window")
-        Mac.windowFrame(window,Mac.sel(c"setFrame:display:"),frame,true)
+        let curFrame = Mac.frame(window,Mac.sel(c"frame"))
+        if curFrame.x != frame.x || curFrame.y != frame.y || curFrame.w != frame.w || curFrame.h != frame.h {
+            Mac.windowFrame(window,Mac.sel(c"setFrame:display:"),frame,true)
+            put(show,ns(c"fullFrames"),num(2))
+        }
         let bounds = Box { x:0.0,y:0.0,w:frame.w,h:frame.h }
-        for layer in [field(show,c"screen"),field(show,c"shared")] {
-            let _ = Mac.rect(layer,Mac.sel(c"setFrame:"),bounds)
-            let inner = get(layer,c"sublayers")
+        let targetSize = sceneDrawableSize(field(show,c"scene"),frame.w,frame.h,scale,fit)
+        let player = if !isPicture && !equal(get(path,c"lastPathComponent"),c"scene.pkg") { field(tape(path),c"player") } else { 0u64 }
+        let roots = [field(show,c"screen"),field(show,c"shared")]
+        let activeFlags = [showScreen,needContext]
+        for r in 0..2 {
+            let layer = roots[r]
+            let isOn = activeFlags[r]
+            setLayerFrame(layer,bounds)
+            let direct = if r == 1 { field(show,c"sharedLayer") } else { 0u64 }
+            let inner = if direct != 0 { send(Mac.cls(c"NSArray"),c"arrayWithObject:",direct) } else { get(layer,c"sublayers") }
             for i in 0..get(inner,c"count") {
                 let video = send(inner,c"objectAtIndex:",i)
-                let _ = Mac.rect(video,Mac.sel(c"setFrame:"),bounds)
+                setLayerFrame(video,bounds)
                 if send(video,c"isKindOfClass:",Mac.cls(c"CAMetalLayer")) != 0 {
-                    let _ = Mac.sized(video,Mac.sel(c"setDrawableSize:"),Point { x:frame.w*scale,y:frame.h*scale })
+                    let priorSize = Mac.position(video,Mac.sel(c"drawableSize"))
+                    if priorSize.x != targetSize.x || priorSize.y != targetSize.y {
+                        let _ = Mac.sized(video,Mac.sel(c"setDrawableSize:"),targetSize)
+                        put(show,ns(c"fullFrames"),num(2))
+                    }
                 } else if send(video,c"isKindOfClass:",Mac.cls(c"AVPlayerLayer")) != 0 {
-                    let _ = send(video,c"setVideoGravity:",gravity(field(entry,c"fit")))
+                    let _ = send(video,c"setVideoGravity:",gravity(fit))
+                    let wantPlayer = if isOn { player } else { 0u64 }
+                    if get(video,c"player") != wantPlayer { let _ = send(video,c"setPlayer:",wantPlayer) }
                 } else {
-                    let fit = field(entry,c"fit")
                     let _ = send(video,c"setContentsGravity:",if equal(fit,c"fit") { ns(c"resizeAspect") } else if equal(fit,c"stretch") { ns(c"resize") } else { ns(c"resizeAspectFill") })
                 }
             }
         }
+        syncSharedContext(show)
         put(show,ns(c"paused"),boolean(get(field(entry,c"paused"),c"boolValue")%256 != 0))
-        if get(window,c"isVisible")%256 == 0 { let _ = get(window,c"orderFrontRegardless") }
+        if showScreen {
+            if get(window,c"isVisible")%256 == 0 { let _ = get(window,c"orderFrontRegardless") }
+        } else if get(window,c"isVisible")%256 != 0 {
+            let _ = send(window,c"orderOut:",0)
+        }
+        let veilScenes = array()
+        if hasDirectVeils {
+            let cid = get(field(show,c"context"),c"contextId")%0x100000000
+            let kind = if isScene { 3u64 } else if isPicture { 2u64 } else if useHost && cid != 0 { 4u64 } else { 1u64 }
+            for v in 0..get(veils,c"count") {
+                let spec = send(veils,c"objectAtIndex:",v)
+                let panel = playerVeil(usedVeils)
+                usedVeils += 1
+                let vf = Box {
+                    x:Mac.scalar(field(spec,c"x"),Mac.sel(c"doubleValue")),
+                    y:Mac.scalar(field(spec,c"y"),Mac.sel(c"doubleValue")),
+                    w:Mac.scalar(field(spec,c"w"),Mac.sel(c"doubleValue")),
+                    h:Mac.scalar(field(spec,c"h"),Mac.sel(c"doubleValue"))
+                }
+                let now = Mac.frame(panel,Mac.sel(c"frame"))
+                if now.x != vf.x || now.y != vf.y || now.w != vf.w || now.h != vf.h {
+                    Mac.windowFrame(panel,Mac.sel(c"setFrame:display:"),vf,true)
+                }
+                let content = veilContentLayer(panel,kind)
+                if kind == 4 {
+                    if get(content,c"contextId")%0x100000000 != cid { let _ = send(content,c"setContextId:",cid) }
+                    setLayerPosition(content,Point { x:frame.x-vf.x,y:frame.y-vf.y })
+                } else if kind == 1 {
+                    setLayerFrame(content,Box { x:frame.x-vf.x,y:frame.y-vf.y,w:frame.w,h:frame.h })
+                    let _ = send(content,c"setVideoGravity:",gravity(fit))
+                    if get(content,c"player") != player { let _ = send(content,c"setPlayer:",player) }
+                } else if kind == 2 {
+                    setLayerFrame(content,Box { x:frame.x-vf.x,y:frame.y-vf.y,w:frame.w,h:frame.h })
+                    let _ = send(content,c"setContentsGravity:",if equal(fit,c"fit") { ns(c"resizeAspect") } else if equal(fit,c"stretch") { ns(c"resize") } else { ns(c"resizeAspectFill") })
+                    let img = field(show,c"pictureImage")
+                    if get(content,c"contents") != img { let _ = send(content,c"setContents:",img) }
+                } else {
+                    setLayerFrame(content,Box { x:0.0,y:0.0,w:vf.w,h:vf.h })
+                    let fw = targetSize.x.to_u64()
+                    let fh = targetSize.y.to_u64()
+                    let lx = std.num.max(0.0,vf.x-frame.x)
+                    let ly = std.num.max(0.0,(frame.y+frame.h)-(vf.y+vf.h))
+                    let ox = if frame.w>0.0 { (lx*targetSize.x/frame.w+0.5).to_u64() } else { 0u64 }
+                    let oy = if frame.h>0.0 { (ly*targetSize.y/frame.h+0.5).to_u64() } else { 0u64 }
+                    let sw = std.num.max(1u64,if frame.w>0.0 { (vf.w*targetSize.x/frame.w+0.5).to_u64() } else { 1u64 })
+                    let sh = std.num.max(1u64,if frame.h>0.0 { (vf.h*targetSize.y/frame.h+0.5).to_u64() } else { 1u64 })
+                    let wantSize = Point { x:sw.to_f64(),y:sh.to_f64() }
+                    let priorSize = Mac.position(content,Mac.sel(c"drawableSize"))
+                    if priorSize.x != wantSize.x || priorSize.y != wantSize.y {
+                        let _ = Mac.sized(content,Mac.sel(c"setDrawableSize:"),wantSize)
+                    }
+                    let strip = dict()
+                    put(strip,ns(c"layer"),content)
+                    put(strip,ns(c"ox"),num(ox))
+                    put(strip,ns(c"oy"),num(oy))
+                    put(strip,ns(c"fw"),num(fw))
+                    put(strip,ns(c"fh"),num(fh))
+                    let _ = send(veilScenes,c"addObject:",strip)
+                }
+                setPanelAlpha(panel,count(spec,c"alpha").to_f64()/10000.0)
+                let below = count(spec,c"below")
+                if below != 0 { let _ = Mac.pair(panel,Mac.sel(c"orderWindow:relativeTo:"),0xffffffffffffffff,below) }
+            }
+        }
+        if get(veilScenes,c"count")>0 { put(show,ns(c"veilScenes"),veilScenes) } else { clear(show,c"veilScenes") }
     }
+    let veilList = panels()
+    for i in usedVeils..get(veilList,c"count") { hidePlayerVeil(send(veilList,c"objectAtIndex:",i)) }
     still(false)
     let names = get(shows,c"allKeys")
     for i in 0..get(names,c"count") {
@@ -310,5 +520,7 @@ priv fn report() needs { Mac } {
     let info = dict()
     put(info,ns(c"contexts"),contexts)
     put(info,ns(c"troubles"),troubles)
+    if send(info,c"isEqual:",field(state(),c"BPReported")) != 0 { return }
+    put(state(),ns(c"BPReported"),info)
     tell(controlName(),2,info)
 }

@@ -24,9 +24,15 @@ float smoke(float2 uv) {
 kernel void wallpaper(texture2d<float> image [[texture(0)]],
                       array<texture2d<float>,16> masks [[texture(1)]],
                       texture2d<float, access::write> output [[texture(17)]],
-                      constant ulong *args [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
+                      constant ulong *args [[buffer(0)]], uint2 tid [[thread_position_in_grid]]) {
+    uint2 origin(uint(args[82] & 0xfffffffful), uint(args[82] >> 32));
+    uint2 full(uint(args[84] & 0xfffffffful), uint(args[84] >> 32));
+    bool cropped = (full.x != 0 && full.y != 0);
+    uint2 p = tid + origin;
+    uint2 writePos = cropped ? tid : p;
+    if (writePos.x >= output.get_width() || writePos.y >= output.get_height()) return;
     constexpr sampler linearFilter(coord::normalized, address::clamp_to_edge, filter::linear);
-    float2 size(output.get_width(), output.get_height());
+    float2 size = cropped ? float2(full) : float2(output.get_width(), output.get_height());
     float2 uv = (float2(p) + 0.5f) / size - 0.5f;
     ulong canvas = args[1]/4;
     float2 scale = size / (canvas ? float2(canvas%10000,canvas/10000%10000) : float2(image.get_width(), image.get_height()));
@@ -34,7 +40,7 @@ kernel void wallpaper(texture2d<float> image [[texture(0)]],
     if (args[1]%4 == 1) uv *= scale / min(scale.x,scale.y);
     uv += 0.5f;
     if (any(uv < 0) || any(uv > 1)) {
-        output.write(float4(0,0,0,1),p);
+        output.write(float4(0,0,0,1),writePos);
         return;
     }
     if (canvas) {
@@ -75,7 +81,7 @@ kernel void wallpaper(texture2d<float> image [[texture(0)]],
                 rgb += exp(-d*d*600.f)*smoothstep(0.55f,1.f,seed)*(0.5f+0.35f*sin(seed*50.f+t*2.f));
             }
         }
-        output.write(float4(rgb,1),p);
+        output.write(float4(rgb,1),writePos);
         return;
     }
     if (args[2] >= 100 || args[2] == 8) {
@@ -105,7 +111,7 @@ kernel void wallpaper(texture2d<float> image [[texture(0)]],
             float4 over = masks[i].sample(linearFilter,local);
             rgb = mix(rgb,over.rgb,over.a*float(plane[0]-100)*0.001f);
         }
-        output.write(float4(rgb,1),p);
+        output.write(float4(rgb,1),writePos);
         return;
     }
     float3 flame = 0;
@@ -113,7 +119,8 @@ kernel void wallpaper(texture2d<float> image [[texture(0)]],
     float glitter = 0;
     float split = 0;
     float clouds = 0;
-    for (int i = 15; i >= 0; --i) {
+    int top = args[83] ? min(int(args[83]), 16) - 1 : 15;
+    for (int i = top; i >= 0; --i) {
         constant ulong *settings = args + 2 + 5*i;
         if (!settings[0]) continue;
         float t = float(args[0]) * 0.001f * speed(settings[1]) * 0.001f;
@@ -165,5 +172,5 @@ kernel void wallpaper(texture2d<float> image [[texture(0)]],
         rgb.b = image.sample(linearFilter,uv-shift).b;
     }
     rgb = mix(rgb,flame,opacity);
-    output.write(float4(mix(rgb,float3(1),saturate(clouds))+glitter,1),p);
+    output.write(float4(mix(rgb,float3(1),saturate(clouds))+glitter,1),writePos);
 }

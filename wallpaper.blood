@@ -23,6 +23,8 @@ priv fn keep(o:u64) -> u64 needs { Mac } { if o == 0 { 0 } else { Mac.auto(Mac.r
 priv fn startWallpaper() needs { Mac } {
     put(state(),ns(c"BPContexts"),dict())
     put(state(),ns(c"BPUnseen"),dict())
+    put(state(),ns(c"BPDrawVis"),dict())
+    put(state(),ns(c"BPPlayerVeils"),dict())
     put(state(),ns(c"BPStops"),array())
     let _ = Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bpRelaunch:"),Mac.symbol(-2,c"bp_relaunch"),c"v@:@")
     let _ = Mac.method(Mac.cls(c"NSApplication"),Mac.sel(c"bpSleep:"),Mac.symbol(-2,c"bp_sleep"),c"v@:@")
@@ -61,6 +63,14 @@ priv fn showWallpapers(force:bool) needs { Mac } {
         if field(pick,c"picture") != 0 { put(entry,ns(c"picture"),boolean(true)) }
         put(entry,ns(c"fit"),fitName())
         put(entry,ns(c"paused"),boolean(held || (hide && send(field(state(),c"BPUnseen"),c"objectForKey:",name) != 0)))
+        let dv = send(field(state(),c"BPDrawVis"),c"objectForKey:",name)
+        if dv != 0 {
+            put(entry,ns(c"screen"),field(dv,c"screen"))
+            put(entry,ns(c"shared"),field(dv,c"shared"))
+            if field(dv,c"rects") != 0 { put(entry,ns(c"rects"),field(dv,c"rects")) }
+        }
+        let pv = send(field(state(),c"BPPlayerVeils"),c"objectForKey:",name)
+        if pv != 0 && get(pv,c"count")>0 { put(entry,ns(c"veils"),pv) }
         let _ = send(list,c"addObject:",entry)
     }
     if get(list,c"count") == 0 { stopPlayer(); return }
@@ -204,7 +214,7 @@ priv fn choose(item:u64,display:u64) -> u64 needs { Mac } {
     ns(c"macOS can't play this video. Install ffmpeg with Homebrew so Bloodpane can convert it")
 }
 
-priv fn uncovered(scene:[Seen],area:Box) -> f64 {
+priv fn uncoveredPieces(scene:[Seen],area:Box) -> Vec<Box> {
     let pieces = Vec.new<Box>()
     pieces.push(area)
     for e in scene {
@@ -213,8 +223,11 @@ priv fn uncovered(scene:[Seen],area:Box) -> f64 {
         for piece in pieces { subtract(mut next,piece,e.rect) }
         pieces = next
     }
+    pieces
+}
+priv fn uncovered(scene:[Seen],area:Box) -> f64 {
     let open = 0.0
-    for piece in pieces { open += piece.w*piece.h }
+    for piece in uncoveredPieces(scene,area) { open += piece.w*piece.h }
     if area.w*area.h<=0.0 { 0.0 } else { open/(area.w*area.h) }
 }
 test "the wallpaper counts as hidden only when windows cover the whole display" {
@@ -226,33 +239,116 @@ test "the wallpaper counts as hidden only when windows cover the whole display" 
     assert uncovered([half],area) == 0.5 && uncovered([half,half],area) == 0.5
     assert uncovered([half,rest,veil],area) == 0.0
 }
-priv fn watchDesktop(d:Desktop,scene:[Seen],dims:bool) needs { Mac } {
+priv fn addVisibleRect(list:u64,rect:Box,originX:f64,originY:f64) needs { Mac } {
+    let row = array()
+    for v in [rect.x-originX,rect.y-originY,rect.w,rect.h] { let _ = send(row,c"addObject:",num((std.num.max(0.0,v)+0.5).to_u64())) }
+    let _ = send(list,c"addObject:",row)
+}
+priv fn watchDesktop(d:Desktop,scene:[Seen],dims:bool,settled:bool) needs { Mac } {
     if field(state(),c"BPTask") == 0 { return }
-    let hidden = dict()
-    for s in 0..d.screens.len() {
-        let seen = uncovered(scene,d.screens[s])>0.005
-        if !seen && dims {
-            for pane in sheet(scene,d.screens[s],0).exposed {
-                let i = index(d,pane.id)
-                if i<d.windows.len() && dimness(d.windows[i].opacity,preference(105))>0.0 { seen = true; break }
+    let priorVis = field(state(),c"BPDrawVis")
+    if !settled {
+        let changed = false
+        let updated = dict()
+        if priorVis != 0 { let _ = send(updated,c"addEntriesFromDictionary:",priorVis) }
+        for s in 0..d.screens.len() {
+            let key = words(d.homes[s].key)
+            let prev = send(priorVis,c"objectForKey:",key)
+            if prev == 0 { continue }
+            let prevScreen = get(field(prev,c"screen"),c"boolValue")%256 != 0
+            let prevShared = get(field(prev,c"shared"),c"boolValue")%256 != 0
+            let hasRects = field(prev,c"rects") != 0
+            let needScreen = prevScreen || uncovered(scene,d.screens[s])>0.005
+            let needShared = prevShared
+            if !needShared && dims {
+                for pane in sheet(scene,d.screens[s],0).exposed {
+                    let i = index(d,pane.id)
+                    if i<d.windows.len() && dimness(d.windows[i].opacity,preference(105))>0.0 { needShared = true; break }
+                }
+            }
+            if needScreen != prevScreen || needShared != prevShared || hasRects {
+                let dv = dict()
+                put(dv,ns(c"screen"),boolean(needScreen))
+                put(dv,ns(c"shared"),boolean(needShared))
+                put(updated,key,dv)
+                changed = true
             }
         }
-        if !seen { put(hidden,words(d.homes[s].key),num(1)) }
-    }
-    if send(hidden,c"isEqual:",field(state(),c"BPUnseen")) != 0 { return }
-    put(state(),ns(c"BPUnseen"),hidden)
-    showWallpapers(false)
-}
-priv fn hostLive(base:u64,context:u64) needs { Mac } {
-    let inner = get(base,c"sublayers")
-    if context == 0 {
-        if get(inner,c"count") != 0 { let _ = send(base,c"setSublayers:",0) }
+        if changed {
+            put(state(),ns(c"BPDrawVis"),updated)
+            showWallpapers(false)
+        }
         return
     }
-    if get(get(inner,c"firstObject"),c"contextId")%0x100000000 == context { return }
-    let host = get(Mac.cls(c"CALayerHost"),c"layer")
-    let _ = send(host,c"setContextId:",context)
-    let _ = send(base,c"setSublayers:",send(Mac.cls(c"NSArray"),c"arrayWithObject:",host))
+    let displays = get(Mac.cls(c"NSScreen"),c"screens")
+    let height = if get(displays,c"count")>0 { Mac.frame(get(displays,c"firstObject"),Mac.sel(c"frame")).h } else { 0.0 }
+    let hidden = dict()
+    let vis = dict()
+    for s in 0..d.screens.len() {
+        let desktopPieces = uncoveredPieces(scene,d.screens[s])
+        let open = 0.0
+        for piece in desktopPieces { open += piece.w*piece.h }
+        let area = d.screens[s].w*d.screens[s].h
+        let showScreen = area>0.0 && open/area>0.005
+        let exposedPieces = Vec.new<Box>()
+        let showShared = false
+        if dims {
+            for pane in sheet(scene,d.screens[s],0).exposed {
+                let i = index(d,pane.id)
+                if i<d.windows.len() && dimness(d.windows[i].opacity,preference(105))>0.0 {
+                    showShared = true
+                    exposedPieces.push(pane.rect)
+                }
+            }
+        }
+        let seen = showScreen || showShared
+        let key = words(d.homes[s].key)
+        if !seen { put(hidden,key,num(1)) }
+        let dv = dict()
+        put(dv,ns(c"screen"),boolean(showScreen))
+        put(dv,ns(c"shared"),boolean(showShared))
+        if seen && s<get(displays,c"count") {
+            let full = Mac.frame(send(displays,c"objectAtIndex:",s),Mac.sel(c"frame"))
+            let originX = full.x
+            let originY = height-full.y-full.h
+            let menuBar = d.screens[s].y-originY
+            let visArea = open
+            for r in exposedPieces { visArea += r.w*r.h }
+            if showScreen && menuBar>1.0 { visArea += full.w*menuBar }
+            let extra = if showScreen && menuBar>1.0 { 1u64 } else { 0u64 }
+            let totalRects = (if showScreen { desktopPieces.len() } else { 0 })+exposedPieces.len()+extra
+            if totalRects>0 && totalRects<=8 && full.w*full.h>0.0 && visArea<full.w*full.h*0.85 {
+                let rects = array()
+                if showScreen {
+                    if menuBar>1.0 { addVisibleRect(rects,Box { x:originX,y:originY,w:full.w,h:menuBar },originX,originY) }
+                    for r in desktopPieces { addVisibleRect(rects,r,originX,originY) }
+                }
+                for r in exposedPieces { addVisibleRect(rects,r,originX,originY) }
+                put(dv,ns(c"rects"),rects)
+            }
+        }
+        put(vis,key,dv)
+    }
+    if send(hidden,c"isEqual:",field(state(),c"BPUnseen")) != 0 && send(vis,c"isEqual:",priorVis) != 0 { return }
+    put(state(),ns(c"BPUnseen"),hidden)
+    put(state(),ns(c"BPDrawVis"),vis)
+    showWallpapers(false)
+}
+priv fn syncPlayerVeils(veils:u64,force:bool) needs { Mac } {
+    if field(state(),c"BPTask") == 0 { return }
+    let prev = field(state(),c"BPPlayerVeils")
+    let same = prev != 0 && send(veils,c"isEqual:",prev) != 0
+    if same {
+        if !force { return }
+        let now = Mac.time()
+        if now<Mac.scalar(field(state(),c"BPVeilOrdered"),Mac.sel(c"doubleValue"))+1.0 { return }
+        put(state(),ns(c"BPVeilOrdered"),decimal(now))
+        showWallpapers(true)
+        return
+    }
+    put(state(),ns(c"BPPlayerVeils"),veils)
+    put(state(),ns(c"BPVeilOrdered"),decimal(Mac.time()))
+    showWallpapers(false)
 }
 
 priv fn mirage() -> u64 needs { Mac } {

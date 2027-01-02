@@ -396,31 +396,88 @@ priv fn prepareScene(path:u64) -> u64 needs { Mac } {
     put(reel,ns(c"image"),image)
     put(reel,ns(c"maps"),maps)
     put(reel,ns(c"args"),args)
+    let canvas = count(reel,c"canvas")
+    put(reel,ns(c"nativeW"),num(if canvas != 0 { canvas%10000 } else { get(image,c"width") }))
+    put(reel,ns(c"nativeH"),num(if canvas != 0 { (canvas/10000)%10000 } else { get(image,c"height") }))
     reel
 }
-priv fn drawScene(reel:u64,output:u64,fit:u64,time:u64) -> u64 needs { Mac } {
+priv fn sceneTargetSize(dispW:f64,dispH:f64,scale:f64,srcW:u64,srcH:u64,fitMode:u64) -> Point {
+    let pixW = dispW*scale
+    let pixH = dispH*scale
+    if srcW == 0 || srcH == 0 || scale<=1.0 { return Point { x:pixW,y:pixH } }
+    let rx = pixW/srcW.to_f64()
+    let ry = pixH/srcH.to_f64()
+    let ratio = if fitMode == 0 { std.num.max(rx,ry) } else { std.num.min(rx,ry) }
+    if ratio<=1.0 { return Point { x:pixW,y:pixH } }
+    let divisor = std.num.min(ratio,scale)
+    Point { x:std.num.max(1.0,(pixW/divisor+0.5).to_u64().to_f64()),y:std.num.max(1.0,(pixH/divisor+0.5).to_u64().to_f64()) }
+}
+priv fn sceneDrawableSize(reel:u64,dispW:f64,dispH:f64,scale:f64,fit:u64) -> Point needs { Mac } {
+    if reel == 0 { return Point { x:dispW*scale,y:dispH*scale } }
+    let mode = if equal(fit,c"fit") { 1u64 } else if equal(fit,c"stretch") { 2u64 } else { 0u64 }
+    sceneTargetSize(dispW,dispH,scale,count(reel,c"nativeW"),count(reel,c"nativeH"),mode)
+}
+priv fn encodeScene(cmd:u64,reel:u64,output:u64,fit:u64,time:u64,rects:u64,dispW:f64,dispH:f64,ox:u64,oy:u64,fullW:u64,fullH:u64) needs { Mac } {
     let gpu = graphics()
-    let cmd = get(field(gpu,c"commands"),c"commandBuffer")
     let encoder = get(cmd,c"computeCommandEncoder")
     let _ = send(encoder,c"setComputePipelineState:",field(gpu,c"pipeline"))
     let image = field(reel,c"image")
     let _ = Mac.pair(encoder,Mac.sel(c"setTexture:atIndex:"),image,0)
     let maps = field(reel,c"maps")
+    let mapCount = get(maps,c"count")
     for i in 0u64..16 {
-        let mask = if i<get(maps,c"count") { send(maps,c"objectAtIndex:",i) } else { image }
+        let mask = if i<mapCount { send(maps,c"objectAtIndex:",i) } else { image }
         let _ = Mac.pair(encoder,Mac.sel(c"setTexture:atIndex:"),mask,i+1)
     }
     let _ = Mac.pair(encoder,Mac.sel(c"setTexture:atIndex:"),output,17)
-    let args = [0u64;82]
+    let args = [0u64;85]
     args[0] = time
     args[1] = if equal(fit,c"fit") { 1 } else if equal(fit,c"stretch") { 2 } else { 0 }
     args[1] += count(reel,c"canvas")*4
     let values = field(reel,c"args")
     for i in 0..get(values,c"count") { args[i+2] = get(send(values,c"objectAtIndex:",i),c"unsignedLongLongValue") }
-    Mac.params(encoder,Mac.sel(c"setBytes:length:atIndex:"),args,656,0)
-    Mac.grid(encoder,Mac.sel(c"dispatchThreads:threadsPerThreadgroup:"),Grid { x:get(output,c"width"),y:get(output,c"height"),z:1 },Grid { x:16,y:16,z:1 })
+    args[83] = mapCount
+    let outW = get(output,c"width")
+    let outH = get(output,c"height")
+    if fullW != 0 && fullH != 0 {
+        args[82] = ox+oy*0x100000000
+        args[84] = fullW+fullH*0x100000000
+        Mac.params(encoder,Mac.sel(c"setBytes:length:atIndex:"),args,680,0)
+        Mac.grid(encoder,Mac.sel(c"dispatchThreads:threadsPerThreadgroup:"),Grid { x:outW,y:outH,z:1 },Grid { x:16,y:16,z:1 })
+    } else if rects == 0 || get(rects,c"count") == 0 || dispW<=0.0 || dispH<=0.0 {
+        args[82] = 0
+        args[84] = 0
+        Mac.params(encoder,Mac.sel(c"setBytes:length:atIndex:"),args,680,0)
+        Mac.grid(encoder,Mac.sel(c"dispatchThreads:threadsPerThreadgroup:"),Grid { x:outW,y:outH,z:1 },Grid { x:16,y:16,z:1 })
+    } else {
+        args[84] = 0
+        let sx = outW.to_f64()/dispW
+        let sy = outH.to_f64()/dispH
+        for r in 0..get(rects,c"count") {
+            let row = send(rects,c"objectAtIndex:",r)
+            let rx = get(send(row,c"objectAtIndex:",0),c"unsignedLongLongValue").to_f64()*sx
+            let ry = get(send(row,c"objectAtIndex:",1),c"unsignedLongLongValue").to_f64()*sy
+            let rw = get(send(row,c"objectAtIndex:",2),c"unsignedLongLongValue").to_f64()*sx
+            let rh = get(send(row,c"objectAtIndex:",3),c"unsignedLongLongValue").to_f64()*sy
+            let x0 = if rx>2.0 { (rx-2.0).to_u64() } else { 0u64 }
+            let y0 = if ry>2.0 { (ry-2.0).to_u64() } else { 0u64 }
+            let x1 = std.num.min(outW,(rx+rw+2.5).to_u64())
+            let y1 = std.num.min(outH,(ry+rh+2.5).to_u64())
+            if x1<=x0 || y1<=y0 { continue }
+            args[82] = x0+y0*0x100000000
+            Mac.params(encoder,Mac.sel(c"setBytes:length:atIndex:"),args,680,0)
+            Mac.grid(encoder,Mac.sel(c"dispatchThreads:threadsPerThreadgroup:"),Grid { x:x1-x0,y:y1-y0,z:1 },Grid { x:16,y:16,z:1 })
+        }
+    }
     let _ = get(encoder,c"endEncoding")
+}
+priv fn drawSceneRegions(reel:u64,output:u64,fit:u64,time:u64,rects:u64,dispW:f64,dispH:f64) -> u64 needs { Mac } {
+    let cmd = get(field(graphics(),c"commands"),c"commandBuffer")
+    encodeScene(cmd,reel,output,fit,time,rects,dispW,dispH,0,0,0,0)
     cmd
+}
+priv fn drawScene(reel:u64,output:u64,fit:u64,time:u64) -> u64 needs { Mac } {
+    drawSceneRegions(reel,output,fit,time,0,0.0,0.0)
 }
 priv fn checkScene(path:u64) -> i32 needs { Mac } {
     let reel = prepareScene(path)
@@ -450,16 +507,23 @@ priv fn mountScene(show:u64,path:u64) needs { Mac } {
         return
     }
     let layers = array()
-    for root in [field(show,c"screen"),field(show,c"shared")] {
+    for i in 0..2 {
         let layer = get(Mac.cls(c"CAMetalLayer"),c"layer")
         let _ = send(layer,c"setDevice:",field(graphics(),c"device"))
         let _ = send(layer,c"setFramebufferOnly:",0)
         let _ = send(layer,c"setPixelFormat:",80)
-        let _ = send(root,c"setSublayers:",send(Mac.cls(c"NSArray"),c"arrayWithObject:",layer))
+        let _ = send(layer,c"setOpaque:",1)
+        let _ = send(layer,c"setMaximumDrawableCount:",2)
+        if i == 0 {
+            let _ = send(field(show,c"screen"),c"setSublayers:",send(Mac.cls(c"NSArray"),c"arrayWithObject:",layer))
+        } else {
+            promoteSharedLayer(show,layer)
+        }
         let _ = send(layers,c"addObject:",layer)
     }
     put(show,ns(c"fresh"),layers)
     put(show,ns(c"scene"),reel)
+    put(show,ns(c"fullFrames"),num(2))
 }
 priv fn refreshScenes(force:bool) needs { Mac } {
     let shows = get(field(state(),c"BPShows"),c"allValues")
@@ -469,6 +533,14 @@ priv fn refreshScenes(force:bool) needs { Mac } {
         let show = send(shows,c"objectAtIndex:",i)
         let reel = field(show,c"scene")
         if reel == 0 { continue }
+        let showScreen = get(field(show,c"showScreen"),c"boolValue")%256 != 0
+        let needContext = get(field(show,c"needContext"),c"boolValue")%256 != 0
+        let veilScenes = field(show,c"veilScenes")
+        let hasStrips = veilScenes != 0 && get(veilScenes,c"count")>0
+        if !showScreen && !needContext && !hasStrips {
+            clear(reel,c"last")
+            continue
+        }
         let paused = get(field(show,c"paused"),c"boolValue")%256 != 0
         let last = field(reel,c"last")
         let elapsed = Mac.scalar(field(reel,c"elapsed"),Mac.sel(c"doubleValue"))
@@ -482,16 +554,46 @@ priv fn refreshScenes(force:bool) needs { Mac } {
             if field(reel,c"animated") != 0 || (field(reel,c"composite") == 0 && get(field(reel,c"maps"),c"count") != 0) { active = true } else if !force { continue }
         }
         let pair = field(show,c"fresh")
-        let screen = get(get(pair,c"firstObject"),c"nextDrawable")
-        let shared = get(get(pair,c"lastObject"),c"nextDrawable")
-        if screen == 0 || shared == 0 { active = true; continue }
-        let output = get(screen,c"texture")
-        let cmd = drawScene(reel,output,field(show,c"fit"),(elapsed*1000.0).to_u64())
-        let blit = get(cmd,c"blitCommandEncoder")
-        let _ = Mac.pair(blit,Mac.sel(c"copyFromTexture:toTexture:"),output,get(shared,c"texture"))
-        let _ = get(blit,c"endEncoding")
-        let _ = send(cmd,c"presentDrawable:",screen)
-        let _ = send(cmd,c"presentDrawable:",shared)
+        let screen = if showScreen { get(get(pair,c"firstObject"),c"nextDrawable") } else { 0u64 }
+        let shared = if needContext { get(get(pair,c"lastObject"),c"nextDrawable") } else { 0u64 }
+        if (showScreen && screen == 0) || (needContext && shared == 0) { active = true; continue }
+        let stripDrawables = array()
+        if hasStrips {
+            let missing = for k in 0..get(veilScenes,c"count") {
+                let d = get(field(send(veilScenes,c"objectAtIndex:",k),c"layer"),c"nextDrawable")
+                if d == 0 { break true }
+                let _ = send(stripDrawables,c"addObject:",d)
+            } else { false }
+            if missing { active = true; continue }
+        }
+        let fullLeft = count(show,c"fullFrames")
+        let useRects = if force || fullLeft>0 { 0u64 } else { field(show,c"rects") }
+        if fullLeft>0 { put(show,ns(c"fullFrames"),num(fullLeft-1)) }
+        let dispW = Mac.scalar(field(show,c"dispW"),Mac.sel(c"doubleValue"))
+        let dispH = Mac.scalar(field(show,c"dispH"),Mac.sel(c"doubleValue"))
+        let ms = (elapsed*1000.0).to_u64()
+        let fit = field(show,c"fit")
+        let cmd = get(field(graphics(),c"commands"),c"commandBuffer")
+        let primary = if screen != 0 { screen } else { shared }
+        if primary != 0 {
+            let output = get(primary,c"texture")
+            encodeScene(cmd,reel,output,fit,ms,useRects,dispW,dispH,0,0,0,0)
+            if screen != 0 && shared != 0 {
+                let blit = get(cmd,c"blitCommandEncoder")
+                let _ = Mac.pair(blit,Mac.sel(c"copyFromTexture:toTexture:"),output,get(shared,c"texture"))
+                let _ = get(blit,c"endEncoding")
+            }
+        }
+        if hasStrips {
+            for k in 0..get(veilScenes,c"count") {
+                let strip = send(veilScenes,c"objectAtIndex:",k)
+                let d = send(stripDrawables,c"objectAtIndex:",k)
+                encodeScene(cmd,reel,get(d,c"texture"),fit,ms,0,0.0,0.0,count(strip,c"ox"),count(strip,c"oy"),count(strip,c"fw"),count(strip,c"fh"))
+                let _ = send(cmd,c"presentDrawable:",d)
+            }
+        }
+        if screen != 0 { let _ = send(cmd,c"presentDrawable:",screen) }
+        if shared != 0 { let _ = send(cmd,c"presentDrawable:",shared) }
         let _ = get(cmd,c"commit")
     }
     if active && !flag(c"BPFramePending") {
@@ -507,4 +609,17 @@ pub fn sceneFrame(_sender:u64,_action:u64,_note:u64) {
         refreshScenes(false)
         Mac.drain(pool)
     }
+}
+
+test "scene target size caps Retina drawables to source resolution without dropping below 1x" {
+    let hd = sceneTargetSize(1800.0,1169.0,2.0,1920,1080,0)
+    assert hd.x == 1800.0 && hd.y == 1169.0
+    let qhd = sceneTargetSize(1800.0,1169.0,2.0,2560,1440,0)
+    assert qhd.x == 2217.0 && qhd.y == 1440.0
+    let uhd = sceneTargetSize(1800.0,1169.0,2.0,3840,2160,0)
+    assert uhd.x == 3326.0 && uhd.y == 2160.0
+    let k5 = sceneTargetSize(1800.0,1169.0,2.0,5120,2880,0)
+    assert k5.x == 3600.0 && k5.y == 2338.0
+    let nonRetina = sceneTargetSize(1920.0,1080.0,1.0,1280,720,0)
+    assert nonRetina.x == 1920.0 && nonRetina.y == 1080.0
 }

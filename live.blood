@@ -84,21 +84,20 @@ test "capture bounds cover disjoint pieces on a display left of the primary" {
     assert zone.x == -320.0 && zone.y == 60.0 && zone.w == 190.0 && zone.h == 130.0
 }
 
-priv fn placeLive(screen:u64,area:Box,backdrop:[Source],holder:u64,shown:u64,settled:bool) needs { Mac } {
-    let layers = array()
-    for n in 0..backdrop.len() {
-        let pos = backdrop.len()-1-n
-        let back = backdrop[pos].back
+priv fn prepareLive(screen:u64,backdrop:[Source],shown:u64,settled:bool) needs { Mac } {
+    for src in backdrop {
+        let back = src.back
         let key = num(liveKey(screen,back.id))
         let entry = send(streams(),c"objectForKey:",key)
         if entry == 0 {
             entry = dict()
-            put(entry,ns(c"layer"),plainLayer())
+            put(entry,ns(c"slots"),dict())
+            put(entry,ns(c"active"),array())
             put(streams(),key,entry)
         }
-        let zone = captureBounds(backdrop[pos].clips)
+        let _ = get(field(entry,c"active"),c"removeAllObjects")
+        let zone = captureBounds(src.clips)
         if !settled && field(entry,c"stream") != 0 {
-            zone = Box { x:back.rect.x+count(entry,c"left").to_f64(),y:back.rect.y+count(entry,c"top").to_f64(),w:count(entry,c"width").to_f64(),h:count(entry,c"height").to_f64() }
         } else {
             put(entry,ns(c"left"),num((zone.x-back.rect.x).to_u64()))
             put(entry,ns(c"top"),num((zone.y-back.rect.y).to_u64()))
@@ -106,10 +105,44 @@ priv fn placeLive(screen:u64,area:Box,backdrop:[Source],holder:u64,shown:u64,set
             put(entry,ns(c"height"),num(zone.h.to_u64()))
         }
         put(shown,key,entry)
-        let layer = field(entry,c"layer")
-        let _ = Mac.rect(layer,Mac.sel(c"setFrame:"),inside(zone,area))
-        clipLayer(layer,backdrop[pos].clips,zone)
-        value(layer,c"opacity",decimal(back.alpha))
+    }
+}
+
+priv fn placeLivePanel(screen:u64,slot:u64,area:Box,backdrop:[Source],holder:u64) needs { Mac } {
+    let layers = array()
+    for n in 0..backdrop.len() {
+        let pos = backdrop.len()-1-n
+        let src = backdrop[pos]
+        let subClips = Vec.new<Tint>()
+        for clip in src.clips {
+            let hit = intersect(clip.rect,area)
+            if hit.w>1.0 && hit.h>1.0 { subClips.push(Tint { rect:hit,level:1.0 }) }
+        }
+        if subClips.is_empty() { continue }
+        let key = num(liveKey(screen,src.back.id))
+        let entry = send(streams(),c"objectForKey:",key)
+        if entry == 0 { continue }
+        let zone = Box { x:src.back.rect.x+count(entry,c"left").to_f64(),y:src.back.rect.y+count(entry,c"top").to_f64(),w:count(entry,c"width").to_f64(),h:count(entry,c"height").to_f64() }
+        let subZone = captureBounds(subClips)
+        let slots = field(entry,c"slots")
+        let slotKey = num(slot)
+        let layer = send(slots,c"objectForKey:",slotKey)
+        if layer == 0 {
+            layer = plainLayer()
+            put(slots,slotKey,layer)
+        }
+        setLayerFrame(layer,inside(subZone,area))
+        setContentsRect(layer,cropUnit(subZone,zone))
+        clipLayer(layer,subClips,subZone)
+        setLayerOpacity(layer,src.back.alpha)
+        if get(layer,c"contents") == 0 {
+            let sample = field(entry,c"heard")
+            if sample != 0 {
+                let pixels = Mac.pixels(sample)
+                if pixels != 0 { let _ = send(layer,c"setContents:",Mac.surface(pixels)) }
+            }
+        }
+        let _ = send(field(entry,c"active"),c"addObject:",layer)
         let _ = send(layers,c"addObject:",layer)
     }
     if send(layers,c"isEqualToArray:",get(holder,c"sublayers")) == 0 { let _ = send(holder,c"setSublayers:",layers) }
@@ -167,7 +200,8 @@ priv fn begin(entry:u64,id:u64,screen:u64) needs { Mac } {
         if silent { put(entry,ns(c"tries"),num(count(entry,c"tries")+1)) }
     }
     if resized {
-        let _ = send(field(entry,c"layer"),c"setContents:",0)
+        let all = get(field(entry,c"slots"),c"allValues")
+        for i in 0..get(all,c"count") { let _ = send(send(all,c"objectAtIndex:",i),c"setContents:",0) }
         clear(entry,c"heard")
         clear(entry,c"tries")
     }
@@ -180,8 +214,8 @@ priv fn begin(entry:u64,id:u64,screen:u64) needs { Mac } {
     if filter == 0 { return }
     let config = captureConfig(w,h,screen)
     let _ = Mac.rect(config,Mac.sel(c"setSourceRect:"),Box { x:left.to_f64(),y:top.to_f64(),w:w.to_f64(),h:h.to_f64() })
-    let _ = Mac.interval(config,Mac.sel(c"setMinimumFrameInterval:"),Moment { value:0,scale:1,flags:1,epoch:0 })
-    let _ = send(config,c"setQueueDepth:",3)
+    let _ = Mac.interval(config,Mac.sel(c"setMinimumFrameInterval:"),Moment { value:1,scale:30,flags:1,epoch:0 })
+    let _ = send(config,c"setQueueDepth:",2)
     let stream = Mac.auto(Mac.triple(get(Mac.cls(c"SCStream"),c"alloc"),Mac.sel(c"initWithFilter:configuration:delegate:"),filter,config,app()))
     if !Mac.output(stream,Mac.sel(c"addStreamOutput:type:sampleHandlerQueue:error:"),app(),0,Mac.symbol(-2,c"_dispatch_main_q"),0) { return }
     clear(entry,c"heard")
@@ -207,6 +241,17 @@ priv fn captureConfig(w:u64,h:u64,screen:u64) -> u64 needs { Mac } {
     let _ = send(config,c"setShowsCursor:",0)
     let _ = send(config,c"setIgnoreShadowsSingleWindow:",1)
     config
+}
+priv fn pictureAll(entry:u64,pixels:u64) needs { Mac } {
+    let active = field(entry,c"active")
+    let total = get(active,c"count")
+    if total == 0 { return }
+    let surf = Mac.surface(pixels)
+    let transaction = Mac.cls(c"CATransaction")
+    let _ = get(transaction,c"begin")
+    let _ = send(transaction,c"setDisableActions:",1)
+    for i in 0..total { let _ = send(send(active,c"objectAtIndex:",i),c"setContents:",surf) }
+    let _ = get(transaction,c"commit")
 }
 priv fn picture(layer:u64,pixels:u64) needs { Mac } {
     let transaction = Mac.cls(c"CATransaction")
@@ -328,24 +373,24 @@ priv fn owner(stream:u64) -> u64 needs { Mac } {
 }
 
 priv fn stillness(before:u64,moved:bool) -> u64 {
-    if before == 60 && moved { 61 } else if moved { 0 } else if before>=60 { before } else { before+1 }
+    if before == 15 && moved { 16 } else if moved { 0 } else if before>=15 { before } else { before+1 }
 }
-priv fn paceFor(still:u64) -> i32 { if still>=60 { 12 } else { 0 } }
-test "a still background slows after sixty idle callbacks, ignores the echo of slowing and wakes on the next frame" {
+priv fn paceFor(still:u64) -> i32 { if still>=15 { 4 } else { 30 } }
+test "a still background slows after fifteen idle callbacks, ignores the echo of slowing and wakes on the next frame" {
     let still = 0u64
-    for _ in 0u64..59 { still = stillness(still,false) }
-    assert paceFor(still) == 0
+    for _ in 0u64..14 { still = stillness(still,false) }
+    assert paceFor(still) == 30
     still = stillness(still,false)
-    assert paceFor(still) == 12
-    assert paceFor(stillness(still,false)) == 12
+    assert paceFor(still) == 4
+    assert paceFor(stillness(still,false)) == 4
     still = stillness(still,true)
-    assert paceFor(still) == 12
+    assert paceFor(still) == 4
     still = stillness(stillness(still,false),true)
-    assert still == 0 && paceFor(still) == 0
+    assert still == 0 && paceFor(still) == 30
 }
 priv fn pace(entry:u64,stream:u64,still:u64) needs { Mac } {
     let config = field(entry,c"config")
-    let _ = Mac.interval(config,Mac.sel(c"setMinimumFrameInterval:"),Moment { value:if still>=60 { 1 } else { 0 },scale:if still>=60 { paceFor(still) } else { 1 },flags:1,epoch:0 })
+    let _ = Mac.interval(config,Mac.sel(c"setMinimumFrameInterval:"),Moment { value:1,scale:paceFor(still),flags:1,epoch:0 })
     let _ = Mac.pair(stream,Mac.sel(c"updateConfiguration:completionHandler:"),config,0)
 }
 
@@ -364,7 +409,7 @@ pub fn frameArrived(_sender:u64,_action:u64,stream:u64,sample:u64,_kind:u64) {
             if paceFor(after) != paceFor(before) { pace(entry,stream,after) }
         }
         if pixels == 0 { return }
-        picture(field(entry,c"layer"),pixels)
+        pictureAll(entry,pixels)
         put(entry,ns(c"frames"),num(count(entry,c"frames")+1))
         put(entry,ns(c"heard"),sample)
         clear(entry,c"tries")

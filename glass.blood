@@ -17,12 +17,16 @@ priv fn panels() -> u64 needs { Mac } { send(state(),c"objectForKey:",ns(c"BPPan
 priv fn hideVeil(panel:u64) needs { Mac } {
     if get(panel,c"isVisible") != 0 {
         let _ = send(panel,c"orderOut:",0)
-        let _ = send(veilLayer(panel,1),c"setSublayers:",0)
-        hostLive(veilLayer(panel,0),0)
+        let _ = send(get(get(panel,c"contentView"),c"layer"),c"setMask:",0)
+        let _ = send(veilLayer(panel,2),c"setSublayers:",0)
+        let host = veilLayer(panel,1)
+        if get(host,c"contextId")%0x100000000 != 0 { let _ = send(host,c"setContextId:",0) }
+        if get(host,c"isHidden")%256 == 0 { let _ = send(host,c"setHidden:",1) }
     }
 }
 priv fn hideVeils() needs { Mac } {
     haltLive()
+    syncPlayerVeils(dict(),false)
     let list = panels()
     for i in 0..get(list,c"count") { hideVeil(send(list,c"objectAtIndex:",i)) }
 }
@@ -54,6 +58,9 @@ priv fn veil(slot:u64) -> u64 needs { Mac } {
         let base = plainLayer()
         let _ = send(base,c"setContentsGravity:",ns(c"resizeAspectFill"))
         let _ = send(layer,c"addSublayer:",base)
+        let host = get(Mac.cls(c"CALayerHost"),c"layer")
+        let _ = send(host,c"setHidden:",1)
+        let _ = send(layer,c"addSublayer:",host)
         let _ = send(layer,c"addSublayer:",plainLayer())
         let _ = send(list,c"addObject:",panel)
         Mac.release(panel)
@@ -80,6 +87,43 @@ priv fn strongest(levels:[f64]) -> f64 {
     for v in levels { top = std.num.max(top,v) }
     top
 }
+priv fn setLayerPosition(layer:u64,pos:Point) needs { Mac } {
+    let prior = Mac.position(layer,Mac.sel(c"position"))
+    if prior.x != pos.x || prior.y != pos.y {
+        let _ = Mac.sized(layer,Mac.sel(c"setPosition:"),pos)
+    }
+}
+priv fn setLayerFrame(layer:u64,frame:Box) needs { Mac } {
+    let prior = Mac.frame(layer,Mac.sel(c"frame"))
+    if prior.x != frame.x || prior.y != frame.y || prior.w != frame.w || prior.h != frame.h {
+        let _ = Mac.rect(layer,Mac.sel(c"setFrame:"),frame)
+    }
+}
+priv fn setContentsRect(layer:u64,rect:Box) needs { Mac } {
+    let prior = Mac.frame(layer,Mac.sel(c"contentsRect"))
+    if std.f64.abs(prior.x-rect.x)>0.000001 || std.f64.abs(prior.y-rect.y)>0.000001 || std.f64.abs(prior.w-rect.w)>0.000001 || std.f64.abs(prior.h-rect.h)>0.000001 {
+        let _ = Mac.rect(layer,Mac.sel(c"setContentsRect:"),rect)
+    }
+}
+priv fn setLayerOpacity(layer:u64,level:f64) needs { Mac } {
+    if std.f64.abs(Mac.scalar(send(layer,c"valueForKey:",ns(c"opacity")),Mac.sel(c"doubleValue"))-level)>0.000001 {
+        value(layer,c"opacity",decimal(level))
+    }
+}
+priv fn setPanelAlpha(panel:u64,alpha:f64) needs { Mac } {
+    if std.f64.abs(Mac.scalar(panel,Mac.sel(c"alphaValue"))-alpha)>0.000001 {
+        let _ = Mac.real(panel,Mac.sel(c"setAlphaValue:"),alpha)
+    }
+}
+priv fn cropUnit(sub:Box,whole:Box) -> Box {
+    if whole.w<=0.0 || whole.h<=0.0 { return Box { x:0.0,y:0.0,w:1.0,h:1.0 } }
+    Box {
+        x:std.num.clamp((sub.x-whole.x)/whole.w,0.0,1.0),
+        y:std.num.clamp((whole.y+whole.h-sub.y-sub.h)/whole.h,0.0,1.0),
+        w:std.num.clamp(sub.w/whole.w,0.0,1.0),
+        h:std.num.clamp(sub.h/whole.h,0.0,1.0)
+    }
+}
 priv fn clipLayer(layer:u64,parts:[Tint],area:Box) needs { Mac } {
     let mask = get(layer,c"mask")
     if parts.len() == 1 && parts[0].level == 1.0 && parts[0].rect.x == area.x && parts[0].rect.y == area.y && parts[0].rect.w == area.w && parts[0].rect.h == area.h {
@@ -91,14 +135,10 @@ priv fn clipLayer(layer:u64,parts:[Tint],area:Box) needs { Mac } {
     let size = get(old,c"count")
     for i in 0..parts.len() {
         let part = if i<size { send(old,c"objectAtIndex:",i) } else { plainLayer() }
-        let frame = inside(parts[i].rect,area)
-        let prior = Mac.frame(part,Mac.sel(c"frame"))
-        if prior.x != frame.x || prior.y != frame.y || prior.w != frame.w || prior.h != frame.h {
-            let _ = Mac.rect(part,Mac.sel(c"setFrame:"),frame)
-        }
+        setLayerFrame(part,inside(parts[i].rect,area))
         if i>=size { let _ = send(part,c"setBackgroundColor:",gray(0.0,1.0)); let _ = send(mask,c"addSublayer:",part) }
         if i>=size && parts[i].level == 1.0 { continue }
-        if std.f64.abs(Mac.scalar(send(part,c"valueForKey:",ns(c"opacity")),Mac.sel(c"doubleValue"))-parts[i].level)>0.000001 { value(part,c"opacity",decimal(parts[i].level)) }
+        setLayerOpacity(part,parts[i].level)
     }
     for _ in parts.len()..size { let _ = get(get(get(mask,c"sublayers"),c"lastObject"),c"removeFromSuperlayer") }
     if get(layer,c"mask") == 0 { let _ = send(layer,c"setMask:",mask) }
@@ -114,6 +154,33 @@ priv struct Seen { id:u64, kind:Kind, rect:Box }
 @derive(Copy)
 priv struct Back { id:u64, rect:Box, alpha:f64, opaque:bool }
 priv struct Sheet { exposed:Vec<Pane>, placed:bool }
+
+priv fn veilPlaced(scene:[Seen],rect:Box,veil:u64) -> bool {
+    let under = false
+    let blocked = false
+    for e in scene {
+        if e.kind is .Veil {
+            if e.id == veil { return under && !blocked }
+            continue
+        }
+        if e.kind is .Front { under = true; continue }
+        if under && e.kind is .Tile && overlaps(e.rect,rect) { blocked = true }
+    }
+    false
+}
+priv fn anyVeilPlaced(scene:[Seen],rect:Box) -> bool {
+    let under = false
+    let blocked = false
+    for e in scene {
+        if e.kind is .Veil {
+            if under && !blocked && overlaps(e.rect,rect) { return true }
+            continue
+        }
+        if e.kind is .Front { under = true; continue }
+        if under && e.kind is .Tile && overlaps(e.rect,rect) { blocked = true }
+    }
+    false
+}
 
 priv fn sheet(scene:[Seen],area:Box,veil:u64) -> Sheet {
     let result = Sheet { exposed:[],placed:false }
@@ -148,8 +215,17 @@ priv fn sheet(scene:[Seen],area:Box,veil:u64) -> Sheet {
     result
 }
 
+@derive(Copy)
+priv struct TileOwner { pid:u64, rect:Box }
+priv fn sameCompanion(pid:u64,rect:Box,tiles:[TileOwner]) -> bool {
+    for t in tiles {
+        if t.pid == pid && std.f64.abs(t.rect.x-rect.x)<=4.0 && std.f64.abs(t.rect.y-rect.y)<=4.0 && std.f64.abs(t.rect.w-rect.w)<=4.0 && std.f64.abs(t.rect.h-rect.h)<=4.0 { return true }
+    }
+    false
+}
 priv fn look(d:Desktop,z:u64,mut backdrop:Vec<Back>) -> Vec<Seen> needs { Mac } {
     let scene = Vec.new<Seen>()
+    let tiles = Vec.new<TileOwner>()
     let player = playerPid()
     let hosted = Vec.new<Box>()
     for s in 0..d.screens.len() { if contextFor(d.homes[s].key) != 0 { hosted.push(d.screens[s]) } }
@@ -161,17 +237,22 @@ priv fn look(d:Desktop,z:u64,mut backdrop:Vec<Back>) -> Vec<Seen> needs { Mac } 
         let layer = Mac.pid(send(entry,c"objectForKey:",ns(c"kCGWindowLayer")),Mac.sel(c"intValue"))
         if layer>0 { continue }
         let id = get(send(entry,c"objectForKey:",ns(c"kCGWindowNumber")),c"unsignedLongLongValue")
-        let mine = get(send(entry,c"objectForKey:",ns(c"kCGWindowOwnerPID")),c"intValue") == own || (player != 0 && get(send(entry,c"objectForKey:",ns(c"kCGWindowOwnerPID")),c"unsignedLongLongValue") == player)
+        let ownerPid = get(send(entry,c"objectForKey:",ns(c"kCGWindowOwnerPID")),c"unsignedLongLongValue")
+        let mine = ownerPid == own || (player != 0 && ownerPid == player)
         let i = index(d,id)
         let tile = i<d.windows.len() && !d.windows[i].floating && field(send(field(state(),c"BPAlpha"),c"objectForKey:",num(id)),c"applied") == 0
         let b = Box { x:0.0,y:0.0,w:0.0,h:0.0 }
         if !Mac.dictionaryRect(send(entry,c"objectForKey:",ns(c"kCGWindowBounds")),mut b) { continue }
-        if tile && id != d.front { beneath = true }
+        if tile && id != d.front {
+            beneath = true
+            tiles.push(TileOwner { pid:ownerPid,rect:b })
+        }
         let under = false
         if layer<= -2147483604 { for area in hosted { if overlaps(b,area) { under = true } } }
         if under { continue }
         let system = send(send(entry,c"objectForKey:",ns(c"kCGWindowOwnerName")),c"isEqualToString:",ns(c"Window Server")) != 0
-        if (layer<0 || beneath) && !mine && !system && id != d.front && b.w>1.0 && b.h>1.0 && parkedAt(d,id) == d.parked.len() {
+        let companion = i == d.windows.len() && layer == 0 && sameCompanion(ownerPid,b,tiles)
+        if (layer<0 || beneath) && !mine && !system && !companion && id != d.front && b.w>1.0 && b.h>1.0 && parkedAt(d,id) == d.parked.len() {
             let alpha = if i<d.windows.len() && !d.windows[i].floating { 1.0-dimness(d.windows[i].opacity,standard) } else { 1.0 }
             backdrop.push(Back { id:id,rect:b,alpha:alpha,opaque:layer == 0 && alpha == 1.0 })
         }
@@ -179,6 +260,41 @@ priv fn look(d:Desktop,z:u64,mut backdrop:Vec<Back>) -> Vec<Seen> needs { Mac } 
         scene.push(Seen { id:id,kind:if mine { .Veil } else if id == d.front { .Front } else if tile { .Tile } else { .Other },rect:b })
     }
     scene
+}
+
+priv fn showPanel(d:Desktop,scene:[Seen],displays:u64,height:f64,s:u64,slot:u64,area:Box,parts:[Tint],depth:f64,sources:[Source],live:bool) needs { Mac } {
+    let panel = veil(slot)
+    let frame = Box { x:area.x,y:height-area.y-area.h,w:area.w,h:area.h }
+    let now = Mac.frame(panel,Mac.sel(c"frame"))
+    let base = veilLayer(panel,0)
+    let host = veilLayer(panel,1)
+    let holder = veilLayer(panel,2)
+    if now.x != frame.x || now.y != frame.y || now.w != frame.w || now.h != frame.h {
+        Mac.windowFrame(panel,Mac.sel(c"setFrame:display:"),frame,true)
+    }
+    let screen = send(displays,c"objectAtIndex:",s)
+    let full = Mac.frame(screen,Mac.sel(c"frame"))
+    let ctx = contextFor(d.homes[s].key)
+    if ctx != 0 {
+        if get(base,c"isHidden")%256 == 0 { let _ = send(base,c"setHidden:",1) }
+        if get(base,c"contents") != 0 { let _ = send(base,c"setContents:",0) }
+        if get(host,c"contextId")%0x100000000 != ctx { let _ = send(host,c"setContextId:",ctx) }
+        setLayerPosition(host,Point { x:full.x-frame.x,y:full.y-frame.y })
+        if get(host,c"isHidden")%256 != 0 { let _ = send(host,c"setHidden:",0) }
+    } else {
+        if get(host,c"isHidden")%256 == 0 { let _ = send(host,c"setHidden:",1) }
+        if get(host,c"contextId")%0x100000000 != 0 { let _ = send(host,c"setContextId:",0) }
+        setLayerFrame(base,Box { x:full.x-frame.x,y:full.y-frame.y,w:full.w,h:full.h })
+        let wp = wallpaper(screen)
+        if get(base,c"contents") != wp { let _ = send(base,c"setContents:",wp) }
+        if get(base,c"isHidden")%256 != 0 { let _ = send(base,c"setHidden:",0) }
+    }
+    clipLayer(get(get(panel,c"contentView"),c"layer"),parts,area)
+    if live { placeLivePanel(s,slot,area,sources,holder) } else if get(get(holder,c"sublayers"),c"count") != 0 { let _ = send(holder,c"setSublayers:",0) }
+    setPanelAlpha(panel,depth)
+    if !veilPlaced(scene,area,get(panel,c"windowNumber")) || get(panel,c"isVisible") == 0 {
+        let _ = Mac.pair(panel,Mac.sel(c"orderWindow:relativeTo:"),0xffffffffffffffff,d.front)
+    }
 }
 
 priv fn glass(d:Desktop,z:u64,settled:bool) needs { Mac } {
@@ -189,46 +305,69 @@ priv fn glass(d:Desktop,z:u64,settled:bool) needs { Mac } {
     let height = Mac.frame(get(displays,c"firstObject"),Mac.sel(c"frame")).h
     let backdrop = Vec.new<Back>()
     let scene = look(d,z,mut backdrop)
-    if settled { watchDesktop(d,scene,!off) }
+    watchDesktop(d,scene,!off,settled)
     if off { hideVeils(); return }
     let standard = preference(105)
     let live = flag(c"BPLive")
     let shown = dict()
+    let playerVeils = dict()
+    let forceOrder = false
+    let used = 0u64
     let transaction = Mac.cls(c"CATransaction")
     let _ = get(transaction,c"begin")
     let _ = send(transaction,c"setDisableActions:",1)
     for s in 0..d.screens.len() {
-        let panel = veil(s)
-        let plan = sheet(scene,d.screens[s],get(panel,c"windowNumber"))
+        let plan = sheet(scene,d.screens[s],0)
+        let panes = Vec.new<Pane>()
         let levels = Vec.new<f64>()
-        for pane in plan.exposed { levels.push(dimness(d.windows[index(d,pane.id)].opacity,standard)) }
-        let depth = strongest(levels)
-        if depth == 0.0 { hideVeil(panel); continue }
-        let parts = tints(plan.exposed,levels)
-        let area = if settled { captureBounds(parts) } else { d.screens[s] }
-        let frame = Box { x:area.x,y:height-area.y-area.h,w:area.w,h:area.h }
-        let now = Mac.frame(panel,Mac.sel(c"frame"))
-        let base = veilLayer(panel,0)
-        let holder = veilLayer(panel,1)
-        if now.x != frame.x || now.y != frame.y || now.w != frame.w || now.h != frame.h {
-            Mac.windowFrame(panel,Mac.sel(c"setFrame:display:"),frame,true)
-            let _ = send(base,c"setContents:",0)
+        for pane in plan.exposed {
+            let level = dimness(d.windows[index(d,pane.id)].opacity,standard)
+            if level>0.0 {
+                panes.push(pane)
+                levels.push(level)
+            }
         }
-        if get(base,c"contents") == 0 || (settled && !live) {
-            let screen = send(displays,c"objectAtIndex:",s)
-            let full = Mac.frame(screen,Mac.sel(c"frame"))
-            let _ = Mac.rect(base,Mac.sel(c"setFrame:"),Box { x:full.x-frame.x,y:full.y-frame.y,w:full.w,h:full.h })
-            let _ = send(base,c"setContents:",wallpaper(screen))
+        if panes.is_empty() { continue }
+        let sources = if live { stackBehind(backdrop,panes,levels) } else { Vec.new<Source>() }
+        let ctx = contextFor(d.homes[s].key)
+        if settled && ctx != 0 && sources.is_empty() && panes.len()<=8 {
+            let specs = array()
+            for k in 0..panes.len() {
+                let area = panes[k].rect
+                let frame = Box { x:area.x,y:height-area.y-area.h,w:area.w,h:area.h }
+                let spec = dict()
+                put(spec,ns(c"x"),decimal(frame.x))
+                put(spec,ns(c"y"),decimal(frame.y))
+                put(spec,ns(c"w"),decimal(frame.w))
+                put(spec,ns(c"h"),decimal(frame.h))
+                put(spec,ns(c"alpha"),num((levels[k]*10000.0+0.5).to_u64()))
+                put(spec,ns(c"below"),num(d.front))
+                let _ = send(specs,c"addObject:",spec)
+                if !anyVeilPlaced(scene,area) { forceOrder = true }
+            }
+            put(playerVeils,words(d.homes[s].key),specs)
+            continue
         }
-        hostLive(base,contextFor(d.homes[s].key))
-        clipLayer(get(get(panel,c"contentView"),c"layer"),parts,area)
-        if live { placeLive(s,area,stackBehind(backdrop,plan.exposed,levels),holder,shown,settled) } else if get(get(holder,c"sublayers"),c"count") != 0 { let _ = send(holder,c"setSublayers:",0) }
-        let _ = Mac.real(panel,Mac.sel(c"setAlphaValue:"),depth)
-        if !plan.placed || get(panel,c"isVisible") == 0 {
-            let _ = Mac.pair(panel,Mac.sel(c"orderWindow:relativeTo:"),0xffffffffffffffff,d.front)
+        if live { prepareLive(s,sources,shown,settled) }
+        if settled && ctx == 0 && panes.len()<=8 {
+            for k in 0..panes.len() {
+                let area = panes[k].rect
+                let single = [Tint { rect:area,level:1.0 }]
+                showPanel(d,scene,displays,height,s,used,area,single,levels[k],sources,live)
+                used += 1
+            }
+        } else {
+            let depth = strongest(levels)
+            let parts = tints(panes,levels)
+            let area = if settled { captureBounds(parts) } else { d.screens[s] }
+            showPanel(d,scene,displays,height,s,used,area,parts,depth,sources,live)
+            used += 1
         }
     }
+    let list = panels()
+    for i in used..get(list,c"count") { hideVeil(send(list,c"objectAtIndex:",i)) }
     let _ = get(transaction,c"commit")
+    syncPlayerVeils(playerVeils,forceOrder)
     followLive(shown,settled)
 }
 test "the sheet dims tiles below the focused window and leaves others clear" {
@@ -273,4 +412,29 @@ test "settled 75 percent column leaves matching visible strips" {
     assert pieces.len() == 2
     assert pieces[0].x == 0.0 && pieces[0].w == 189.0
     assert pieces[1].x == 1323.0 && pieces[1].w == 189.0
+}
+
+test "split veil placement checks z order per strip and crop unit maps top-down to bottom-left" {
+    let front = Seen { id:1,kind:.Front,rect:Box { x:225.0,y:39.0,w:1350.0,h:1130.0 } }
+    let left = Seen { id:2,kind:.Tile,rect:Box { x:0.0,y:39.0,w:225.0,h:1130.0 } }
+    let right = Seen { id:3,kind:.Tile,rect:Box { x:1575.0,y:39.0,w:225.0,h:1130.0 } }
+    let v1 = Seen { id:10,kind:.Veil,rect:left.rect }
+    let v2 = Seen { id:11,kind:.Veil,rect:right.rect }
+    assert veilPlaced([front,v1,v2,left,right],left.rect,10)
+    assert veilPlaced([front,v1,v2,left,right],right.rect,11)
+    assert veilPlaced([front,v1,left,v2,right],right.rect,11)
+    assert !veilPlaced([front,left,v1,right],left.rect,10)
+    assert !veilPlaced([v1,front,left],left.rect,10)
+    assert anyVeilPlaced([front,v1,v2,left,right],left.rect)
+    assert anyVeilPlaced([front,v1,v2,left,right],right.rect)
+    assert !anyVeilPlaced([front,left,v1,right],left.rect)
+    let whole = Box { x:100.0,y:50.0,w:200.0,h:100.0 }
+    let topLeft = cropUnit(Box { x:100.0,y:50.0,w:100.0,h:50.0 },whole)
+    assert topLeft.x == 0.0 && topLeft.y == 0.5 && topLeft.w == 0.5 && topLeft.h == 0.5
+    let bottomRight = cropUnit(Box { x:200.0,y:100.0,w:100.0,h:50.0 },whole)
+    assert bottomRight.x == 0.5 && bottomRight.y == 0.0 && bottomRight.w == 0.5 && bottomRight.h == 0.5
+    let tracked = [TileOwner { pid:8719,rect:Box { x:1575.0,y:39.0,w:1350.0,h:1130.0 } }]
+    assert sameCompanion(8719,Box { x:1575.0,y:39.0,w:1350.0,h:1130.0 },tracked)
+    assert !sameCompanion(9999,Box { x:1575.0,y:39.0,w:1350.0,h:1130.0 },tracked)
+    assert !sameCompanion(8719,Box { x:100.0,y:39.0,w:1350.0,h:1130.0 },tracked)
 }
